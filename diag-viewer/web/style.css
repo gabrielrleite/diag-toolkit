@@ -1058,3 +1058,24 @@ tr.es-pend { background: var(--accent-soft); }
 .lf-res:hover, .lf-res:focus-visible { border-color: var(--accent); background: var(--accent-soft); }
 .lf-res small { font-size: 12px; }
 .lf-busca-res .btn { align-self: flex-start; }
+/* relatório de trocas antecipadas */
+.rel-filtros { display: flex; flex-direction: column; gap: 14px; margin: 10px 0; }
+.rel-bloco { display: flex; flex-direction: column; gap: 6px; }
+.rel-bloco .lbl { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.rel-chips { display: flex; flex-wrap: wrap; gap: 6px; min-height: 28px; align-items: center; }
+.rel-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border-radius: 999px; background: var(--accent-soft); border: 1px solid var(--line); font-size: 13px; }
+.rel-chip small { color: var(--warn); }
+.rel-chip button { border: 0; background: none; color: var(--muted); font-size: 16px; line-height: 1; padding: 0 6px; cursor: pointer; border-radius: 50%; }
+.rel-chip button:hover { color: var(--bad, #c0392b); }
+.rel-check { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.rel-tab tr.rel-ant td { background: var(--warn-soft); }
+@media print {
+  .rel-doc { box-shadow: none; border: 0; padding: 0; }
+  .rel-doc .tablewrap { overflow: visible; }
+  .rel-doc tr { break-inside: avoid; }
+}
+/* report.css esconde tudo na impressão (visibility) para o laudo: o relatório de trocas e o comprovante aparecem */
+@media print {
+  .rel-doc, .rel-doc *, .em-comprovante, .em-comprovante * { visibility: visible; }
+  .rel-doc, .em-comprovante { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

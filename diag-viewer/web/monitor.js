@@ -278,6 +278,7 @@ async function renderSuprimentosResumo() {
     </div>
     <div class="panel" data-recolher="sup-trocas" id="srTrocasP">
       <div class="head-row"><h2>Trocas de tinta, toner e caixa</h2><div class="filters" style="margin:0">
+        <a class="btn ghost small" href="#receb/relatorio-trocas" title="Trocas antecipadas das impressoras escolhidas, para imprimir ou planilha">${IC('doc')}Relatório de antecipadas</a>
         <label>Período <select id="srTrDias">${PERIODOS_SUP.map(([d, t]) => `<option value="${d}" ${d === (SR.diasTr || 90) ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div></div>
       <div id="srTrocas"><p class="muted">Carregando…</p></div>
     </div>
@@ -505,6 +506,7 @@ async function renderImpressora(selb) {
       ${!supDe(selb) ? vazioHtml('caixa', 'Ainda sem leitura', `A leitura é automática a cada ${SUP.dados ? SUP.dados.horas : 6} h; use "Ler agora" ou "Testar leitura" no cadastro do SELB.`)
         : supDe(selb).ok ? suprimentosHtml(supDe(selb).itens, selb) : `<p class="err">${IC('alerta')} ${esc(supDe(selb).erro)}</p>`}
       <div class="head-row sup-hist-cab"><h3>Histórico dos níveis e trocas</h3>
+        <a class="btn ghost small" href="#receb/relatorio-trocas~${encodeURIComponent(selb)}" title="Relatório das trocas antecipadas desta impressora (imprimir ou planilha)">${IC('doc')}Relatório</a>
         <div class="seg2" role="group" aria-label="Período do histórico">${PERIODOS_SUP.map(([d, t]) => `<label class="seg-op"><input type="radio" name="supDias" value="${d}" ${d === MON.diasSup ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div></div>
       <div id="impSupHist"><p class="muted">Carregando o histórico…</p></div><div id="impTrocas"></div></div>
     <div class="panel"><div class="head-row"><h2>Linha do tempo</h2><small class="muted">faixas de 15 min · ${pings.length} verificações</small></div>

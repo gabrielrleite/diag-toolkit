@@ -76,6 +76,7 @@ async function renderReceb(arg) {
   if (arg === 'treino') return renderTreino();
   if (arg === 'textos') return renderTextosReceb();
   if (arg === 'suprimentos') return renderSuprimentosResumo();
+  if (arg && arg.split('~')[0] === 'relatorio-trocas') return renderRelatorioTrocas(arg.split('~').slice(1).join('~'));
   if (arg === 'estoque') return renderEstoque();
   if (arg && arg.split('~')[0] === 'impressoras') return renderImpressoras(arg.split('~').slice(1).join('~'));
   if (arg && arg.split('~')[0] === 'locais') return renderLocais(arg.split('~')[1] || '');

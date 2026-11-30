@@ -260,7 +260,7 @@ async function verEntregaManual(F) {
       <div class="em-ass">${ass ? `<img src="${ass}" alt="Assinatura de ${esc(M.recebedor || 'quem recebeu')}">` : `<span class="muted">${F.pendente ? 'assinatura guardada neste aparelho' : 'sem assinatura'}</span>`}<small>${esc(M.recebedor || 'assinatura')}</small></div>
       ${fotos.length ? `<h3 class="sr-h3">Fotos</h3><div class="em-fotos">${fotos.map(f => `<figure class="em-foto"><a href="${f.src}" target="_blank" rel="noopener"><img src="${f.src}" alt="${esc(f.legenda)}"></a></figure>`).join('')}</div>` : ''}
     </div>`;
-  $('#emImprimir').onclick = () => window.print();
+  $('#emImprimir').onclick = () => { setPageFooter('Central diag – comprovante de entrega'); window.print(); };
   if ($('#emExcluir')) $('#emExcluir').onclick = async () => {
     if (!confirm('Excluir esta entrega manual? (fica no histórico de auditoria)')) return;
     const r = await api('api/recebimentos/' + F.id, { method: 'DELETE' }).catch(() => null);
