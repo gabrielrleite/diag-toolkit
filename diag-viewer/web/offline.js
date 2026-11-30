@@ -9,12 +9,12 @@ const OFF = { online: true, desde: null, fila: [], mem: new Map(), dbp: null, si
 // leituras guardadas para uso offline (caminho sem a barra inicial)
 const OFF_GET = [/^api\/monitor(\?|$)/, /^api\/monitor\/(quedas|alertas|historico)(\?|$)/, /^api\/suprimentos(\?|$)/,
   /^api\/suprimentos\/(codigos|historico|cadastro|trocas)(\?|$)/, /^api\/receb-selbs$/, /^api\/receb-locais(\/categorias)?$/,
-  /^api\/receb-textos$/, /^api\/recebimentos\?linhas=1$/, /^api\/receb-entrega-campos$/, /^api\/recebimentos\/\d{8}-[0-9a-f]{6}(\/anexos)?$/];
+  /^api\/receb-textos$/, /^api\/recebimentos\?linhas=1$/, /^api\/receb-entrega-campos$/, /^api\/estoque(\?|$)/, /^api\/recebimentos\/\d{8}-[0-9a-f]{6}(\/anexos)?$/];
 // o que é baixado sozinho (com conexão) para a cópia existir mesmo nas telas ainda não abertas
 const OFF_PRE = ['api/receb-selbs', 'api/receb-locais', 'api/receb-locais/categorias', 'api/recebimentos?linhas=1', 'api/monitor', 'api/suprimentos',
-  'api/suprimentos/codigos', 'api/receb-textos', 'api/receb-entrega-campos', 'api/monitor/quedas?dias=30', 'api/monitor/alertas?dias=30', 'api/suprimentos/trocas?dias=90'];
+  'api/suprimentos/codigos', 'api/receb-textos', 'api/receb-entrega-campos', 'api/monitor/quedas?dias=30', 'api/monitor/alertas?dias=30', 'api/suprimentos/trocas?dias=90', 'api/estoque?dias=90'];
 // alterações que podem esperar na fila
-const OFF_FILA = [[/^api\/recebimentos\/manual$/, ['POST']], [/^api\/receb-selbs\/[^/?]+$/, ['PUT', 'DELETE']], [/^api\/suprimentos\/codigos$/, ['PUT']], [/^api\/monitor\/pausa(\?|$)/, ['POST', 'DELETE']]];
+const OFF_FILA = [[/^api\/estoque(\/[0-9a-f]{10})?(\/mov)?$/, ['POST', 'PUT', 'DELETE']], [/^api\/recebimentos\/manual$/, ['POST']], [/^api\/receb-selbs\/[^/?]+$/, ['PUT', 'DELETE']], [/^api\/suprimentos\/codigos$/, ['PUT']], [/^api\/monitor\/pausa(\?|$)/, ['POST', 'DELETE']]];
 
 // ---------------------------------------------------------------- armazenamento (IndexedDB; sem ele, só memória)
 function offDb() {
@@ -123,6 +123,10 @@ async function apiOffline(path, opts = {}) {
 function descreverAlteracao(k, metodo, corpo) {
   const sel = decodeURIComponent((k.match(/^api\/receb-selbs\/([^/?]+)/) || [])[1] || '');
   if (sel) return metodo === 'DELETE' ? `Excluir o cadastro do SELB ${sel}` : `Cadastro do SELB ${sel}${corpo && corpo.local ? ` (local ${corpo.local})` : ''}`;
+  if (k.startsWith('api/estoque')) {
+    if (k.endsWith('/mov')) return `Estoque: ${{ entrada: 'entrada de', saida: 'saída de', contagem: 'contagem:' }[corpo && corpo.tipo] || ''} ${corpo && corpo.qtd}${corpo && corpo.selb ? ` para ${corpo.selb}` : ''}`;
+    return metodo === 'DELETE' ? 'Estoque: excluir item' : `Estoque: ${metodo === 'POST' ? 'novo item' : 'editar'} ${(corpo && corpo.codigo) || ''}`;
+  }
   if (k === 'api/recebimentos/manual') return `Entrega manual${corpo ? ` · ${corpo.local || ''} · ${corpo.selb || ''}${corpo.assinatura ? ' · assinada' : ''}${corpo.fotos && corpo.fotos.length ? ` · ${corpo.fotos.length} foto(s)` : ''}` : ''}`;
   if (k.startsWith('api/suprimentos/codigos')) return `Códigos do modelo ${(corpo && corpo.nome) || ''}`;
   if (k.startsWith('api/monitor/pausa')) {
@@ -143,11 +147,18 @@ async function enfileirar(k, metodo, bodyTxt) {
     const outro = corpo && corpo.ip && lista.find(x => x.ip === corpo.ip && ks(x.selb) !== ks(sel));
     if (outro && (!atual || atual.ip !== corpo.ip)) return respJson({ erro: `O IP ${corpo.ip} já é do SELB ${outro.selb}.` }, 409);
   }
+  if (k.startsWith('api/estoque')) {
+    const c = await cacheLer('api/estoque?dias=90'), E = c ? JSON.parse(c.corpo) : { itens: [] };
+    const idI = (k.match(/^api\/estoque\/([0-9a-f]{10})/) || [])[1], alvo = idI && E.itens.find(x => x.id === idI);
+    if (metodo === 'POST' && !idI && corpo && E.itens.some(x => x.codigo === String(corpo.codigo || '').toUpperCase())) return respJson({ erro: `O código ${corpo.codigo} já está no estoque.` }, 409);
+    if (k.endsWith('/mov') && alvo && corpo && corpo.tipo === 'saida' && +corpo.qtd > alvo.qtd) return respJson({ erro: `Saída maior que o estoque (${alvo.qtd}).` }, 409);
+  }
   const it = { id: Date.now() * 1000 + Math.floor(Math.random() * 1000), quando: new Date().toISOString(), metodo, path: k, body: bodyTxt || null, desc: descreverAlteracao(k, metodo, corpo) };
   await filaGravar(it);
-  for (const p of ['api/receb-selbs', 'api/monitor', 'api/suprimentos/codigos', 'api/recebimentos?linhas=1']) await aplicarLocal(it, p);
+  for (const p of ['api/receb-selbs', 'api/monitor', 'api/suprimentos/codigos', 'api/recebimentos?linhas=1', ...[7, 30, 90, 180, 365].map(d => 'api/estoque?dias=' + d)]) await aplicarLocal(it, p);
   desenharBarraOffline();
   if (sel && metodo === 'PUT') return respJson({ selb: sel.toUpperCase(), ...(corpo || {}), offline: true }, 200, { 'X-Offline-Fila': '1' });
+  if (k.startsWith('api/estoque')) { const c = await cacheLer('api/estoque?dias=90'), E = c ? JSON.parse(c.corpo) : { itens: [] }; const idI = (k.match(/^api\/estoque\/([0-9a-f]{10})/) || [])[1] || (corpo && corpo.id); return respJson({ ...(E.itens.find(x => x.id === idI) || corpo || {}), offline: true }, 200, { 'X-Offline-Fila': '1' }); }
   if (k === 'api/recebimentos/manual') return respJson({ id: 'pendente-' + ((corpo && corpo.idCliente) || it.id), offline: true }, 200, { 'X-Offline-Fila': '1' });
   return respJson({ ok: true, offline: true }, 200, { 'X-Offline-Fila': '1' });
 }
@@ -183,6 +194,21 @@ async function aplicarLocal(it, p) {
     lista.unshift({ id, titulo: `Entrega manual · ${corpo.local}`, dataFolha: corpo.dataIso, criadoEm: it.quando, atualizadoEm: it.quando, revisao: 0, manual: { recebedor: corpo.recebedor, documento: corpo.documento, hora: corpo.hora, campos, termo: cfg.termo, feitaEm: corpo.feitaEm, fotos: [] }, pendente: true,
       total: 1, pendentes: 0, obs: corpo.obs, linhas: [{ n: 1, revisado: true, local: corpo.local, selb: corpo.selb, data: d ? `${d}/${m}/${a}` : '', dataIso: corpo.dataIso, nome: corpo.recebedor, itens: corpo.itens || [] }] });
     return lista;
+  });
+  // estoque: item novo/editado/excluído e movimentações já aparecem (com "aguardando envio")
+  if (p.startsWith('api/estoque?') && it.path.startsWith('api/estoque')) await cacheEditar(p, E => {
+    const idI = (it.path.match(/^api\/estoque\/([0-9a-f]{10})/) || [])[1];
+    if (it.metodo === 'POST' && !idI && corpo) { if (!E.itens.some(x => x.id === corpo.id)) E.itens.push({ id: corpo.id, codigo: String(corpo.codigo || '').toUpperCase(), item: corpo.item || 'outro', tipo: corpo.tipo || '', descricao: corpo.descricao || '', guardado: corpo.guardado || '', minimo: +corpo.minimo || 0, qtd: +corpo.qtd || 0, pendente: true }); return E; }
+    const x = E.itens.find(y => y.id === idI);
+    if (!x) return E;
+    if (it.metodo === 'DELETE') { E.itens = E.itens.filter(y => y.id !== idI); return E; }
+    if (it.metodo === 'PUT' && corpo) { Object.assign(x, { ...corpo, codigo: String(corpo.codigo || x.codigo).toUpperCase(), pendente: true }); return E; }
+    if (it.path.endsWith('/mov') && corpo && !(E.movs || []).some(m => m.id === corpo.idMov)) {
+      const antes = x.qtd, q = +corpo.qtd || 0;
+      x.qtd = corpo.tipo === 'entrada' ? x.qtd + q : corpo.tipo === 'saida' ? Math.max(0, x.qtd - q) : q;
+      E.movs = [{ id: corpo.idMov, item: x.id, codigo: x.codigo, t: corpo.quando || it.quando, tipo: corpo.tipo, qtd: corpo.tipo === 'contagem' ? x.qtd - antes : q, saldo: x.qtd, selb: (corpo.selb || '').toUpperCase(), obs: corpo.obs || '', pendente: true }, ...(E.movs || [])];
+    }
+    return E;
   });
   if (p === 'api/suprimentos/codigos' && it.path.startsWith('api/suprimentos/codigos') && corpo) await cacheEditar(p, D => {
     const m = (D.modelos || []).find(x => x.chave === corpo.chave);

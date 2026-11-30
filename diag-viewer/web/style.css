@@ -1003,3 +1003,21 @@ body.com-offbarra main { padding-bottom: 120px; }
 .tr-resumo { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-bottom: 6px; }
 .tr-resumo .stat { min-width: 150px; }
 .tr-itens { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 13.5px; }
+
+/* estoque de reserva */
+.es-busca { display: flex; flex-direction: column; gap: 10px; margin: 6px 0 12px; }
+.es-achado { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--panel-2); }
+.es-achado-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.es-selbs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.es-selb { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); text-decoration: none; font-size: 13px; }
+.es-selb:hover { border-color: var(--accent); }
+.es-selb.warn { border-color: var(--warn); background: var(--warn-soft); }
+.es-selb.bad { border-color: var(--bad); background: var(--bad-soft); }
+.es-selb small { color: var(--ink-2); }
+.es-qtd { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+.es-qtd button { border: 0; background: none; width: 34px; height: 34px; font-size: 18px; cursor: pointer; color: var(--ink-2); }
+.es-qtd button:hover { background: var(--panel-2); color: var(--ink); }
+.es-num { min-width: 34px; text-align: center; font-size: 16px; font-variant-numeric: tabular-nums; }
+.es-num.warn { color: var(--warn); } .es-num.bad { color: var(--bad); }
+tr.es-pend { background: var(--accent-soft); }
+.ei-grade { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
