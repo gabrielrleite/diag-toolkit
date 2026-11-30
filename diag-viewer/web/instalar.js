@@ -102,6 +102,7 @@ function configurarServidorApp(primeiraVez = false) {
     <p>${primeiraVez ? 'Informe o endereço do servidor (o mesmo que vocês abrem no navegador). ' : ''}O app guarda uma cópia dos dados e funciona sem conexão; quando o servidor responder, envia o que foi feito e atualiza a interface.</p>
     <label>Endereço do servidor <input id="apSrv" value="${esc(srv.base.replace(/\/$/, ''))}" placeholder="http://192.168.0.2" inputmode="url" autocapitalize="off" autocomplete="off"></label>
     <p class="muted" id="apMsg"></p>
+    ${primeiraVez ? '' : `<p class="muted"><small>App versão ${esc(DiagApp.versao())} · <button type="button" class="linklike" id="apVer">procurar atualização</button></small></p>`}
     <div class="dlg-actions">${primeiraVez ? '' : '<button class="btn ghost" value="x">Cancelar</button>'}<button class="btn" value="ok" id="apOk">Testar e salvar</button></div></form>`;
   document.body.appendChild(d);
   d.querySelector('#apOk').addEventListener('click', async e => {
@@ -124,6 +125,7 @@ function configurarServidorApp(primeiraVez = false) {
     DiagApp.definirServidor(u);
     location.reload();
   });
+  if (d.querySelector('#apVer')) d.querySelector('#apVer').onclick = ev => { ev.preventDefault(); DiagApp.verificarAtualizacao(); ev.target.textContent = 'procurando… (avisa se houver)'; };
   d.addEventListener('cancel', ev => { if (primeiraVez) ev.preventDefault(); });
   d.addEventListener('close', () => d.remove());
   d.showModal();
@@ -137,8 +139,39 @@ window.appAtualizado = () => {
   t.querySelector('button').onclick = () => location.reload();
   document.body.appendChild(t);
 };
+// o app baixou do servidor uma versão nova dele mesmo (APK). Se ele já se atualiza sozinho, só avisa (aplica ao
+// sair do app); senão, oferece instalar por cima (o Android confirma; os dados ficam)
+window.appNovaVersao = (nome, sozinho) => {
+  if (document.getElementById('appApk')) return;
+  const t = document.createElement('div');
+  t.id = 'appApk'; t.className = 'app-novo noprint';
+  t.innerHTML = sozinho
+    ? `<span>App ${esc(nome)} baixado: atualiza sozinho quando você sair do app.</span><button class="btn small" type="button">Atualizar agora</button><button class="btn ghost small" type="button" aria-label="Fechar">OK</button>`
+    : `<span>Atualização do app (versão ${esc(nome)}) pronta.</span><button class="btn small" type="button">Atualizar</button><button class="btn ghost small" type="button" aria-label="Depois">Depois</button>`;
+  const [inst, dep] = t.querySelectorAll('button');
+  inst.onclick = () => { DiagApp.instalarAtualizacao(); t.remove(); };
+  dep.onclick = () => t.remove();
+  document.body.appendChild(t);
+};
+window.appAvisoInstalacao = msg => alert('A atualização do app não foi instalada: ' + msg + '. Ela será oferecida de novo na próxima vez que o app conectar ao servidor.');
+// app 1.2 (ainda sem o atualizador): a interface, que já chega sozinha, oferece a versão nova pelo servidor
+async function verificarAppAntigo() {
+  if (typeof DiagApp.instalarAtualizacao === 'function' || !srv.base) return;
+  const r = await api('app/versao.json').catch(() => null);
+  const v = r && r.ok ? await r.json().catch(() => null) : null;
+  const atual = parseInt(String(DiagApp.versao()).split('.')[1], 10) || 0;
+  if (!v || !(v.versaoCodigo > atual) || document.getElementById('appApk')) return;
+  const t = document.createElement('div');
+  t.id = 'appApk'; t.className = 'app-novo noprint';
+  t.innerHTML = `<span>Nova versão do app (${esc(v.versaoNome)}): depois desta, ele se atualiza sozinho.</span><button class="btn small" type="button">Atualizar</button><button class="btn ghost small" type="button">Depois</button>`;
+  const [at, dep] = t.querySelectorAll('button');
+  at.onclick = () => { DiagApp.abrirNoNavegador(srv.base + 'app/central-diag.apk'); t.innerHTML = '<span>Baixando… abra o arquivo e toque em <b>Atualizar</b> (os dados ficam).</span>'; setTimeout(() => t.remove(), 12000); };
+  dep.onclick = () => t.remove();
+  document.body.appendChild(t);
+}
 function iniciarApp() {
   if (!APP) return;
+  setTimeout(() => verificarAppAntigo(), 4000);
   const pe = document.querySelector('.side-pe');
   if (pe && !document.getElementById('btnServidorApp')) {
     const b = document.createElement('button');

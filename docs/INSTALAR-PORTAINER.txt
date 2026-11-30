@@ -125,8 +125,10 @@ APP ANDROID (recomendado no Android):
   central-diag.apk (permita "instalar apps desta fonte"), abra o app e
   informe o endereço do servidor e o token. A interface se atualiza
   sozinha quando o app conecta ao servidor.
-  O APK é montado pelo GitHub (Actions) e fica nas releases do repositório;
-  o servidor precisa só que o celular tenha internet para baixar uma vez.
+  O APK é montado pelo GitHub (Actions) e fica nas releases do repositório.
+  O servidor baixa sozinho a versão mais nova (a cada 6 h) e os celulares
+  com o app se atualizam por ele, pela rede local: ao conectar, aparece
+  "Atualização do app pronta · Instalar" (o Android pede para confirmar).
 
 INSTALAR NO CELULAR (app):
   Abra a Central no celular (http://IP-DO-SERVIDOR, na mesma rede/Wi-Fi)

@@ -2,7 +2,10 @@ package br.diag.central;
 
 import android.app.Activity;
 import android.content.ContentValues;
+import android.app.PendingIntent;
 import android.content.Intent;
+import android.content.pm.PackageInstaller;
+import android.provider.Settings;
 import android.content.SharedPreferences;
 import android.content.res.AssetManager;
 import android.graphics.Color;
@@ -59,6 +62,9 @@ public class MainActivity extends Activity {
     static final String HOST = "appassets.androidplatform.net";
     static final String INICIO = "https://" + HOST + "/index.html";
     static final int ESCOLHER_ARQUIVO = 7;
+    static final String ACAO_INSTALAR = "br.diag.central.INSTALOU";
+    private volatile long ultimaVerificacao = 0;
+    private volatile boolean aplicarAoSair = false;
 
     private WebView web;
     private SharedPreferences prefs;
@@ -106,7 +112,39 @@ public class MainActivity extends Activity {
         setContentView(caixa);
         if (salvo != null) web.restoreState(salvo);
         else web.loadUrl(INICIO);
+        // atualização já baixada de outra vez e silenciosa: aplica ao abrir, antes de começar a usar
+        if (salvo == null && apkNovo().isFile() && prefs.getInt("apkCodigo", 0) > versaoCodigo() && atualizaSozinho()) instalarAtualizacao();
+        else if (prefs.getInt("apkCodigo", 0) <= versaoCodigo()) apkNovo().delete();
         sincronizarAoFundo();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        // saiu do app com atualização pronta (e silenciosa): aplica agora; o Android reabre o app já atualizado
+        if (aplicarAoSair && apkNovo().isFile()) { aplicarAoSair = false; instalarAtualizacao(); }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // voltou ao app (talvez na rede do servidor): procura interface e app novos, no máximo a cada 30 min
+        if (System.currentTimeMillis() - ultimaVerificacao > 30 * 60000) sincronizarAoFundo();
+    }
+
+    // resultado da instalação da atualização (PackageInstaller): confirma com o usuário quando o Android pede
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        if (!ACAO_INSTALAR.equals(i.getAction())) return;
+        int st = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+        if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            Intent confirmar = i.getParcelableExtra(Intent.EXTRA_INTENT);
+            if (confirmar != null) { confirmar.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(confirmar); }
+        } else if (st != PackageInstaller.STATUS_SUCCESS) {
+            String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+            web.evaluateJavascript("window.appAvisoInstalacao && window.appAvisoInstalacao(" + JSONObject.quote(msg == null ? "não instalado" : msg) + ")", null);
+        }
     }
 
     @Override
@@ -249,7 +287,85 @@ public class MainActivity extends Activity {
     private void sincronizar() {
         String base = servidor();
         if (base.isEmpty()) return;
+        ultimaVerificacao = System.currentTimeMillis();
+        try { sincronizarInterface(base); } catch (Exception ignored) { }
+        try { verificarApp(base); } catch (Exception ignored) { }
+    }
+
+    // ---------------------------------------------------------------- atualização do próprio app (APK pelo servidor)
+    private File apkNovo() { return new File(getCacheDir(), "atualizacao.apk"); }
+
+    private int versaoCodigo() {
         try {
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return Build.VERSION.SDK_INT >= 28 ? (int) pi.getLongVersionCode() : pi.versionCode;
+        } catch (Exception e) { return 0; }
+    }
+
+    // o servidor guarda o APK mais novo; se for mais novo que este, baixa (rede local) e oferece instalar
+    private void verificarApp(String base) throws Exception {
+        JSONObject v = new JSONObject(ler(base + "app/versao.json", 8000));
+        int cod = v.optInt("versaoCodigo", 0);
+        if (cod <= versaoCodigo()) { apkNovo().delete(); return; }
+        String sha = v.optString("sha256", "");
+        File f = apkNovo();
+        boolean pronto = f.isFile() && !sha.isEmpty() && sha.equals(sha256(lerTudo(new FileInputStream(f))));
+        if (!pronto) {
+            byte[] b = baixar(base + "app/central-diag.apk", 300000);
+            if (!sha.isEmpty() && !sha.equals(sha256(b))) throw new IOException("APK diferente do anunciado");
+            try (OutputStream o = new FileOutputStream(f)) { o.write(b); }
+        }
+        final String nome = v.optString("versaoNome", "nova");
+        prefs.edit().putInt("apkCodigo", cod).apply();
+        // dá para atualizar sozinho: aplica quando o app sair da tela (ou na próxima abertura), sem atrapalhar o uso
+        if (atualizaSozinho()) {
+            aplicarAoSair = true;
+            runOnUiThread(() -> web.evaluateJavascript("window.appNovaVersao && window.appNovaVersao(" + JSONObject.quote(nome) + ", true)", null));
+        } else {
+            runOnUiThread(() -> web.evaluateJavascript("window.appNovaVersao && window.appNovaVersao(" + JSONObject.quote(nome) + ", false)", null));
+        }
+    }
+
+    // este app já é o instalador dele mesmo? (aí a atualização vai sem confirmação no Android 12+)
+    boolean atualizaSozinho() {
+        if (Build.VERSION.SDK_INT < 31 || !getPackageManager().canRequestPackageInstalls()) return false;
+        try { return getPackageName().equals(getPackageManager().getInstallSourceInfo(getPackageName()).getInstallingPackageName()); } catch (Exception e) { return false; }
+    }
+
+    // instala o APK baixado por cima (mantém os dados). Sem confirmação quando possível; senão o Android pergunta
+    // (e, na 1ª vez, pede para permitir esta fonte). Depois de instalado, o Android reabre o app.
+    void instalarAtualizacao() {
+        File f = apkNovo();
+        if (!f.isFile()) return;
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        try {
+            PackageInstaller pi = getPackageManager().getPackageInstaller();
+            PackageInstaller.SessionParams sp = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+            sp.setAppPackageName(getPackageName());
+            // Android 12+: se este app é o instalador dele mesmo (depois da 1ª atualização), atualiza sem perguntar
+            if (Build.VERSION.SDK_INT >= 31) sp.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+            int id = pi.createSession(sp);
+            try (PackageInstaller.Session ses = pi.openSession(id)) {
+                try (OutputStream o = ses.openWrite("central-diag.apk", 0, f.length()); InputStream in = new FileInputStream(f)) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
+                    ses.fsync(o);
+                }
+                Intent volta = new Intent(this, MainActivity.class).setAction(ACAO_INSTALAR);
+                int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+                ses.commit(PendingIntent.getActivity(this, id, volta, flags).getIntentSender());
+            }
+        } catch (Exception e) {
+            web.evaluateJavascript("window.appAvisoInstalacao && window.appAvisoInstalacao(" + JSONObject.quote(String.valueOf(e.getMessage())) + ")", null);
+        }
+    }
+
+    private void sincronizarInterface(String base) throws Exception {
+        {
             JSONObject man = new JSONObject(ler(base + "app/manifesto.json", 8000));
             File local = new File(getFilesDir(), "web-manifesto.json");
             JSONObject atual = local.isFile() ? new JSONObject(new String(lerTudo(new FileInputStream(local)), StandardCharsets.UTF_8)) : new JSONObject();
@@ -283,8 +399,6 @@ public class MainActivity extends Activity {
             apagar(tmp);
             try (OutputStream o = new FileOutputStream(local)) { o.write(man.toString().getBytes(StandardCharsets.UTF_8)); }
             if (!novos.isEmpty()) runOnUiThread(() -> web.evaluateJavascript("window.appAtualizado && window.appAtualizado()", null));
-        } catch (Exception ignored) {
-            // sem servidor ou falha no meio: fica a versão que já estava
         }
     }
 
@@ -324,6 +438,8 @@ public class MainActivity extends Activity {
     class Ponte {
         @JavascriptInterface public String servidor() { return MainActivity.this.servidor(); }
         @JavascriptInterface public String versao() { return MainActivity.this.versao(); }
+        @JavascriptInterface public void instalarAtualizacao() { runOnUiThread(MainActivity.this::instalarAtualizacao); }
+        @JavascriptInterface public void verificarAtualizacao() { sincronizarAoFundo(); }
 
         @JavascriptInterface public void definirServidor(String url) {
             String u = url == null ? "" : url.trim();
