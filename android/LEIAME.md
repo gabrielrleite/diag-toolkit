@@ -9,7 +9,9 @@ WebView que roda a interface de `diag-viewer/web` dentro do app:
 - ao abrir, baixa do servidor só os arquivos que mudaram (`app/manifesto.json`);
 - câmera/galeria para `<input type=file>`, impressão (`DiagApp.imprimir`), botão Voltar;
 - atualização do próprio app: consulta `app/versao.json` no servidor, baixa `app/central-diag.apk` (rede local), confere o
-  sha256 e instala pelo `PackageInstaller` depois que o usuário toca em *Instalar* (o Android confirma). O `versionCode` é
+  sha256 e instala pelo `PackageInstaller` por cima (mantém os dados). Com `USER_ACTION_NOT_REQUIRED` (Android 12+), quando o
+  app já é o instalador dele mesmo (a partir da 2ª atualização), não pergunta nada: aplica no `onStop` ou ao abrir e o
+  Android reabre o app. Senão, o Android pede a confirmação. O `versionCode` é
   o número da execução do workflow, o mesmo `N` da tag `app-android-1.N`.
 
 Montagem: `.github/workflows/android.yml` (GitHub Actions). Copia `diag-viewer/web` (sem `vendor`, `coleta`,

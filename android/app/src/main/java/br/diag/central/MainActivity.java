@@ -64,6 +64,7 @@ public class MainActivity extends Activity {
     static final int ESCOLHER_ARQUIVO = 7;
     static final String ACAO_INSTALAR = "br.diag.central.INSTALOU";
     private volatile long ultimaVerificacao = 0;
+    private volatile boolean aplicarAoSair = false;
 
     private WebView web;
     private SharedPreferences prefs;
@@ -111,7 +112,17 @@ public class MainActivity extends Activity {
         setContentView(caixa);
         if (salvo != null) web.restoreState(salvo);
         else web.loadUrl(INICIO);
+        // atualização já baixada de outra vez e silenciosa: aplica ao abrir, antes de começar a usar
+        if (salvo == null && apkNovo().isFile() && prefs.getInt("apkCodigo", 0) > versaoCodigo() && atualizaSozinho()) instalarAtualizacao();
+        else if (prefs.getInt("apkCodigo", 0) <= versaoCodigo()) apkNovo().delete();
         sincronizarAoFundo();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        // saiu do app com atualização pronta (e silenciosa): aplica agora; o Android reabre o app já atualizado
+        if (aplicarAoSair && apkNovo().isFile()) { aplicarAoSair = false; instalarAtualizacao(); }
     }
 
     @Override
@@ -285,7 +296,10 @@ public class MainActivity extends Activity {
     private File apkNovo() { return new File(getCacheDir(), "atualizacao.apk"); }
 
     private int versaoCodigo() {
-        try { return (int) getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode(); } catch (Exception e) { return 0; }
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return Build.VERSION.SDK_INT >= 28 ? (int) pi.getLongVersionCode() : pi.versionCode;
+        } catch (Exception e) { return 0; }
     }
 
     // o servidor guarda o APK mais novo; se for mais novo que este, baixa (rede local) e oferece instalar
@@ -302,10 +316,24 @@ public class MainActivity extends Activity {
             try (OutputStream o = new FileOutputStream(f)) { o.write(b); }
         }
         final String nome = v.optString("versaoNome", "nova");
-        runOnUiThread(() -> web.evaluateJavascript("window.appNovaVersao && window.appNovaVersao(" + JSONObject.quote(nome) + ")", null));
+        prefs.edit().putInt("apkCodigo", cod).apply();
+        // dá para atualizar sozinho: aplica quando o app sair da tela (ou na próxima abertura), sem atrapalhar o uso
+        if (atualizaSozinho()) {
+            aplicarAoSair = true;
+            runOnUiThread(() -> web.evaluateJavascript("window.appNovaVersao && window.appNovaVersao(" + JSONObject.quote(nome) + ", true)", null));
+        } else {
+            runOnUiThread(() -> web.evaluateJavascript("window.appNovaVersao && window.appNovaVersao(" + JSONObject.quote(nome) + ", false)", null));
+        }
     }
 
-    // instala o APK baixado: o Android mostra a confirmação (e, na 1ª vez, pede para permitir esta fonte)
+    // este app já é o instalador dele mesmo? (aí a atualização vai sem confirmação no Android 12+)
+    boolean atualizaSozinho() {
+        if (Build.VERSION.SDK_INT < 31 || !getPackageManager().canRequestPackageInstalls()) return false;
+        try { return getPackageName().equals(getPackageManager().getInstallSourceInfo(getPackageName()).getInstallingPackageName()); } catch (Exception e) { return false; }
+    }
+
+    // instala o APK baixado por cima (mantém os dados). Sem confirmação quando possível; senão o Android pergunta
+    // (e, na 1ª vez, pede para permitir esta fonte). Depois de instalado, o Android reabre o app.
     void instalarAtualizacao() {
         File f = apkNovo();
         if (!f.isFile()) return;
@@ -317,6 +345,8 @@ public class MainActivity extends Activity {
             PackageInstaller pi = getPackageManager().getPackageInstaller();
             PackageInstaller.SessionParams sp = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
             sp.setAppPackageName(getPackageName());
+            // Android 12+: se este app é o instalador dele mesmo (depois da 1ª atualização), atualiza sem perguntar
+            if (Build.VERSION.SDK_INT >= 31) sp.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
             int id = pi.createSession(sp);
             try (PackageInstaller.Session ses = pi.openSession(id)) {
                 try (OutputStream o = ses.openWrite("central-diag.apk", 0, f.length()); InputStream in = new FileInputStream(f)) {
