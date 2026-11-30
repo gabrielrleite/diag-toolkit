@@ -13,11 +13,8 @@ const CAD = { locais: [], categorias: [], fCat: '', qLocal: '', qSelb: '', soMul
 const nrm = t => RecebOCR.normalizar(t);
 const kSelb = t => RecebOCR.normalizar(t).replace(/ /g, '');
 
-function abasReceb(on) {
-  const a = (k, rot, href) => `<a href="${href}" class="${on === k ? 'on' : ''}">${rot}</a>`;
-  return `<nav class="rb-abas">${[['entregas', '#receb'], ['locais', '#receb/locais'], ['selbs', '#receb/selbs'], ['impressoras', '#receb/impressoras'], ['suprimentos', '#receb/suprimentos'], ['estoque', '#receb/estoque'], ['treino', '#receb/treino'], ['textos', '#receb/textos']]
-    .map(([k, href]) => a(k, esc(Tp('aba.' + k)), href)).join('')}</nav>`;
-}
+// as abas de Recebimentos viraram itens do menu lateral (nav.js); fica vazio para as páginas que ainda chamam
+function abasReceb() { return ''; }
 
 async function carregarLocais() {
   const [r, rc, rp] = await Promise.all([api('api/receb-locais').catch(() => null), api('api/receb-locais/categorias').catch(() => null), api('api/receb-locais/padroes').catch(() => null)]);

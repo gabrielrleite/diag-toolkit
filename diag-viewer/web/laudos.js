@@ -33,24 +33,14 @@ const para = t => esc(t || '').replace(/\n/g, '<br>');
 const dataBR = iso => { if (!iso) return '—'; const d = parseDate(iso.length === 10 ? iso + ' 00:00:00' : iso) || new Date(iso); return isNaN(d) ? esc(iso) : fmt(d).slice(0, 10); };
 
 // ================================================================== navegação
-const MODS = ['coletas', 'laudos', 'equip', 'receb'];
+const MODS = ['inicio', 'coletas', 'laudos', 'equip', 'receb', 'config'];
 function showModule(mod) {
-  if (!MODS.includes(mod)) mod = 'coletas';
-  document.querySelectorAll('[data-mod]').forEach(b => b.classList.toggle('on', b.dataset.mod === mod));
-  $('#mod-coletas').hidden = mod !== 'coletas';
-  $('#mod-laudos').hidden = mod !== 'laudos';
-  $('#mod-equip').hidden = mod !== 'equip';
-  $('#mod-receb').hidden = mod !== 'receb';
+  if (!MODS.includes(mod)) mod = 'inicio';
+  for (const m of MODS) $('#mod-' + m).hidden = m !== mod;
   $('#act-coletas').hidden = mod !== 'coletas';
-  // cabeçalho da página
-  const [titulo, sub, ic] = {
-    coletas: ['Remoção de hardware', 'Coletas do diag-hardware: linha do tempo, saúde e relatório técnico', 'chip'],
-    laudos: ['Laudos de manutenção', 'Laudos numerados, modelos personalizáveis e assinatura digital', 'doc'],
-    equip: ['Equipamentos', 'Histórico de coletas e laudos por patrimônio', 'monitor'],
-    receb: [Tp('modulo.titulo'), Tp('modulo.sub'), 'caixa'],
-  }[mod];
-  $('#pgTitulo').textContent = titulo; $('#pgSub').textContent = sub; $('#pgIcone').innerHTML = IC(ic);
-  document.title = titulo + ' · Central diag';
+  document.body.dataset.pagina = mod;
+  // menu, título da página e aba do navegador (nav.js)
+  if (typeof marcarNav === 'function') marcarNav();
 }
 
 async function route() {
@@ -72,13 +62,16 @@ async function route() {
     return renderLaudoList();
   }
   if (mod === 'equip') { showModule('equip'); return renderEquip(arg || ''); }
-  if (mod === 'receb') { await carregarTextosReceb(); showModule('receb'); return renderReceb(arg || ''); }
-  showModule('coletas');
+  if (mod === 'receb') { await carregarTextosReceb(); showModule('receb'); return renderReceb(h.split('/').slice(1).join('/') || ''); }
+  if (mod === 'coletas') return showModule('coletas');
+  if (mod === 'config') { await carregarTextosReceb(); showModule('config'); return renderConfig(); }
+  showModule('inicio');
+  renderInicio();
 }
 window.addEventListener('hashchange', route);
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-mod]');
-  if (b) { e.preventDefault(); location.hash = b.dataset.mod === 'coletas' ? '' : b.dataset.mod; if (b.dataset.mod === 'coletas') showModule('coletas'); }
+  if (b) { e.preventDefault(); location.hash = b.dataset.mod; }
 });
 window.addEventListener('beforeunload', e => { if (LD.dirty || MD.dirty) { e.preventDefault(); e.returnValue = ''; } });
 
