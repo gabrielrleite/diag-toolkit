@@ -335,6 +335,7 @@ async function desenharTrocas() {
   const cods = [...porCod.values()].sort((a, b) => b.n - a.n);
   box.innerHTML = !trocas.length ? tabelaTrocas([], true, dias) : `
     <div class="tr-resumo"><div class="stat"><div class="stat-tx"><div class="v">${trocas.length}</div><div class="l">troca${trocas.length > 1 ? 's' : ''} em ${esc(periodoTxt(dias))}</div></div></div>
+      ${(() => { const ant = trocas.filter(t => t.antecipada); return ant.length ? `<div class="stat"><div class="stat-tx"><div class="v" style="color:var(--warn)">${ant.length}</div><div class="l">antecipada${ant.length > 1 ? 's' : ''} (com mais de ${j.limiteAntecipada}% ainda)</div></div></div>` : ''; })()}
       <div class="tr-itens">${porItem.map(([k, n]) => `<span class="sup-tag-n"><span class="it-bola it-${k}">${k === 'caixa' ? IC('caixa') : ''}</span>${SUP_NOME[k]} <b>${n}</b></span>`).join('')}</div></div>
     <h3 class="sr-h3">Por código</h3>
     <div class="tablewrap"><table><thead><tr><th class="nosort">Código</th><th class="nosort">Item</th><th class="nosort t">Trocas</th><th class="nosort">Impressoras</th></tr></thead><tbody>
@@ -543,8 +544,8 @@ function tabelaTrocas(trocas, comImpressora, dias) {
     ${trocas.map(t => `<tr${comImpressora ? ` data-imp="${esc(t.selb)}"` : ''}><td class="t">${dataHora(t.t)}<br><small class="muted">${new Date(t.t).getFullYear()}</small></td>
       ${comImpressora ? `<td><b>${esc(t.selb)}</b> <span class="muted">${esc(t.modelo || '')}</span>${t.local ? `<br><small>${esc(t.localPrincipal ? t.localPrincipal + ' › ' + t.local : t.local)}</small>` : ''}</td>` : ''}
       <td><span class="sup-tag-n"><span class="it-bola it-${esc(t.item)}">${t.item === 'caixa' ? IC('caixa') : ''}</span>${esc(SUP_NOME[t.item] || t.item)}</span></td>
-      <td class="t">${t.de}% → <b>${t.para}%</b></td><td class="mono">${esc(t.codigo || '—')}</td></tr>`).join('')}</tbody></table></div>
-    <p class="muted"><small>Troca = o nível subiu de repente entre duas leituras (ex.: 4% → 100%). ${trocas.some(t => t.origem === 'historico') ? 'As mais antigas foram encontradas no histórico de níveis.' : ''}</small></p>`;
+      <td class="t">${t.de}% → <b>${t.para}%</b>${t.antecipada ? `<br><span class="badge warn" title="Trocado com ${t.de}% ainda no cartucho">antecipada</span>` : ''}</td><td class="mono">${esc(t.codigo || '—')}</td></tr>`).join('')}</tbody></table></div>
+    <p class="muted"><small>Troca = o nível subiu de repente entre duas leituras (ex.: 4% → 100%). ${trocas.some(t => t.antecipada) ? '<b>Antecipada</b> = tinta/toner trocado antes de acabar, com mais de 10% (padrão) ainda; gera alerta. ' : ''}${trocas.some(t => t.origem === 'historico') ? 'As mais antigas foram encontradas no histórico de níveis.' : ''}</small></p>`;
 }
 
 // histórico dos níveis: uma linha por tinta/toner/caixa, nas cores reais, com legenda e cursor

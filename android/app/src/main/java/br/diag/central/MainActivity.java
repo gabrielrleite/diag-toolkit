@@ -67,6 +67,8 @@ public class MainActivity extends Activity {
     static final String ACAO_INSTALAR = "br.diag.central.INSTALOU";
     private volatile long ultimaVerificacao = 0;
     private volatile boolean aplicarAoSair = false;
+    // foi pedir a permissão "instalar apps desta fonte": ao voltar com ela, continua a atualização
+    private boolean instalarAoVoltar = false;
 
     private WebView web;
     private SharedPreferences prefs;
@@ -134,6 +136,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (instalarAoVoltar) {
+            instalarAoVoltar = false;
+            if (getPackageManager().canRequestPackageInstalls()) instalarAtualizacao();
+            else web.evaluateJavascript("window.appAvisoInstalacao && window.appAvisoInstalacao('permissão para instalar não concedida')", null);
+        }
         // voltou ao app (talvez na rede do servidor): procura interface e app novos, no máximo a cada 30 min
         if (System.currentTimeMillis() - ultimaVerificacao > 30 * 60000) sincronizarAoFundo();
     }
@@ -344,7 +351,11 @@ public class MainActivity extends Activity {
         File f = apkNovo();
         if (!f.isFile()) return;
         if (!getPackageManager().canRequestPackageInstalls()) {
-            startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            // 1ª vez: o Android pede para permitir que este app instale atualizações; ao voltar, continua sozinho
+            instalarAoVoltar = true;
+            web.evaluateJavascript("window.appPedePermissao && window.appPedePermissao()", null);
+            try { startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))); }
+            catch (Exception e) { instalarAoVoltar = false; }
             return;
         }
         try {
@@ -412,12 +423,20 @@ public class MainActivity extends Activity {
     private static byte[] baixar(String url) throws IOException { return baixar(url, 20000); }
 
     private static byte[] baixar(String url, int timeout) throws IOException {
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        c.setConnectTimeout(6000);
-        c.setReadTimeout(timeout);
-        c.setUseCaches(false);
-        if (c.getResponseCode() != 200) throw new IOException("HTTP " + c.getResponseCode() + " em " + url);
-        try (InputStream in = c.getInputStream()) { return lerTudo(in); }
+        // segue redirecionamentos, inclusive de http para https (ex.: servidor sem o APK manda para o GitHub)
+        URL u = new URL(url);
+        for (int i = 0; i < 6; i++) {
+            HttpURLConnection c = (HttpURLConnection) u.openConnection();
+            c.setConnectTimeout(6000);
+            c.setReadTimeout(timeout);
+            c.setUseCaches(false);
+            c.setInstanceFollowRedirects(false);
+            int st = c.getResponseCode();
+            if (st >= 300 && st < 400 && c.getHeaderField("Location") != null) { u = new URL(u, c.getHeaderField("Location")); c.disconnect(); continue; }
+            if (st != 200) throw new IOException("HTTP " + st + " em " + url);
+            try (InputStream in = c.getInputStream()) { return lerTudo(in); }
+        }
+        throw new IOException("redirecionamentos demais em " + url);
     }
 
     private static byte[] lerTudo(InputStream in) throws IOException {

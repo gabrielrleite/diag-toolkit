@@ -131,9 +131,14 @@ async function previaMapaLocal(box, L) {
       const r = await api(`api/receb-locais/${L.id}/posicao`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) }).catch(() => null);
       const j = r ? await r.json().catch(() => ({})) : {};
       if (!r || !r.ok) { alert(j.erro || 'Não foi possível gravar a posição (sem conexão?).'); return; }
-      Object.assign(L, j); const c = CAD.locais.find(x => x.id === L.id); if (c) Object.assign(c, j);
+      const { completados, achadoPartes, ...dadosLocal } = j;
+      Object.assign(L, dadosLocal); const c = CAD.locais.find(x => x.id === L.id); if (c) Object.assign(c, dadosLocal);
+      // o mapa achou o endereço: completa no formulário os campos vazios (o servidor já gravou esses mesmos)
+      const feitos = typeof preencherEndereco === 'function' ? preencherEndereco(achadoPartes) : [];
       desenhar();
+      if (feitos.length) { const n = document.createElement('p'); n.className = 'lf-geo-msg'; n.innerHTML = `${IC('check')} Endereço completado pelo mapa: <b>${esc(feitos.join(', '))}</b>. Confira os campos acima.`; box.prepend(n); }
     };
+    box.gravarPosicao = gravar; // usado pela busca pelo nome do local (formulário)
     box.querySelector('#mlBuscar').onclick = e => { e.currentTarget.disabled = true; e.currentTarget.textContent = 'Buscando…'; gravar({ buscar: true }); };
     box.querySelector('#mlGps').onclick = e => {
       const b = e.currentTarget; b.disabled = true; b.textContent = 'Localizando…';
@@ -152,7 +157,9 @@ async function previaMapaLocal(box, L) {
       const mk = Lf.marker([pos.lat, pos.lon], { icon: marcadorIcone(Lf, cor, 1), draggable: true, title: 'Arraste para ajustar' }).addTo(m);
       mk.on('dragend', () => { const p = mk.getLatLng(); gravar({ lat: p.lat, lon: p.lng, fonte: 'manual' }); });
     } else {
-      m.setView([-14.5, -51], 4);
+      // sem posição: mostra a cidade do endereço padrão, se já foi achada em outro local; senão, o Brasil
+      const vizinho = CAD.padroes && CAD.padroes.cidade && CAD.locais.find(x => x.lat != null && nrm(x.cidade || '') === nrm(CAD.padroes.cidade));
+      if (vizinho) m.setView([vizinho.lat, vizinho.lon], 13); else m.setView([-14.5, -51], 4);
       m.on('click', ev => { if (confirm('Marcar a posição do local aqui?')) gravar({ lat: ev.latlng.lat, lon: ev.latlng.lng, fonte: 'manual' }); });
     }
     setTimeout(() => m.invalidateSize(), 200);

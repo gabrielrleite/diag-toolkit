@@ -20,9 +20,10 @@ function abasReceb(on) {
 }
 
 async function carregarLocais() {
-  const [r, rc] = await Promise.all([api('api/receb-locais').catch(() => null), api('api/receb-locais/categorias').catch(() => null)]);
+  const [r, rc, rp] = await Promise.all([api('api/receb-locais').catch(() => null), api('api/receb-locais/categorias').catch(() => null), api('api/receb-locais/padroes').catch(() => null)]);
   CAD.locais = r && r.ok ? await r.json() : [];
   CAD.categorias = rc && rc.ok ? await rc.json() : [];
+  CAD.padroes = rp && rp.ok ? await rp.json().catch(() => ({})) : (CAD.padroes || {});
   return CAD.locais;
 }
 // ---------------------------------------------------------------- categorias dos locais (personalizáveis)
@@ -39,6 +40,45 @@ const catBadge = (c, herdada = false) => c ? `<span class="cat-tag cat-${esc(c.c
 // filtro por categoria ('' = todas, '-' = sem categoria)
 const casaCategoria = (nome, f) => !f || (f === '-' ? !categoriaDoLocal(nome) : (categoriaDoLocal(nome) || {}).id === f);
 const selectCategoria = (id, atual) => `<select id="${id}"><option value="">todas</option>${CAD.categorias.map(c => `<option value="${esc(c.id)}" ${atual === c.id ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}<option value="-" ${atual === '-' ? 'selected' : ''}>sem categoria</option></select>`;
+
+// janela: endereço padrão (cidade, UF e CEP do município) dos locais novos e das buscas no mapa
+const textoPadrao = P => P && P.cidade ? [P.cidade, P.uf].filter(Boolean).join('/') + (P.cep ? ' · ' + P.cep : '') : '';
+function enderecoPadrao() {
+  return new Promise(resolve => {
+    const P = CAD.padroes || {}, d = document.createElement('dialog');
+    const ufs = 'AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' ');
+    d.className = 'dlg';
+    d.innerHTML = `<form><h2>Endereço padrão</h2>
+      <p class="muted">Cidade e UF (e o CEP geral do município, se houver) já vêm preenchidos nos locais novos e ajudam a achar os endereços e os nomes no mapa.</p>
+      <div class="dlg-row">
+        <label>CEP do município <input id="epCep" value="${esc(P.cep || '')}" maxlength="9" inputmode="numeric" placeholder="00000-000"><small class="lf-cep-msg muted" id="epMsg"></small></label>
+        <label>UF <select id="epUf"><option value=""></option>${ufs.map(u => `<option ${P.uf === u ? 'selected' : ''}>${u}</option>`).join('')}</select></label>
+      </div>
+      <label>Cidade <input id="epCidade" value="${esc(P.cidade || '')}" maxlength="120"></label>
+      <div class="dlg-actions"><button type="button" class="btn ghost" id="epCancelar">Cancelar</button><button type="submit" class="btn" id="epSalvar">Salvar</button></div></form>`;
+    document.body.appendChild(d); d.showModal();
+    const q = s => d.querySelector(s);
+    q('#epCep').addEventListener('input', async e => {
+      const dg = e.target.value.replace(/\D/g, '').slice(0, 8); e.target.value = dg.length > 5 ? dg.slice(0, 5) + '-' + dg.slice(5) : dg;
+      if (dg.length !== 8) return;
+      q('#epMsg').textContent = 'Buscando o CEP…';
+      const r = await api('api/endereco/cep/' + dg).catch(() => null), j = r && r.ok ? await r.json().catch(() => ({})) : null;
+      if (!j) { q('#epMsg').textContent = r && r.status === 404 ? 'CEP não encontrado.' : 'Não foi possível consultar o CEP.'; return; }
+      if (j.cidade) q('#epCidade').value = j.cidade;
+      if (j.uf) q('#epUf').value = j.uf;
+      q('#epMsg').textContent = `${j.cidade || ''}${j.uf ? '/' + j.uf : ''}`;
+    });
+    q('#epCancelar').onclick = () => d.close();
+    q('form').onsubmit = async e => {
+      e.preventDefault(); const bt = q('#epSalvar'); bt.disabled = true;
+      const corpo = { cep: q('#epCep').value.trim(), cidade: q('#epCidade').value.trim(), uf: q('#epUf').value };
+      const r = await api('api/receb-locais/padroes', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) }).catch(() => null);
+      if (!r || !r.ok) { bt.disabled = false; const er = r ? (await r.json().catch(() => ({}))).erro : ''; return alert('Não foi possível salvar: ' + (er || 'servidor indisponível.')); }
+      CAD.padroes = await r.json(); d.salvou = true; d.close();
+    };
+    d.addEventListener('close', () => { d.remove(); resolve(!!d.salvou); });
+  });
+}
 
 // janela: criar, renomear, colorir e excluir categorias
 function gerenciarCategorias() {
@@ -158,6 +198,7 @@ async function renderLocais(editarId) {
     ${editando ? formLocal(editando) : ''}
     <div class="panel" data-recolher="locais-cad">
       <div class="head-row"><h2>${TX('locais.titulo')}</h2><div class="filters" style="margin:0">
+        <button class="btn ghost" id="lcPadrao" title="Cidade, UF e CEP do município: já vêm nos locais novos e orientam as buscas no mapa">${IC('local')}Endereço padrão${textoPadrao(CAD.padroes) ? `: <small>${esc(textoPadrao(CAD.padroes))}</small>` : ''}</button>
         <button class="btn ghost" id="lcCats" title="Criar, renomear e excluir categorias">${IC('tag')}Categorias</button>
         <button class="btn ghost" id="lcCategorizar" disabled title="Definir a categoria dos locais marcados">${IC('tag')}Definir categoria</button>
         <button class="btn ghost" id="lcUnificar" disabled title="Marque os locais (salas, blocos...) que ficam dentro de um mesmo local principal">${IC('local')}Unificar selecionados</button>
@@ -264,6 +305,7 @@ async function renderLocais(editarId) {
   };
   $('#lcNovo').addEventListener('click', () => { location.hash = 'receb/locais~novo'; });
   $('#lcCats').addEventListener('click', async () => { if (await gerenciarCategorias()) renderLocais(editarId); });
+  $('#lcPadrao').addEventListener('click', async () => { if (await enderecoPadrao()) renderLocais(editarId); });
   el.querySelectorAll('[data-fcat]').forEach(b => b.addEventListener('click', () => {
     CAD.fCat = b.dataset.fcat; el.querySelectorAll('[data-fcat]').forEach(x => x.classList.toggle('on', x === b)); desenharCad();
   }));
@@ -420,23 +462,28 @@ function escolherPrincipal(nomes, sugestoes) {
 }
 
 function formLocal(L) {
-  const v = k => esc(L[k] || (k === 'nome' && !L.id ? CAD.novoNome || '' : ''));
+  // local novo: cidade, UF e CEP do endereço padrão
+  const P = !L.id ? CAD.padroes || {} : {};
+  const v = k => esc(L[k] || (k === 'nome' && !L.id ? CAD.novoNome || '' : '') || (['cidade', 'cep'].includes(k) && P[k]) || '');
+  const uf = L.uf || (!L.id && P.uf) || '';
   const ufs = 'AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' ');
   return `<div class="panel" id="lcForm">
     <div class="head-row"><h2>${L.id ? 'Editar local' : 'Novo local'}</h2></div>
     <div class="rep-grid">
       <label class="full">Nome do local (como aparece nas folhas) <input id="lfNome" value="${v('nome')}" maxlength="160" required></label>
+      <div class="full lf-busca"><button type="button" class="btn ghost small" id="lfBuscaNome" title="Procura o nome no mapa${P.cidade || (CAD.padroes || {}).cidade ? ' (primeiro em ' + esc((CAD.padroes || {}).cidade) + ')' : ''}">${IC('busca')}Buscar endereço pelo nome</button>
+        <small class="muted" id="lfBuscaMsg"></small><div id="lfBuscaRes" class="lf-busca-res"></div></div>
       <label>Categoria <select id="lfCategoria"><option value="">— sem categoria${L.pai ? ' (usa a do principal)' : ''} —</option>
         ${CAD.categorias.map(c => `<option value="${esc(c.id)}" ${L.categoria === c.id ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}</select></label>
       <label>Sala / sublocal de <select id="lfPai"><option value="">— nenhum: é um local principal —</option>
         ${CAD.locais.filter(x => !x.pai && x.id !== L.id).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')).map(x => `<option value="${esc(x.id)}" ${L.pai === x.id ? 'selected' : ''}>${esc(x.nome)}</option>`).join('')}</select></label>
-      <label>CEP <input id="lfCep" value="${v('cep')}" maxlength="9" inputmode="numeric" placeholder="00000-000"></label>
+      <label>CEP <input id="lfCep" value="${v('cep')}" maxlength="9" inputmode="numeric" placeholder="00000-000"><small class="lf-cep-msg muted" id="lfCepMsg"></small></label>
       <label class="full">Logradouro <input id="lfLogradouro" value="${v('logradouro')}" maxlength="200" placeholder="Rua, avenida..."></label>
       <label>Número <input id="lfNumero" value="${v('numero')}" maxlength="20"></label>
       <label>Complemento <input id="lfComplemento" value="${v('complemento')}" maxlength="120" placeholder="sala, andar, bloco..."></label>
       <label>Bairro <input id="lfBairro" value="${v('bairro')}" maxlength="120"></label>
       <label>Cidade <input id="lfCidade" value="${v('cidade')}" maxlength="120"></label>
-      <label>UF <select id="lfUf"><option value=""></option>${ufs.map(u => `<option ${L.uf === u ? 'selected' : ''}>${u}</option>`).join('')}</select></label>
+      <label>UF <select id="lfUf"><option value=""></option>${ufs.map(u => `<option ${uf === u ? 'selected' : ''}>${u}</option>`).join('')}</select></label>
       <label class="full">Ponto de referência <input id="lfReferencia" value="${v('referencia')}" maxlength="300"></label>
       <label class="full">Observações <textarea id="lfObs" rows="2" maxlength="1000">${v('obs')}</textarea></label>
     </div>
@@ -444,12 +491,37 @@ function formLocal(L) {
     <div class="dlg-actions"><a class="btn ghost" href="#receb/locais">Cancelar</a><button class="btn" id="lfSalvar">Salvar local</button></div>
   </div>`;
 }
+// preenche no formulário do local os campos de endereço que estão vazios; devolve os nomes preenchidos
+const CAMPO_END_TXT = { logradouro: 'rua', numero: 'número', bairro: 'bairro', cidade: 'cidade', uf: 'UF', cep: 'CEP' };
+function preencherEndereco(partes, forcar = []) {
+  const feitos = [];
+  for (const [k, txt] of Object.entries(CAMPO_END_TXT)) {
+    const el = document.getElementById('lf' + k[0].toUpperCase() + k.slice(1)), v = partes && partes[k];
+    if (!el || !v || (el.value.trim() && !forcar.includes(k))) continue;
+    el.value = v; feitos.push(txt);
+    el.classList.remove('sf-preenchido'); void el.offsetWidth; el.classList.add('sf-preenchido');
+  }
+  return feitos;
+}
 function ligarFormLocal(L) {
   if (L.id && $('#lfMapa')) previaMapaLocal($('#lfMapa'), L);
   CAD.novoNome = '';
   $('#lcForm').scrollIntoView({ block: 'start' });
   $('#lfNome').focus();
-  $('#lfCep').addEventListener('input', e => { const d = e.target.value.replace(/\D/g, '').slice(0, 8); e.target.value = d.length > 5 ? d.slice(0, 5) + '-' + d.slice(5) : d; });
+  ligarBuscaNome(L);
+  // CEP completo: busca rua, bairro, cidade e UF (só preenche o que estiver vazio)
+  let ultimoCep = '';
+  $('#lfCep').addEventListener('input', async e => {
+    const d = e.target.value.replace(/\D/g, '').slice(0, 8); e.target.value = d.length > 5 ? d.slice(0, 5) + '-' + d.slice(5) : d;
+    const msg = $('#lfCepMsg');
+    if (d.length !== 8 || d === ultimoCep) { if (d.length !== 8) msg.textContent = ''; return; }
+    ultimoCep = d; msg.textContent = 'Buscando o CEP…';
+    const r = await api('api/endereco/cep/' + d).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : {};
+    if (!r || !r.ok) { msg.textContent = r && r.status === 404 ? 'CEP não encontrado.' : 'Não foi possível consultar o CEP' + (r ? '' : ' (sem conexão)') + '.'; return; }
+    const feitos = preencherEndereco(j);
+    msg.textContent = feitos.length ? `Preenchido pelo CEP: ${feitos.join(', ')}.` : 'CEP encontrado (os campos já estavam preenchidos).';
+  });
   $('#lfSalvar').addEventListener('click', async e => {
     const corpo = {};
     for (const k of ['nome', 'cep', 'logradouro', 'numero', 'complemento', 'bairro', 'cidade', 'uf', 'referencia', 'obs', 'pai', 'categoria']) corpo[k] = $('#lf' + k[0].toUpperCase() + k.slice(1)).value.trim();
@@ -458,9 +530,47 @@ function ligarFormLocal(L) {
     const r = await api('api/receb-locais' + (L.id ? '/' + L.id : ''), { method: L.id ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) }).catch(() => null);
     e.target.disabled = false;
     if (!r || !r.ok) { const er = r ? (await r.json().catch(() => ({}))).erro : ''; return alert('Não foi possível salvar: ' + (er || 'servidor indisponível.')); }
+    // local novo com lugar escolhido na busca pelo nome: grava a posição achada
+    const pos = CAD.posNova; CAD.posNova = null;
+    if (!L.id && pos) { const novo = await r.json().catch(() => null); if (novo && novo.id) await api(`api/receb-locais/${novo.id}/posicao`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(pos) }).catch(() => null); }
     // renomeou um local cadastrado: oferece atualizar as entregas com o nome antigo
     if (L.id && L.nome && nrm(L.nome) !== nrm(corpo.nome) && confirm(`Trocar também “${L.nome}” por “${corpo.nome}” nas entregas já registradas?`)) await corrigirLote('local', L.nome, corpo.nome);
     location.hash = 'receb/locais';
+  });
+}
+
+// busca pelo nome do local no mapa (escola, UBS...): mostra os lugares achados; escolher um preenche o endereço e a posição
+function ligarBuscaNome(L) {
+  CAD.posNova = null;
+  const msg = $('#lfBuscaMsg'), box = $('#lfBuscaRes');
+  $('#lfBuscaNome').addEventListener('click', async e => {
+    const q = $('#lfNome').value.trim();
+    if (q.length < 3) { alert('Digite o nome do local (ao menos 3 letras).'); return $('#lfNome').focus(); }
+    const b = e.currentTarget; b.disabled = true; msg.textContent = 'Procurando no mapa…'; box.innerHTML = '';
+    const r = await api('api/endereco/busca?q=' + encodeURIComponent(q)).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : {};
+    b.disabled = false;
+    if (!r || !r.ok) { msg.textContent = j.erro || 'Sem conexão com o servidor.'; return; }
+    const lista = j.resultados || [];
+    msg.textContent = !lista.length ? `Nada encontrado para “${q}”. Tente outro nome ou preencha o endereço.`
+      : `${lista.length === 1 ? '1 lugar encontrado' : lista.length + ' lugares encontrados'}${j.cidade ? (j.naCidade ? ' em ' + j.cidade : ` (nada em ${j.cidade}; resultados de outras cidades)`) : ''}. Escolha o certo:`;
+    box.innerHTML = lista.map((x, i) => `<button type="button" class="lf-res" data-i="${i}"><b>${esc(x.nome || x.endereco.split(',')[0])}</b><small class="muted">${esc(x.endereco)}</small></button>`).join('')
+      + (lista.length ? '<button type="button" class="btn ghost small" id="lfBuscaFechar">Nenhum destes</button>' : '');
+    if ($('#lfBuscaFechar')) $('#lfBuscaFechar').onclick = () => { box.innerHTML = ''; msg.textContent = ''; };
+    box.querySelectorAll('.lf-res').forEach(el => el.addEventListener('click', async () => {
+      const x = lista[+el.dataset.i], p = x.partes || {};
+      // campos já digitados e diferentes: pergunta antes de trocar
+      const diferentes = Object.keys(CAMPO_END_TXT).filter(k => { const c = document.getElementById('lf' + k[0].toUpperCase() + k.slice(1)); return p[k] && c && c.value.trim() && nrm(c.value) !== nrm(p[k]); });
+      const forcar = diferentes.length && confirm(`Trocar ${diferentes.map(k => CAMPO_END_TXT[k]).join(', ')} pelo endereço encontrado?\n\n${x.endereco}`) ? diferentes : [];
+      // o endereço digitado não é do lugar: o ponto do mapa pode não bater; troca o número também
+      if (forcar.includes('logradouro') && !p.numero && $('#lfNumero').value.trim()) $('#lfNumero').value = '';
+      const feitos = preencherEndereco(p, forcar);
+      box.innerHTML = '';
+      msg.innerHTML = `${IC('check')} <b>${esc(x.nome)}</b> — ${feitos.length ? 'preenchido: ' + esc(feitos.join(', ')) : 'o endereço já estava preenchido'}. Posição no mapa marcada${L.id ? '' : ' ao salvar'}.`;
+      const pos = { lat: x.lat, lon: x.lon, fonte: 'manual', achado: x.endereco, partes: p };
+      if (L.id && $('#lfMapa') && $('#lfMapa').gravarPosicao) await $('#lfMapa').gravarPosicao(pos);
+      else CAD.posNova = pos;
+    }));
   });
 }
 
