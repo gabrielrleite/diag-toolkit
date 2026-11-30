@@ -430,7 +430,7 @@ function formLocal(L) {
         ${CAD.categorias.map(c => `<option value="${esc(c.id)}" ${L.categoria === c.id ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}</select></label>
       <label>Sala / sublocal de <select id="lfPai"><option value="">— nenhum: é um local principal —</option>
         ${CAD.locais.filter(x => !x.pai && x.id !== L.id).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')).map(x => `<option value="${esc(x.id)}" ${L.pai === x.id ? 'selected' : ''}>${esc(x.nome)}</option>`).join('')}</select></label>
-      <label>CEP <input id="lfCep" value="${v('cep')}" maxlength="9" inputmode="numeric" placeholder="00000-000"></label>
+      <label>CEP <input id="lfCep" value="${v('cep')}" maxlength="9" inputmode="numeric" placeholder="00000-000"><small class="lf-cep-msg muted" id="lfCepMsg"></small></label>
       <label class="full">Logradouro <input id="lfLogradouro" value="${v('logradouro')}" maxlength="200" placeholder="Rua, avenida..."></label>
       <label>Número <input id="lfNumero" value="${v('numero')}" maxlength="20"></label>
       <label>Complemento <input id="lfComplemento" value="${v('complemento')}" maxlength="120" placeholder="sala, andar, bloco..."></label>
@@ -444,12 +444,36 @@ function formLocal(L) {
     <div class="dlg-actions"><a class="btn ghost" href="#receb/locais">Cancelar</a><button class="btn" id="lfSalvar">Salvar local</button></div>
   </div>`;
 }
+// preenche no formulário do local os campos de endereço que estão vazios; devolve os nomes preenchidos
+const CAMPO_END_TXT = { logradouro: 'rua', numero: 'número', bairro: 'bairro', cidade: 'cidade', uf: 'UF', cep: 'CEP' };
+function preencherEndereco(partes, forcar = []) {
+  const feitos = [];
+  for (const [k, txt] of Object.entries(CAMPO_END_TXT)) {
+    const el = document.getElementById('lf' + k[0].toUpperCase() + k.slice(1)), v = partes && partes[k];
+    if (!el || !v || (el.value.trim() && !forcar.includes(k))) continue;
+    el.value = v; feitos.push(txt);
+    el.classList.remove('sf-preenchido'); void el.offsetWidth; el.classList.add('sf-preenchido');
+  }
+  return feitos;
+}
 function ligarFormLocal(L) {
   if (L.id && $('#lfMapa')) previaMapaLocal($('#lfMapa'), L);
   CAD.novoNome = '';
   $('#lcForm').scrollIntoView({ block: 'start' });
   $('#lfNome').focus();
-  $('#lfCep').addEventListener('input', e => { const d = e.target.value.replace(/\D/g, '').slice(0, 8); e.target.value = d.length > 5 ? d.slice(0, 5) + '-' + d.slice(5) : d; });
+  // CEP completo: busca rua, bairro, cidade e UF (só preenche o que estiver vazio)
+  let ultimoCep = '';
+  $('#lfCep').addEventListener('input', async e => {
+    const d = e.target.value.replace(/\D/g, '').slice(0, 8); e.target.value = d.length > 5 ? d.slice(0, 5) + '-' + d.slice(5) : d;
+    const msg = $('#lfCepMsg');
+    if (d.length !== 8 || d === ultimoCep) { if (d.length !== 8) msg.textContent = ''; return; }
+    ultimoCep = d; msg.textContent = 'Buscando o CEP…';
+    const r = await api('api/endereco/cep/' + d).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : {};
+    if (!r || !r.ok) { msg.textContent = r && r.status === 404 ? 'CEP não encontrado.' : 'Não foi possível consultar o CEP' + (r ? '' : ' (sem conexão)') + '.'; return; }
+    const feitos = preencherEndereco(j);
+    msg.textContent = feitos.length ? `Preenchido pelo CEP: ${feitos.join(', ')}.` : 'CEP encontrado (os campos já estavam preenchidos).';
+  });
   $('#lfSalvar').addEventListener('click', async e => {
     const corpo = {};
     for (const k of ['nome', 'cep', 'logradouro', 'numero', 'complemento', 'bairro', 'cidade', 'uf', 'referencia', 'obs', 'pai', 'categoria']) corpo[k] = $('#lf' + k[0].toUpperCase() + k.slice(1)).value.trim();

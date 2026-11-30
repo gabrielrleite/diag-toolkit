@@ -711,11 +711,14 @@ const chaveEndereco = L => normRec([L.logradouro, L.numero, L.bairro, L.cidade, 
 async function geocodificar(L) {
   const tentar = async params => {
     const u = new URL(GEOCODER_URL);
-    for (const [k, v] of Object.entries({ format: 'jsonv2', limit: '1', countrycodes: 'br', 'accept-language': 'pt-BR', ...params })) if (v) u.searchParams.set(k, v);
+    for (const [k, v] of Object.entries({ format: 'jsonv2', limit: '1', countrycodes: 'br', 'accept-language': 'pt-BR', addressdetails: '1', ...params })) if (v) u.searchParams.set(k, v);
     const r = await fetch(u, { headers: { 'User-Agent': 'CentralDiag/1.0 (servidor interno de TI)' }, signal: AbortSignal.timeout(15000) });
     if (!r.ok) throw new Error('geocodificação ' + r.status);
     const j = await r.json();
-    return j && j[0] ? { lat: +(+j[0].lat).toFixed(6), lon: +(+j[0].lon).toFixed(6), achado: j[0].display_name || '' } : null;
+    if (!j || !j[0]) return null;
+    // busca pelo endereço: rua e número vieram de quem digitou; o mapa só completa bairro, cidade, UF e CEP
+    const { logradouro, numero, ...partes } = partesEndereco(j[0].address);
+    return { lat: +(+j[0].lat).toFixed(6), lon: +(+j[0].lon).toFixed(6), achado: j[0].display_name || '', partes };
   };
   // endereço completo; se não achar, sem o número; por fim só CEP/cidade (fica no centro da rua/cidade)
   const rua = [L.logradouro, L.numero].filter(Boolean).join(', ');
@@ -724,6 +727,60 @@ async function geocodificar(L) {
     || (L.logradouro && await tentar({ street: L.logradouro, city: L.cidade, state: L.uf }))
     || await tentar({ postalcode: L.cep, city: L.cidade, state: L.uf });
 }
+// endereço do OpenStreetMap -> campos do cadastro (rua, número, bairro, cidade, UF, CEP)
+const UFS = new Set('AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' '));
+function partesEndereco(a) {
+  if (!a || typeof a !== 'object') return {};
+  const uf = String(a['ISO3166-2-lvl4'] || '').replace(/^BR-/, '');
+  const cep = String(a.postcode || '').replace(/\D/g, '');
+  const p = {
+    logradouro: a.road || a.pedestrian || a.footway || a.residential || '', numero: a.house_number || '',
+    bairro: a.suburb || a.neighbourhood || a.quarter || a.city_district || '', cidade: a.city || a.town || a.village || a.municipality || '',
+    uf: UFS.has(uf) ? uf : '', cep: cep.length === 8 ? cep.slice(0, 5) + '-' + cep.slice(5) : '',
+  };
+  return Object.fromEntries(Object.entries(p).filter(([, v]) => v).map(([k, v]) => [k, String(v).slice(0, 200)]));
+}
+// completa só os campos vazios do local (nunca troca o que foi digitado)
+function completarVazios(L, partes) {
+  const feitos = [];
+  for (const [k, v] of Object.entries(partes || {})) if (v && !String(L[k] || '').trim()) { L[k] = v; feitos.push(k); }
+  return feitos;
+}
+// posição -> endereço (marcada no mapa / GPS do celular)
+async function enderecoDaPosicao(lat, lon) {
+  const u = new URL(GEOCODER_URL.replace(/\/search\/?$/, '/reverse'));
+  for (const [k, v] of Object.entries({ format: 'jsonv2', lat, lon, zoom: '18', addressdetails: '1', 'accept-language': 'pt-BR' })) u.searchParams.set(k, v);
+  const r = await fetch(u, { headers: { 'User-Agent': 'CentralDiag/1.0 (servidor interno de TI)' }, signal: AbortSignal.timeout(15000) });
+  if (!r.ok) throw new Error('endereço ' + r.status);
+  const j = await r.json();
+  return j && j.address ? partesEndereco(j.address) : {};
+}
+// CEP -> endereço (ViaCEP, base dos Correios); guardado em memória
+const CEP_URL = process.env.CEP_URL || 'https://viacep.com.br/ws/{cep}/json/';
+const cepCache = new Map();
+async function buscarCep(cep) {
+  const d = String(cep || '').replace(/\D/g, '');
+  if (d.length !== 8) throw new Error('CEP deve ter 8 números.');
+  if (cepCache.has(d)) return cepCache.get(d);
+  const r = await fetch(CEP_URL.replace('{cep}', d), { headers: { 'User-Agent': 'CentralDiag/1.0' }, signal: AbortSignal.timeout(10000) });
+  if (!r.ok) throw new Error('consulta do CEP ' + r.status);
+  const j = await r.json();
+  if (!j || j.erro) return null;
+  const res = Object.fromEntries(Object.entries({ cep: d.slice(0, 5) + '-' + d.slice(5), logradouro: j.logradouro, bairro: j.bairro, cidade: j.localidade, uf: UFS.has(j.uf) ? j.uf : '', complemento: '' })
+    .filter(([, v]) => v).map(([k, v]) => [k, String(v).slice(0, 200)]));
+  if (cepCache.size > 2000) cepCache.clear();
+  cepCache.set(d, res);
+  return res;
+}
+async function cepRoute(req, res, url, cep) {
+  req.resume();
+  if (!canRead(req, url)) return json(res, 401, { erro: 'Token de leitura necessário.' });
+  try {
+    const r = await buscarCep(cep);
+    return r ? json(res, 200, r) : json(res, 404, { erro: 'CEP não encontrado.' });
+  } catch (e) { return json(res, /8 números/.test(e.message) ? 400 : 502, { erro: e.message }); }
+}
+
 const geo = { fila: [], rodando: false };
 function agendarGeo(id) { if (GEOCODIFICAR && !geo.fila.includes(id)) { geo.fila.push(id); processarGeo(); } }
 async function processarGeo() {
@@ -739,7 +796,9 @@ async function processarGeo() {
       await withLock('receb-locais', async () => {
         const db = await lerLocais(), x = db.locais.find(l => l.id === id);
         if (!x || ['manual', 'gps'].includes(x.geoFonte)) return;
-        Object.assign(x, r ? { lat: r.lat, lon: r.lon, geoFonte: 'endereco', geoAchado: r.achado.slice(0, 300) } : { lat: null, lon: null, geoFonte: 'nao-achado', geoAchado: '' }, { geoEndereco: chaveEndereco(x), geoEm: new Date().toISOString() });
+        Object.assign(x, r ? { lat: r.lat, lon: r.lon, geoFonte: 'endereco', geoAchado: r.achado.slice(0, 300) } : { lat: null, lon: null, geoFonte: 'nao-achado', geoAchado: '' }, { geoEm: new Date().toISOString() });
+        if (r) completarVazios(x, r.partes); // CEP, bairro, UF... que faltavam
+        x.geoEndereco = chaveEndereco(x);
         await writeJsonAtomic(LOCAIS_FILE, db);
       });
       await new Promise(ok => setTimeout(ok, 1100)); // política do OpenStreetMap: 1 consulta por segundo
@@ -751,7 +810,7 @@ async function posicaoLocalRoute(req, res, url, id) {
   if (!canRead(req, url)) { req.resume(); return json(res, 401, { erro: 'Token de leitura necessário.' }); }
   if (req.method !== 'POST') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
   let b; try { b = await readJsonBody(req, 5000); } catch { return json(res, 400, { erro: 'Dados inválidos.' }); }
-  let novo;
+  let novo, partes = {};
   if (b.buscar) {
     const L = (await lerLocais()).locais.find(l => l.id === id);
     if (!L) return json(res, 404, { erro: 'Local não encontrado.' });
@@ -760,22 +819,28 @@ async function posicaoLocalRoute(req, res, url, id) {
     let r; try { r = await geocodificar(L); } catch (e) { return json(res, 502, { erro: 'O serviço de mapas não respondeu (' + e.message + ').' }); }
     if (!r) return json(res, 404, { erro: 'Endereço não encontrado no mapa. Marque a posição à mão (arraste o marcador) ou use a localização do celular no local.' });
     novo = { lat: r.lat, lon: r.lon, geoFonte: 'endereco', geoAchado: r.achado.slice(0, 300) };
+    partes = r.partes;
   } else if (b.limpar) {
     novo = { lat: null, lon: null, geoFonte: '', geoAchado: '' };
   } else {
     const lat = +b.lat, lon = +b.lon;
     if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180) || (!lat && !lon)) return json(res, 400, { erro: 'Posição inválida.' });
     novo = { lat: +lat.toFixed(6), lon: +lon.toFixed(6), geoFonte: b.fonte === 'gps' ? 'gps' : 'manual', geoAchado: '' };
+    // endereço do ponto marcado (para completar o cadastro); sem serviço de mapas, segue sem ele
+    if (GEOCODIFICAR) partes = await enderecoDaPosicao(novo.lat, novo.lon).catch(() => ({}));
   }
   const out = await withLock('receb-locais', async () => {
     const db = await lerLocais(), x = db.locais.find(l => l.id === id);
     if (!x) return null;
-    Object.assign(x, novo, { geoEm: new Date().toISOString(), geoEndereco: chaveEndereco(x) });
+    Object.assign(x, novo, { geoEm: new Date().toISOString() });
+    // completa os campos vazios do endereço com o que o mapa achou (o digitado nunca é trocado)
+    const completados = b.completar === false ? [] : completarVazios(x, partes);
+    x.geoEndereco = chaveEndereco(x);
     await writeJsonAtomic(LOCAIS_FILE, db);
-    return x;
+    return { ...x, completados, achadoPartes: partes };
   });
   if (!out) return json(res, 404, { erro: 'Local não encontrado.' });
-  await audit({ acao: 'local_posicao', local: id, fonte: out.geoFonte, ip: ipOf(req) });
+  await audit({ acao: 'local_posicao', local: id, fonte: out.geoFonte, completados: out.completados, ip: ipOf(req) });
   return json(res, 200, out);
 }
 
@@ -2489,6 +2554,8 @@ const server = http.createServer(async (req, res) => {
     const sc = p.match(/^\/api\/receb-selbs(?:\/([^/]+))?$/);
     if (sc) return await selbsRoute(req, res, url, sc[1]);
     if (p === '/api/receb-textos') return await textosRoute(req, res, url);
+    const cp = p.match(/^\/api\/endereco\/cep\/([0-9-]{8,9})$/);
+    if (cp) return await cepRoute(req, res, url, cp[1]);
     const lg = p.match(/^\/api\/receb-locais\/([0-9a-f]{10})\/posicao$/);
     if (lg) return await posicaoLocalRoute(req, res, url, lg[1]);
     const lc = p.match(/^\/api\/receb-locais(?:\/([^/]+))?$/);

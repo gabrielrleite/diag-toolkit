@@ -1046,3 +1046,6 @@ tr.es-pend { background: var(--accent-soft); }
 .gps-lista .btn { justify-content: center; min-height: 44px; }
 .lf-mapa { margin: 14px 0; }
 .mapa-pino span b { transform: rotate(45deg); }
+.lf-cep-msg { display: block; margin-top: 3px; font-size: 12px; font-weight: 500; }
+.lf-geo-msg { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; padding: 6px 10px; border-radius: 8px; background: var(--ok-soft); color: var(--ok); font-size: 13px; }
+.lf-geo-msg .ic { width: 14px; height: 14px; }
