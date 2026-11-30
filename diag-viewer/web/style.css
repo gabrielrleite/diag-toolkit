@@ -1079,3 +1079,10 @@ tr.es-pend { background: var(--accent-soft); }
   .rel-doc, .rel-doc *, .em-comprovante, .em-comprovante * { visibility: visible; }
   .rel-doc, .em-comprovante { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+/* monitoramento intensivo */
+.int-novo { display: flex; flex-direction: column; gap: 10px; padding: 12px; margin: 0 0 12px; border: 1px dashed var(--line-2); border-radius: 10px; }
+#srIntP h2 .ic { width: 18px; height: 18px; vertical-align: -3px; margin-right: 6px; color: var(--accent); }
+.int-fim { margin-top: 10px; font-size: 13px; }
+.int-fim summary { cursor: pointer; color: var(--muted); }
+.int-fim ul { margin: 6px 0 0; padding-left: 18px; }
+.badge .ic { width: 12px; height: 12px; }

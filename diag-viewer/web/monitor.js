@@ -266,6 +266,7 @@ async function renderSuprimentosResumo() {
         <td class="t">${(() => { const e = g.cod && estoqueDoCodigo(g.cod); return !e ? `<a class="muted" href="#receb/estoque" title="Não está no estoque">—</a>` : `<a href="#receb/estoque" class="badge ${e.qtd >= g.selbs.length ? 'ok' : e.qtd ? 'warn' : 'bad'}" title="${esc(e.guardado || '')}">${e.qtd}</a>`; })()}</td></tr>`).join('')}
       </tbody></table></div>` : ''}
     </div>
+    ${painelIntensivoHtml()}
     <div class="panel">
       <div class="filters">
         <label>Buscar <input type="search" id="srQ" value="${esc(SR.q)}" placeholder="SELB, local, modelo, código" style="min-width:240px"></label>
@@ -315,6 +316,7 @@ async function renderSuprimentosResumo() {
   if ($('#srCat')) $('#srCat').addEventListener('change', e => { SR.cat = e.target.value; desenhar(); });
   desenharCodigos();
   desenharTrocas();
+  INT.dados = null; desenharIntensivo(imps);
   $('#srTrDias').addEventListener('change', e => { SR.diasTr = +e.target.value; desenharTrocas(); });
   if ($('#srCat')) $('#srCat').addEventListener('change', () => desenharTrocas());
   ligarRecolhiveis(el);
@@ -482,6 +484,7 @@ async function renderImpressora(selb) {
   if (!CAD.locais.length) await carregarLocais(); // "Como chegar" (GPS) precisa do cadastro do local
   const i = MON.dados && MON.dados.impressoras.find(x => RecebOCR.chaveSelb(x.selb) === RecebOCR.chaveSelb(selb));
   const dias = MON.diasDet;
+  await carregarIntensivo();
   const r = await api(`api/monitor/historico?selb=${encodeURIComponent(selb)}&dias=${dias}`).catch(() => null);
   const H = r && r.ok ? await r.json() : { pings: [], quedas: [], intervaloMin: 5 };
   const pings = H.pings, on = pings.filter(p => p.on).length;
@@ -502,6 +505,8 @@ async function renderImpressora(selb) {
     </div>
     <div class="panel"><div class="head-row"><h2>Tinta, toner e caixa de manutenção</h2><div class="filters" style="margin:0">
         <small class="muted">${supDe(selb) ? `lido ${haQuanto(supDe(selb).lidoEm)}${supDe(selb).modelo ? ' · ' + esc(supDe(selb).modelo) : ''}` : 'ainda não lido'}</small>
+        ${badgeIntensivo(selb)}
+        <button class="btn ghost small" id="impIntensivo" title="Ler os níveis com mais frequência (5 a 60 min) até um prazo">${IC('pulso')}${intensivoDe(selb) ? 'Monitoramento intensivo' : 'Monitorar de perto'}</button>
         <button class="btn ghost small" id="impSuprUm">${IC('caixa')}Ler agora</button></div></div>
       ${!supDe(selb) ? vazioHtml('caixa', 'Ainda sem leitura', `A leitura é automática a cada ${SUP.dados ? SUP.dados.horas : 6} h; use "Ler agora" ou "Testar leitura" no cadastro do SELB.`)
         : supDe(selb).ok ? suprimentosHtml(supDe(selb).itens, selb) : `<p class="err">${IC('alerta')} ${esc(supDe(selb).erro)}</p>`}
@@ -520,6 +525,7 @@ async function renderImpressora(selb) {
   el.querySelectorAll('input[name="impDias"]').forEach(rd => rd.addEventListener('change', () => { MON.diasDet = +rd.value; renderImpressora(selb); }));
   ligarPausa(el, () => renderImpressora(selb));
   ligarLatencia($('#impLat'));
+  $('#impIntensivo').addEventListener('click', async () => { if (await janelaIntensivo(selb)) renderImpressora(selb); });
   $('#impSuprUm').addEventListener('click', async e => { e.currentTarget.disabled = true; e.currentTarget.textContent = 'Lendo…'; await lerSuprimentosAgora(selb); renderImpressora(selb); });
   // histórico dos níveis e trocas no período escolhido (7 dias a 1 ano)
   const carregarHist = async () => {
