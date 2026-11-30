@@ -471,7 +471,7 @@ function formLocal(L) {
     <div class="head-row"><h2>${L.id ? 'Editar local' : 'Novo local'}</h2></div>
     <div class="rep-grid">
       <label class="full">Nome do local (como aparece nas folhas) <input id="lfNome" value="${v('nome')}" maxlength="160" required></label>
-      <div class="full lf-busca"><button type="button" class="btn ghost small" id="lfBuscaNome" title="Procura o nome no mapa${P.cidade || (CAD.padroes || {}).cidade ? ' (primeiro em ' + esc((CAD.padroes || {}).cidade) + ')' : ''}">${IC('busca')}Buscar endereço pelo nome</button>
+      <div class="full lf-busca"><button type="button" class="btn ghost small" id="lfBuscaNome" title="Procura o nome no mapa, na cidade do formulário (vazia: na do endereço padrão)">${IC('busca')}Buscar endereço pelo nome</button>
         <small class="muted" id="lfBuscaMsg"></small><div id="lfBuscaRes" class="lf-busca-res"></div></div>
       <label>Categoria <select id="lfCategoria"><option value="">— sem categoria${L.pai ? ' (usa a do principal)' : ''} —</option>
         ${CAD.categorias.map(c => `<option value="${esc(c.id)}" ${L.categoria === c.id ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}</select></label>
@@ -543,20 +543,25 @@ function ligarFormLocal(L) {
 function ligarBuscaNome(L) {
   CAD.posNova = null;
   const msg = $('#lfBuscaMsg'), box = $('#lfBuscaRes');
-  $('#lfBuscaNome').addEventListener('click', async e => {
+  const buscar = async (b, todo) => {
     const q = $('#lfNome').value.trim();
     if (q.length < 3) { alert('Digite o nome do local (ao menos 3 letras).'); return $('#lfNome').focus(); }
-    const b = e.currentTarget; b.disabled = true; msg.textContent = 'Procurando no mapa…'; box.innerHTML = '';
-    const r = await api('api/endereco/busca?q=' + encodeURIComponent(q)).catch(() => null);
+    // procura na cidade do formulário; vazia, na do endereço padrão (o servidor decide)
+    const cidade = $('#lfCidade').value.trim(), uf = $('#lfUf').value;
+    b.disabled = true; msg.textContent = 'Procurando no mapa…'; box.innerHTML = '';
+    const r = await api('api/endereco/busca?' + new URLSearchParams({ q, ...(cidade ? { cidade, uf } : {}), ...(todo ? { todo: '1' } : {}) })).catch(() => null);
     const j = r ? await r.json().catch(() => ({})) : {};
     b.disabled = false;
     if (!r || !r.ok) { msg.textContent = j.erro || 'Sem conexão com o servidor.'; return; }
-    const lista = j.resultados || [];
-    msg.textContent = !lista.length ? `Nada encontrado para “${q}”. Tente outro nome ou preencha o endereço.`
-      : `${lista.length === 1 ? '1 lugar encontrado' : lista.length + ' lugares encontrados'}${j.cidade ? (j.naCidade ? ' em ' + j.cidade : ` (nada em ${j.cidade}; resultados de outras cidades)`) : ''}. Escolha o certo:`;
+    const lista = j.resultados || [], onde = j.cidade ? j.cidade + (j.uf ? '/' + j.uf : '') : '';
+    msg.textContent = !lista.length ? `Nada encontrado para “${q}”${onde ? ' em ' + onde : ''}.${j.restrito ? '' : ' Tente outro nome ou preencha o endereço.'}`
+      : `${lista.length === 1 ? '1 lugar encontrado' : lista.length + ' lugares encontrados'}${onde ? ' em ' + onde : todo ? ' no Brasil' : ''}. Escolha o certo:`;
+    // restrito à cidade: dá para procurar no Brasil todo
+    const todoBtn = j.restrito ? `<button type="button" class="btn ghost small" id="lfBuscaTodo">${IC('busca')}Buscar em todo o Brasil</button>` : '';
     box.innerHTML = lista.map((x, i) => `<button type="button" class="lf-res" data-i="${i}"><b>${esc(x.nome || x.endereco.split(',')[0])}</b><small class="muted">${esc(x.endereco)}</small></button>`).join('')
-      + (lista.length ? '<button type="button" class="btn ghost small" id="lfBuscaFechar">Nenhum destes</button>' : '');
+      + (lista.length || todoBtn ? `<div class="filters" style="margin:0">${lista.length ? '<button type="button" class="btn ghost small" id="lfBuscaFechar">Nenhum destes</button>' : ''}${todoBtn}</div>` : '');
     if ($('#lfBuscaFechar')) $('#lfBuscaFechar').onclick = () => { box.innerHTML = ''; msg.textContent = ''; };
+    if ($('#lfBuscaTodo')) $('#lfBuscaTodo').onclick = e2 => buscar(e2.currentTarget, true);
     box.querySelectorAll('.lf-res').forEach(el => el.addEventListener('click', async () => {
       const x = lista[+el.dataset.i], p = x.partes || {};
       // campos já digitados e diferentes: pergunta antes de trocar
@@ -571,7 +576,8 @@ function ligarBuscaNome(L) {
       if (L.id && $('#lfMapa') && $('#lfMapa').gravarPosicao) await $('#lfMapa').gravarPosicao(pos);
       else CAD.posNova = pos;
     }));
-  });
+  };
+  $('#lfBuscaNome').addEventListener('click', e => buscar(e.currentTarget, false));
 }
 
 // ================================================================== aba SELBs

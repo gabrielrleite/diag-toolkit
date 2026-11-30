@@ -812,25 +812,31 @@ async function cepRoute(req, res, url, cep) {
   } catch (e) { return json(res, /8 números/.test(e.message) ? 400 : 502, { erro: e.message }); }
 }
 
-// busca pelo nome do lugar (escola, UBS, prefeitura...): GET /api/endereco/busca?q=nome
-// primeiro na cidade do endereço padrão; sem resultado, no Brasil todo. Guardado em memória.
+// busca pelo nome do lugar (escola, UBS, prefeitura...): GET /api/endereco/busca?q=nome[&cidade=&uf=][&todo=1]
+// Só na cidade informada (a do formulário; vazia = a do endereço padrão): os resultados de outras cidades são descartados.
+// todo=1 (ou sem cidade nenhuma): Brasil todo. Guardado em memória.
 const buscaCache = new Map();
-async function buscarLugar(q, pad) {
-  const k = normRec([q, pad && pad.cidade, pad && pad.uf].join(' '));
+async function buscarLugar(q, area, todo) {
+  const cidade = !todo && area && area.cidade ? area.cidade : '', uf = cidade ? area.uf || '' : '';
+  const k = normRec([q, cidade, uf, todo ? 'todo' : ''].join(' '));
   if (buscaCache.has(k)) return buscaCache.get(k);
-  const tentar = async texto => {
+  const tentar = async (texto, limite) => {
     const u = new URL(GEOCODER_URL);
-    for (const [c, v] of Object.entries({ format: 'jsonv2', limit: '6', countrycodes: 'br', 'accept-language': 'pt-BR', addressdetails: '1', q: texto })) u.searchParams.set(c, v);
+    for (const [c, v] of Object.entries({ format: 'jsonv2', limit: String(limite), countrycodes: 'br', 'accept-language': 'pt-BR', addressdetails: '1', q: texto })) u.searchParams.set(c, v);
     const j = await nominatim(u);
     return (Array.isArray(j) ? j : []).filter(x => x && x.lat && x.lon).map(x => ({
       nome: String(x.name || String(x.display_name || '').split(',')[0] || '').slice(0, 160), endereco: String(x.display_name || '').slice(0, 300),
       tipo: String(x.type || '').slice(0, 40), lat: +(+x.lat).toFixed(6), lon: +(+x.lon).toFixed(6), partes: partesEndereco(x.address),
     }));
   };
-  let lista = [], naCidade = false;
-  if (pad && pad.cidade) { lista = await tentar([q, pad.cidade, pad.uf].filter(Boolean).join(', ')); naCidade = lista.length > 0; }
-  if (!lista.length) lista = await tentar(q);
-  const out = { resultados: lista, naCidade, cidade: (pad && pad.cidade) || '' };
+  let out;
+  if (cidade) {
+    const nc = normRec(cidade);
+    const naCidade = x => (x.partes.cidade ? normRec(x.partes.cidade) === nc : (' ' + normRec(x.endereco) + ' ').includes(' ' + nc + ' '))
+      && (!uf || !x.partes.uf || x.partes.uf === uf);
+    const todos = await tentar([q, cidade, uf].filter(Boolean).join(', '), 10), lista = todos.filter(naCidade).slice(0, 6);
+    out = { resultados: lista, cidade, uf, restrito: true, descartados: todos.length - lista.length };
+  } else out = { resultados: await tentar(q, 6), cidade: '', uf: '', restrito: false, descartados: 0 };
   if (buscaCache.size > 500) buscaCache.clear();
   buscaCache.set(k, out);
   return out;
@@ -839,9 +845,13 @@ async function buscaLugarRoute(req, res, url) {
   req.resume();
   if (!canRead(req, url)) return json(res, 401, { erro: 'Token de leitura necessário.' });
   if (!GEOCODIFICAR) return json(res, 400, { erro: 'Busca no mapa desligada no servidor (GEOCODIFICAR=0).' });
-  const q = txt(url.searchParams.get('q'), 160).replace(/[\r\n\t]+/g, ' ').trim();
+  const limpa = (k, n) => txt(url.searchParams.get(k), n).replace(/[\r\n\t]+/g, ' ').trim();
+  const q = limpa('q', 160);
   if (q.length < 3) return json(res, 400, { erro: 'Digite ao menos 3 letras.' });
-  try { return json(res, 200, await buscarLugar(q, (await lerLocais()).padroes)); }
+  // cidade do formulário; vazia = endereço padrão
+  const cidade = limpa('cidade', 120), ufQ = limpa('uf', 2).toUpperCase();
+  const area = cidade ? { cidade, uf: UFS.has(ufQ) ? ufQ : '' } : (await lerLocais()).padroes;
+  try { return json(res, 200, await buscarLugar(q, area, url.searchParams.get('todo') === '1')); }
   catch (e) { return json(res, 502, { erro: 'O serviço de mapas não respondeu (' + e.message + ').' }); }
 }
 
