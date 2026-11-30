@@ -1,0 +1,438 @@
+package br.diag.central;
+
+import android.app.Activity;
+import android.content.ContentValues;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.res.AssetManager;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.print.PrintManager;
+import android.provider.MediaStore;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.widget.FrameLayout;
+import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.MimeTypeMap;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Central diag (Android). A interface web roda dentro do app, servida de
+ * https://appassets.androidplatform.net (origem segura: IndexedDB, cópia offline e fila funcionam):
+ *  - arquivos da interface: primeiro os baixados do servidor (files/web), senão os que vieram no APK (assets/web);
+ *  - /api/... e o que não existe aqui (bibliotecas grandes, downloads): GET repassado ao servidor configurado;
+ *  - POST/PUT/DELETE a página faz direto no servidor (CORS liberado para esta origem).
+ * Ao abrir, baixa do servidor os arquivos da interface que mudaram (app/manifesto.json).
+ */
+public class MainActivity extends Activity {
+    static final String HOST = "appassets.androidplatform.net";
+    static final String INICIO = "https://" + HOST + "/index.html";
+    static final int ESCOLHER_ARQUIVO = 7;
+
+    private WebView web;
+    private SharedPreferences prefs;
+    private ValueCallback<Uri[]> retornoArquivo;
+    private Uri fotoCamera;
+    private final Set<String> noApk = new HashSet<>();
+
+    @Override
+    protected void onCreate(Bundle salvo) {
+        super.onCreate(salvo);
+        prefs = getSharedPreferences("central-diag", MODE_PRIVATE);
+        Window w = getWindow();
+        w.setStatusBarColor(Color.parseColor("#0f1630"));
+        listarAssets("web", "");
+
+        web = new WebView(this);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(true);
+        s.setMediaPlaybackRequiresUserGesture(true);
+        // a página é https (dentro do app) e o servidor da rede local é http
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        s.setUserAgentString(s.getUserAgentString() + " CentralDiagApp/" + versao());
+        CookieManager.getInstance().setAcceptCookie(true);
+        web.addJavascriptInterface(new Ponte(), "DiagApp");
+        web.setWebViewClient(new Cliente());
+        web.setWebChromeClient(new Chrome());
+        web.setDownloadListener((url, ua, disp, mime, tam) -> abrirFora(paraServidor(url)));
+        web.setBackgroundColor(Color.parseColor("#0f1630"));
+        // Android 15 desenha atrás das barras do sistema: o contêiner dá o espaço da barra de status,
+        // da navegação, do recorte da câmera e do teclado (o campo digitado não fica escondido)
+        FrameLayout caixa = new FrameLayout(this);
+        caixa.setBackgroundColor(Color.parseColor("#0f1630"));
+        caixa.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        if (Build.VERSION.SDK_INT >= 30) {
+            caixa.setOnApplyWindowInsetsListener((v, ins) -> {
+                android.graphics.Insets b = ins.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                v.setPadding(b.left, b.top, b.right, b.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
+        setContentView(caixa);
+        if (salvo != null) web.restoreState(salvo);
+        else web.loadUrl(INICIO);
+        sincronizarAoFundo();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        web.saveState(out);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (web.canGoBack()) web.goBack();
+        else super.onBackPressed();
+    }
+
+    String servidor() { return prefs.getString("servidor", ""); }
+
+    String versao() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return "?"; }
+    }
+
+    // ---------------------------------------------------------------- arquivos da interface
+    private void listarAssets(String dir, String rel) {
+        try {
+            String[] itens = getAssets().list(dir);
+            if (itens == null) return;
+            for (String n : itens) {
+                String sub = dir + "/" + n, r = rel.isEmpty() ? n : rel + "/" + n;
+                String[] filhos = getAssets().list(sub);
+                if (filhos != null && filhos.length > 0) listarAssets(sub, r);
+                else noApk.add(r);
+            }
+        } catch (IOException ignored) { }
+    }
+
+    private File pastaWeb() { return new File(getFilesDir(), "web"); }
+
+    private InputStream abrirLocal(String rel) throws IOException {
+        File f = new File(pastaWeb(), rel);
+        if (f.isFile()) return new FileInputStream(f);
+        if (noApk.contains(rel)) return getAssets().open("web/" + rel, AssetManager.ACCESS_STREAMING);
+        return null;
+    }
+
+    static String tipo(String rel) {
+        String ext = rel.contains(".") ? rel.substring(rel.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT) : "";
+        switch (ext) {
+            case "html": return "text/html";
+            case "js": return "text/javascript";
+            case "css": return "text/css";
+            case "svg": return "image/svg+xml";
+            case "json": case "webmanifest": return "application/json";
+            case "png": return "image/png";
+            case "woff2": return "font/woff2";
+            default: {
+                String m = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+                return m != null ? m : "application/octet-stream";
+            }
+        }
+    }
+
+    // endereço dentro do app -> mesmo caminho no servidor
+    String paraServidor(String url) {
+        String base = servidor();
+        if (base.isEmpty() || url == null) return url;
+        String pre = "https://" + HOST + "/";
+        return url.startsWith(pre) ? base + url.substring(pre.length()) : url;
+    }
+
+    private void abrirFora(String url) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) { }
+    }
+
+    class Cliente extends WebViewClient {
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
+            Uri u = req.getUrl();
+            if (!HOST.equals(u.getHost())) return null;
+            String rel = u.getPath() == null ? "" : u.getPath().replaceFirst("^/+", "");
+            if (rel.isEmpty()) rel = "index.html";
+            if (!rel.startsWith("api/") && !rel.startsWith("app/")) {
+                try {
+                    InputStream in = abrirLocal(rel);
+                    if (in != null) {
+                        Map<String, String> h = new HashMap<>();
+                        h.put("Cache-Control", "no-cache");
+                        String t = tipo(rel);
+                        return new WebResourceResponse(t, t.startsWith("text/") || t.contains("json") || t.contains("svg") ? "utf-8" : null, 200, "OK", h, in);
+                    }
+                } catch (IOException ignored) { }
+            }
+            // não está no app: pede ao servidor (só leitura); sem servidor, erro de rede para a página
+            String m = req.getMethod();
+            if (!"GET".equals(m) && !"HEAD".equals(m)) return null;
+            return repassar(req, rel + (u.getEncodedQuery() != null ? "?" + u.getEncodedQuery() : ""));
+        }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
+            Uri u = req.getUrl();
+            if (HOST.equals(u.getHost())) {
+                String p = u.getPath() == null ? "" : u.getPath();
+                // páginas do servidor (Downloads etc.) abrem no navegador
+                if (p.equals("/") || p.equals("/index.html")) return false;
+                if (!noApk.contains(p.replaceFirst("^/+", "")) && !new File(pastaWeb(), p).isFile()) { abrirFora(paraServidor(u.toString())); return true; }
+                return false;
+            }
+            abrirFora(u.toString());
+            return true;
+        }
+    }
+
+    private WebResourceResponse repassar(WebResourceRequest req, String rel) {
+        String base = servidor();
+        if (base.isEmpty()) return null;
+        try {
+            HttpURLConnection c = (HttpURLConnection) new URL(base + rel).openConnection();
+            c.setConnectTimeout(6000);
+            c.setReadTimeout(30000);
+            for (Map.Entry<String, String> e : req.getRequestHeaders().entrySet()) {
+                String k = e.getKey();
+                if (k.equalsIgnoreCase("X-Token") || k.equalsIgnoreCase("Accept") || k.equalsIgnoreCase("Range")) c.setRequestProperty(k, e.getValue());
+            }
+            int st = c.getResponseCode();
+            String ct = c.getContentType() == null ? "application/octet-stream" : c.getContentType();
+            String mime = ct.split(";")[0].trim(), cod = ct.toLowerCase(Locale.ROOT).contains("charset=") ? ct.substring(ct.toLowerCase(Locale.ROOT).indexOf("charset=") + 8).trim() : null;
+            Map<String, String> h = new HashMap<>();
+            for (String k : new String[]{"Content-Disposition", "X-Sha256", "Cache-Control"}) if (c.getHeaderField(k) != null) h.put(k, c.getHeaderField(k));
+            h.put("Access-Control-Allow-Origin", "*");
+            InputStream in = st >= 400 ? c.getErrorStream() : c.getInputStream();
+            String motivo = c.getResponseMessage() == null || c.getResponseMessage().isEmpty() ? "OK" : c.getResponseMessage();
+            return new WebResourceResponse(mime, cod, st, motivo, h, in == null ? new java.io.ByteArrayInputStream(new byte[0]) : in);
+        } catch (Exception e) {
+            return null; // sem servidor: a página trata como offline
+        }
+    }
+
+    // ---------------------------------------------------------------- atualização da interface
+    private void sincronizarAoFundo() { new Thread(this::sincronizar, "sincroniza-interface").start(); }
+
+    private void sincronizar() {
+        String base = servidor();
+        if (base.isEmpty()) return;
+        try {
+            JSONObject man = new JSONObject(ler(base + "app/manifesto.json", 8000));
+            File local = new File(getFilesDir(), "web-manifesto.json");
+            JSONObject atual = local.isFile() ? new JSONObject(new String(lerTudo(new FileInputStream(local)), StandardCharsets.UTF_8)) : new JSONObject();
+            if (man.optString("versao").equals(atual.optString("versao"))) return;
+            Map<String, String> tinha = new HashMap<>();
+            JSONArray aa = atual.optJSONArray("arquivos");
+            if (aa != null) for (int i = 0; i < aa.length(); i++) tinha.put(aa.getJSONObject(i).getString("p"), aa.getJSONObject(i).getString("sha"));
+            // baixa tudo o que mudou numa pasta temporária; só depois troca (nada fica pela metade)
+            File tmp = new File(getFilesDir(), "web-novo");
+            apagar(tmp);
+            JSONArray arqs = man.getJSONArray("arquivos");
+            List<String> novos = new ArrayList<>();
+            for (int i = 0; i < arqs.length(); i++) {
+                JSONObject a = arqs.getJSONObject(i);
+                String p = a.getString("p"), sha = a.getString("sha");
+                if (p.contains("..")) continue;
+                if (sha.equals(tinha.get(p)) && new File(pastaWeb(), p).isFile()) continue;
+                byte[] b = baixar(base + p);
+                if (!sha.equals(sha256(b))) throw new IOException("arquivo diferente do manifesto: " + p);
+                File f = new File(tmp, p);
+                f.getParentFile().mkdirs();
+                try (OutputStream o = new FileOutputStream(f)) { o.write(b); }
+                novos.add(p);
+            }
+            for (String p : novos) {
+                File de = new File(tmp, p), para = new File(pastaWeb(), p);
+                para.getParentFile().mkdirs();
+                if (para.exists()) para.delete();
+                if (!de.renameTo(para)) throw new IOException("não foi possível gravar " + p);
+            }
+            apagar(tmp);
+            try (OutputStream o = new FileOutputStream(local)) { o.write(man.toString().getBytes(StandardCharsets.UTF_8)); }
+            if (!novos.isEmpty()) runOnUiThread(() -> web.evaluateJavascript("window.appAtualizado && window.appAtualizado()", null));
+        } catch (Exception ignored) {
+            // sem servidor ou falha no meio: fica a versão que já estava
+        }
+    }
+
+    private static String ler(String url, int timeout) throws IOException { return new String(baixar(url, timeout), StandardCharsets.UTF_8); }
+    private static byte[] baixar(String url) throws IOException { return baixar(url, 20000); }
+
+    private static byte[] baixar(String url, int timeout) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(6000);
+        c.setReadTimeout(timeout);
+        c.setUseCaches(false);
+        if (c.getResponseCode() != 200) throw new IOException("HTTP " + c.getResponseCode() + " em " + url);
+        try (InputStream in = c.getInputStream()) { return lerTudo(in); }
+    }
+
+    private static byte[] lerTudo(InputStream in) throws IOException {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        byte[] buf = new byte[16384];
+        int n;
+        while ((n = in.read(buf)) > 0) o.write(buf, 0, n);
+        in.close();
+        return o.toByteArray();
+    }
+
+    private static String sha256(byte[] b) throws Exception {
+        StringBuilder s = new StringBuilder();
+        for (byte x : MessageDigest.getInstance("SHA-256").digest(b)) s.append(String.format(Locale.ROOT, "%02x", x));
+        return s.toString();
+    }
+
+    private static void apagar(File f) {
+        if (f.isDirectory()) { File[] l = f.listFiles(); if (l != null) for (File x : l) apagar(x); }
+        f.delete();
+    }
+
+    // ---------------------------------------------------------------- ponte com a página (window.DiagApp)
+    class Ponte {
+        @JavascriptInterface public String servidor() { return MainActivity.this.servidor(); }
+        @JavascriptInterface public String versao() { return MainActivity.this.versao(); }
+
+        @JavascriptInterface public void definirServidor(String url) {
+            String u = url == null ? "" : url.trim();
+            if (!u.isEmpty() && !u.endsWith("/")) u += "/";
+            prefs.edit().putString("servidor", u).apply();
+            sincronizarAoFundo();
+        }
+
+        @JavascriptInterface public void imprimir() {
+            runOnUiThread(() -> {
+                PrintManager pm = (PrintManager) getSystemService(PRINT_SERVICE);
+                if (pm != null) pm.print("Central diag", web.createPrintDocumentAdapter("Central diag"), null);
+            });
+        }
+
+        @JavascriptInterface public void abrirNoNavegador(String url) { abrirFora(paraServidor(url)); }
+
+        // requisição ao servidor feita pelo Android (a página não precisa de CORS nem de acesso à rede local):
+        // corpo e resposta em base64; responde com window.__diagResp(id, status, cabeçalhos, corpo, erro)
+        @JavascriptInterface public void http(final int id, final String metodo, final String url, final String cabecalhos, final String corpo64) {
+            new Thread(() -> {
+                String js;
+                try {
+                    HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                    c.setConnectTimeout(6000);
+                    c.setReadTimeout(60000);
+                    c.setUseCaches(false);
+                    c.setRequestMethod(metodo);
+                    JSONObject h = new JSONObject(cabecalhos == null || cabecalhos.isEmpty() ? "{}" : cabecalhos);
+                    for (java.util.Iterator<String> it = h.keys(); it.hasNext(); ) { String k = it.next(); c.setRequestProperty(k, h.getString(k)); }
+                    byte[] corpo = corpo64 == null || corpo64.isEmpty() ? null : android.util.Base64.decode(corpo64, android.util.Base64.DEFAULT);
+                    if (corpo != null && !"GET".equals(metodo) && !"HEAD".equals(metodo)) {
+                        c.setDoOutput(true);
+                        c.setFixedLengthStreamingMode(corpo.length);
+                        try (OutputStream o = c.getOutputStream()) { o.write(corpo); }
+                    }
+                    int st = c.getResponseCode();
+                    InputStream in = st >= 400 ? c.getErrorStream() : c.getInputStream();
+                    byte[] resp = in == null ? new byte[0] : lerTudo(in);
+                    JSONObject rh = new JSONObject();
+                    for (String k : new String[]{"Content-Type", "Content-Disposition", "X-Sha256"}) if (c.getHeaderField(k) != null) rh.put(k, c.getHeaderField(k));
+                    js = "window.__diagResp(" + id + "," + st + "," + JSONObject.quote(rh.toString()) + ",\"" + android.util.Base64.encodeToString(resp, android.util.Base64.NO_WRAP) + "\",null)";
+                } catch (Exception e) {
+                    js = "window.__diagResp(" + id + ",0,null,null," + JSONObject.quote(String.valueOf(e.getMessage())) + ")";
+                }
+                final String fim = js;
+                runOnUiThread(() -> web.evaluateJavascript(fim, null));
+            }, "http-" + id).start();
+        }
+    }
+
+    // ---------------------------------------------------------------- fotos (câmera ou galeria) para <input type=file>
+    class Chrome extends WebChromeClient {
+        @Override
+        public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
+            if (retornoArquivo != null) retornoArquivo.onReceiveValue(null);
+            retornoArquivo = cb;
+            Intent galeria = new Intent(Intent.ACTION_GET_CONTENT);
+            galeria.addCategory(Intent.CATEGORY_OPENABLE);
+            String[] aceita = p.getAcceptTypes();
+            galeria.setType(aceita != null && aceita.length > 0 && !aceita[0].isEmpty() ? aceita[0] : "*/*");
+            if (p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) galeria.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            Intent escolha = Intent.createChooser(galeria, "Escolher foto");
+            fotoCamera = null;
+            boolean imagem = galeria.getType().startsWith("image/");
+            if (imagem && Build.VERSION.SDK_INT >= 29) {
+                // foto nova vai para a galeria (Imagens/Central diag); sem precisar de permissão
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.Images.Media.DISPLAY_NAME, "entrega-" + System.currentTimeMillis() + ".jpg");
+                cv.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+                cv.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Central diag");
+                fotoCamera = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+                if (fotoCamera != null) {
+                    Intent cam = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                    cam.putExtra(MediaStore.EXTRA_OUTPUT, fotoCamera);
+                    cam.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                    if (p.isCaptureEnabled()) escolha = cam;
+                    else escolha.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{cam});
+                }
+            }
+            try {
+                startActivityForResult(escolha, ESCOLHER_ARQUIVO);
+            } catch (Exception e) {
+                retornoArquivo = null;
+                return false;
+            }
+            return true;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int pedido, int resultado, Intent dados) {
+        super.onActivityResult(pedido, resultado, dados);
+        if (pedido != ESCOLHER_ARQUIVO || retornoArquivo == null) return;
+        Uri[] r = null;
+        if (resultado == RESULT_OK) {
+            if (dados != null && dados.getClipData() != null) {
+                r = new Uri[dados.getClipData().getItemCount()];
+                for (int i = 0; i < r.length; i++) r[i] = dados.getClipData().getItemAt(i).getUri();
+            } else if (dados != null && dados.getData() != null) {
+                r = new Uri[]{dados.getData()};
+            } else if (fotoCamera != null) {
+                r = new Uri[]{fotoCamera};
+            }
+        } else if (fotoCamera != null) {
+            getContentResolver().delete(fotoCamera, null, null); // câmera cancelada: tira o arquivo vazio
+        }
+        retornoArquivo.onReceiveValue(r);
+        retornoArquivo = null;
+        fotoCamera = null;
+    }
+}

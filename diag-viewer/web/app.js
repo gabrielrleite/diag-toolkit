@@ -724,10 +724,47 @@ function ligarCampoToken(id, depois) {
   $('#' + id).addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
 }
 
+// app Android (DiagApp): a interface vem de dentro do app e a API é chamada no endereço do servidor salvo no app
+const APP = typeof window.DiagApp === 'object' && window.DiagApp !== null;
+srv.base = APP ? String(DiagApp.servidor() || '') : '';
+if (APP) {
+  document.documentElement.classList.add('no-app');
+  window.print = () => DiagApp.imprimir(); // impressão pelo Android
+}
 async function apiRede(path, opts = {}) {
   const headers = { ...(opts.headers || {}) };
   if (srv.token) headers['X-Token'] = srv.token;
-  return fetch(path, { ...opts, headers, cache: 'no-store' });
+  // no app sem servidor configurado: como sem conexão (vale a cópia guardada)
+  if (APP && !srv.base) throw new TypeError('servidor não configurado');
+  if (APP && typeof DiagApp.http === 'function') return viaApp(srv.base + path, { ...opts, headers });
+  return fetch(srv.base + path, { ...opts, headers, cache: 'no-store' });
+}
+// no app, a requisição é feita pelo Android (sem CORS nem bloqueio de rede local do WebView): ida e volta em
+// base64; o Android responde chamando window.__diagResp(id, status, cabeçalhos, corpo, erro)
+const APPREQ = { seq: 0, pend: new Map() };
+const b64DeBytes = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+window.__diagResp = (id, status, cab, corpo, erro) => {
+  const p = APPREQ.pend.get(id);
+  if (!p) return;
+  APPREQ.pend.delete(id); clearTimeout(p.t);
+  if (erro || !status) return p.falha(new TypeError(erro || 'sem resposta do servidor'));
+  const bin = atob(corpo || ''), u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  p.ok(new Response([204, 304].includes(status) ? null : u8, { status, headers: JSON.parse(cab || '{}') }));
+};
+async function viaApp(url, opts) {
+  let corpo = '';
+  const b = opts.body;
+  if (b != null) corpo = b64DeBytes(new Uint8Array(typeof b === 'string' ? new TextEncoder().encode(b) : b instanceof ArrayBuffer ? b : await new Response(b).arrayBuffer()));
+  const sinal = opts.signal, espera = 60000;
+  return new Promise((ok, falha) => {
+    const id = ++APPREQ.seq;
+    const t = setTimeout(() => { APPREQ.pend.delete(id); falha(new DOMException('tempo esgotado', 'TimeoutError')); }, espera);
+    APPREQ.pend.set(id, { ok, falha, t });
+    if (sinal) { if (sinal.aborted) { APPREQ.pend.delete(id); clearTimeout(t); return falha(sinal.reason || new DOMException('cancelado', 'AbortError')); }
+      sinal.addEventListener('abort', () => { if (APPREQ.pend.delete(id)) { clearTimeout(t); falha(sinal.reason || new DOMException('cancelado', 'AbortError')); } }, { once: true }); }
+    DiagApp.http(id, (opts.method || 'GET').toUpperCase(), url, JSON.stringify(opts.headers || {}), corpo);
+  });
 }
 // com offline.js carregado, as impressoras funcionam sem o servidor (cópia guardada + fila de alterações)
 async function api(path, opts = {}) { return typeof apiOffline === 'function' ? apiOffline(path, opts) : apiRede(path, opts); }

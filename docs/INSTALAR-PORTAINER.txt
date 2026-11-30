@@ -119,6 +119,15 @@ IMPRESSORAS SEM CONEXÃO COM O SERVIDOR (offline):
     adicione http://IP-DO-SERVIDOR, ative e reinicie o navegador; depois
     abra a Central uma vez com o servidor no ar.
 
+APP ANDROID (recomendado no Android):
+  Abre em tela cheia e funciona sem conexão, mesmo pelo http://IP e fora
+  do Wi-Fi. No celular: Downloads > App Android > Baixar o app, abra o
+  central-diag.apk (permita "instalar apps desta fonte"), abra o app e
+  informe o endereço do servidor e o token. A interface se atualiza
+  sozinha quando o app conecta ao servidor.
+  O APK é montado pelo GitHub (Actions) e fica nas releases do repositório;
+  o servidor precisa só que o celular tenha internet para baixar uma vez.
+
 INSTALAR NO CELULAR (app):
   Abra a Central no celular (http://IP-DO-SERVIDOR, na mesma rede/Wi-Fi)
   e toque em "Instalar" no aviso do topo ou no botão de download do menu.
