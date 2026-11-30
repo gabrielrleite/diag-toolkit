@@ -542,6 +542,22 @@ function sanitizeLocal(b) {
     categoria: CATID_RE.test(t('categoria', 8)) ? t('categoria', 8) : '', // categoria personalizada (Escola, UBS...)
   };
 }
+// endereço padrão (cidade, UF e CEP do município): preenche os locais novos e orienta as buscas no mapa
+function sanitizePadroes(b) {
+  const t = (k, max) => txt(b && b[k], max).replace(/[\r\n\t]+/g, ' ').trim();
+  const cep = t('cep', 9).replace(/\D/g, '');
+  return { cidade: t('cidade', 120), uf: t('uf', 2).toUpperCase().replace(/[^A-Z]/g, ''), cep: cep.length === 8 ? cep.slice(0, 5) + '-' + cep.slice(5) : '' };
+}
+async function padroesRoute(req, res, ip) {
+  if (req.method === 'GET') { req.resume(); return json(res, 200, (await lerLocais()).padroes || { cidade: '', uf: '', cep: '' }); }
+  if (req.method !== 'PUT') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
+  let b; try { b = await readJsonBody(req, 5000); } catch { return json(res, 400, { erro: 'Dados inválidos.' }); }
+  const P = sanitizePadroes(b);
+  if (P.uf && !UFS.has(P.uf)) return json(res, 400, { erro: 'UF inválida.' });
+  await withLock('receb-locais', async () => { const db = await lerLocais(); db.padroes = P; await writeJsonAtomic(LOCAIS_FILE, db); });
+  await audit({ acao: 'locais_padroes', ...P, ip });
+  return json(res, 200, P);
+}
 // sublocal: um nível só. O principal não pode ser sublocal; quem vira sublocal passa os seus sublocais para o novo principal
 function ajustarPai(db, L, id) {
   if (!L.pai) return null;
@@ -561,11 +577,12 @@ async function locaisRoute(req, res, url, id) {
     if (req.method !== 'POST') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
     req.resume();
     if (!GEOCODIFICAR) return json(res, 400, { erro: 'Busca de posição desligada no servidor (GEOCODIFICAR=0).' });
-    const db = await lerLocais(), ids = db.locais.filter(l => temEndereco(l) && l.lat == null).map(l => l.id);
+    const db = await lerLocais(), ids = db.locais.filter(l => temEndereco(l, db.padroes) && l.lat == null).map(l => l.id);
     ids.forEach(agendarGeo);
     return json(res, 200, { agendados: ids.length });
   }
   if (id === 'categorias') return categoriasRoute(req, res, ip);
+  if (id === 'padroes') return padroesRoute(req, res, ip);
   if (id === 'categorizar') return categorizarLocais(req, res, ip);
   if (id && !LOCID_RE.test(id)) { req.resume(); return json(res, 400, { erro: 'id de local inválido' }); }
   if (req.method === 'GET' && !id) return json(res, 200, (await lerLocais()).locais);
@@ -585,7 +602,7 @@ async function locaisRoute(req, res, url, id) {
       if (L.categoria && !(db.categorias || []).some(c => c.id === L.categoria)) L.categoria = '';
       const novo = { id: crypto.randomBytes(5).toString('hex'), ...L, criadoEm: agora, atualizadoEm: agora };
       db.locais.push(novo); await writeJsonAtomic(LOCAIS_FILE, db);
-      if (temEndereco(novo)) agendarGeo(novo.id);
+      if (temEndereco(novo, db.padroes)) agendarGeo(novo.id);
       return { code: 201, obj: novo, audit: { acao: 'local_cadastrado', local: novo.id, nome: novo.nome } };
     }
     const i = db.locais.findIndex(l => l.id === id);
@@ -599,7 +616,7 @@ async function locaisRoute(req, res, url, id) {
       const antes = db.locais[i];
       db.locais[i] = { ...antes, ...L, atualizadoEm: agora };
       // endereço novo (e posição não marcada à mão): procura a posição de novo
-      if (temEndereco(db.locais[i]) && (antes.lat == null || chaveEndereco(antes) !== chaveEndereco(db.locais[i])) && !['manual', 'gps'].includes(antes.geoFonte)) agendarGeo(id);
+      if (temEndereco(db.locais[i], db.padroes) && (antes.lat == null || chaveEndereco(antes) !== chaveEndereco(db.locais[i])) && !['manual', 'gps'].includes(antes.geoFonte)) agendarGeo(id);
       await writeJsonAtomic(LOCAIS_FILE, db);
       return { code: 200, obj: db.locais[i], audit: { acao: 'local_alterado', local: id, nome: L.nome } };
     }
@@ -706,15 +723,31 @@ async function garantirLocais(nomes) {
 // GEOCODER_URL troca o serviço). Ou marcada à mão no mapa / pelo GPS do celular (essas não são trocadas sozinhas).
 const GEOCODIFICAR = process.env.GEOCODIFICAR !== '0';
 const GEOCODER_URL = process.env.GEOCODER_URL || 'https://nominatim.openstreetmap.org/search';
-const temEndereco = L => !!(L && (L.logradouro || L.cep) && (L.cidade || L.cep));
+// sem cidade no local, vale a cidade do endereço padrão (pad)
+const temEndereco = (L, pad) => !!(L && (L.logradouro || L.cep) && (L.cidade || L.cep || (pad && pad.cidade)));
+const comPadroes = (L, pad) => pad ? { ...L, cidade: L.cidade || pad.cidade || '', uf: L.uf || (L.cidade && L.cidade !== pad.cidade ? '' : pad.uf) || '' } : L;
+// OpenStreetMap (Nominatim): no máximo 1 consulta por segundo, para todos os usos (fila, busca, mapa)
+let nomiCadeia = Promise.resolve(), nomiUltimo = 0;
+function nominatim(u) {
+  const vez = nomiCadeia.then(async () => {
+    const espera = nomiUltimo + 1100 - Date.now();
+    if (espera > 0) await new Promise(ok => setTimeout(ok, espera));
+    nomiUltimo = Date.now();
+  });
+  nomiCadeia = vez.catch(() => {});
+  return vez.then(async () => {
+    const r = await fetch(u, { headers: { 'User-Agent': 'CentralDiag/1.0 (servidor interno de TI)' }, signal: AbortSignal.timeout(15000) });
+    if (!r.ok) throw new Error('serviço de mapas ' + r.status);
+    return r.json();
+  });
+}
 const chaveEndereco = L => normRec([L.logradouro, L.numero, L.bairro, L.cidade, L.uf, L.cep].join(' '));
-async function geocodificar(L) {
+async function geocodificar(L, pad) {
+  L = comPadroes(L, pad);
   const tentar = async params => {
     const u = new URL(GEOCODER_URL);
     for (const [k, v] of Object.entries({ format: 'jsonv2', limit: '1', countrycodes: 'br', 'accept-language': 'pt-BR', addressdetails: '1', ...params })) if (v) u.searchParams.set(k, v);
-    const r = await fetch(u, { headers: { 'User-Agent': 'CentralDiag/1.0 (servidor interno de TI)' }, signal: AbortSignal.timeout(15000) });
-    if (!r.ok) throw new Error('geocodificação ' + r.status);
-    const j = await r.json();
+    const j = await nominatim(u);
     if (!j || !j[0]) return null;
     // busca pelo endereço: rua e número vieram de quem digitou; o mapa só completa bairro, cidade, UF e CEP
     const { logradouro, numero, ...partes } = partesEndereco(j[0].address);
@@ -750,9 +783,7 @@ function completarVazios(L, partes) {
 async function enderecoDaPosicao(lat, lon) {
   const u = new URL(GEOCODER_URL.replace(/\/search\/?$/, '/reverse'));
   for (const [k, v] of Object.entries({ format: 'jsonv2', lat, lon, zoom: '18', addressdetails: '1', 'accept-language': 'pt-BR' })) u.searchParams.set(k, v);
-  const r = await fetch(u, { headers: { 'User-Agent': 'CentralDiag/1.0 (servidor interno de TI)' }, signal: AbortSignal.timeout(15000) });
-  if (!r.ok) throw new Error('endereço ' + r.status);
-  const j = await r.json();
+  const j = await nominatim(u);
   return j && j.address ? partesEndereco(j.address) : {};
 }
 // CEP -> endereço (ViaCEP, base dos Correios); guardado em memória
@@ -781,6 +812,39 @@ async function cepRoute(req, res, url, cep) {
   } catch (e) { return json(res, /8 números/.test(e.message) ? 400 : 502, { erro: e.message }); }
 }
 
+// busca pelo nome do lugar (escola, UBS, prefeitura...): GET /api/endereco/busca?q=nome
+// primeiro na cidade do endereço padrão; sem resultado, no Brasil todo. Guardado em memória.
+const buscaCache = new Map();
+async function buscarLugar(q, pad) {
+  const k = normRec([q, pad && pad.cidade, pad && pad.uf].join(' '));
+  if (buscaCache.has(k)) return buscaCache.get(k);
+  const tentar = async texto => {
+    const u = new URL(GEOCODER_URL);
+    for (const [c, v] of Object.entries({ format: 'jsonv2', limit: '6', countrycodes: 'br', 'accept-language': 'pt-BR', addressdetails: '1', q: texto })) u.searchParams.set(c, v);
+    const j = await nominatim(u);
+    return (Array.isArray(j) ? j : []).filter(x => x && x.lat && x.lon).map(x => ({
+      nome: String(x.name || String(x.display_name || '').split(',')[0] || '').slice(0, 160), endereco: String(x.display_name || '').slice(0, 300),
+      tipo: String(x.type || '').slice(0, 40), lat: +(+x.lat).toFixed(6), lon: +(+x.lon).toFixed(6), partes: partesEndereco(x.address),
+    }));
+  };
+  let lista = [], naCidade = false;
+  if (pad && pad.cidade) { lista = await tentar([q, pad.cidade, pad.uf].filter(Boolean).join(', ')); naCidade = lista.length > 0; }
+  if (!lista.length) lista = await tentar(q);
+  const out = { resultados: lista, naCidade, cidade: (pad && pad.cidade) || '' };
+  if (buscaCache.size > 500) buscaCache.clear();
+  buscaCache.set(k, out);
+  return out;
+}
+async function buscaLugarRoute(req, res, url) {
+  req.resume();
+  if (!canRead(req, url)) return json(res, 401, { erro: 'Token de leitura necessário.' });
+  if (!GEOCODIFICAR) return json(res, 400, { erro: 'Busca no mapa desligada no servidor (GEOCODIFICAR=0).' });
+  const q = txt(url.searchParams.get('q'), 160).replace(/[\r\n\t]+/g, ' ').trim();
+  if (q.length < 3) return json(res, 400, { erro: 'Digite ao menos 3 letras.' });
+  try { return json(res, 200, await buscarLugar(q, (await lerLocais()).padroes)); }
+  catch (e) { return json(res, 502, { erro: 'O serviço de mapas não respondeu (' + e.message + ').' }); }
+}
+
 const geo = { fila: [], rodando: false };
 function agendarGeo(id) { if (GEOCODIFICAR && !geo.fila.includes(id)) { geo.fila.push(id); processarGeo(); } }
 async function processarGeo() {
@@ -789,10 +853,10 @@ async function processarGeo() {
   try {
     while (geo.fila.length) {
       // lê depois de quem está gravando (agendarGeo é chamado no meio da gravação do local)
-      const id = geo.fila.shift(), L = await withLock('receb-locais', async () => (await lerLocais()).locais.find(l => l.id === id));
-      if (!L || !temEndereco(L) || ['manual', 'gps'].includes(L.geoFonte)) continue;
+      const id = geo.fila.shift(), db0 = await withLock('receb-locais', lerLocais), L = db0.locais.find(l => l.id === id);
+      if (!L || !temEndereco(L, db0.padroes) || ['manual', 'gps'].includes(L.geoFonte)) continue;
       let r = null;
-      try { r = await geocodificar(L); } catch (e) { console.error('posição do local:', e.message); }
+      try { r = await geocodificar(L, db0.padroes); } catch (e) { console.error('posição do local:', e.message); }
       await withLock('receb-locais', async () => {
         const db = await lerLocais(), x = db.locais.find(l => l.id === id);
         if (!x || ['manual', 'gps'].includes(x.geoFonte)) return;
@@ -801,7 +865,6 @@ async function processarGeo() {
         x.geoEndereco = chaveEndereco(x);
         await writeJsonAtomic(LOCAIS_FILE, db);
       });
-      await new Promise(ok => setTimeout(ok, 1100)); // política do OpenStreetMap: 1 consulta por segundo
     }
   } finally { geo.rodando = false; }
 }
@@ -812,11 +875,11 @@ async function posicaoLocalRoute(req, res, url, id) {
   let b; try { b = await readJsonBody(req, 5000); } catch { return json(res, 400, { erro: 'Dados inválidos.' }); }
   let novo, partes = {};
   if (b.buscar) {
-    const L = (await lerLocais()).locais.find(l => l.id === id);
+    const db0 = await lerLocais(), L = db0.locais.find(l => l.id === id);
     if (!L) return json(res, 404, { erro: 'Local não encontrado.' });
     if (!GEOCODIFICAR) return json(res, 400, { erro: 'Busca de posição desligada no servidor (GEOCODIFICAR=0).' });
-    if (!temEndereco(L)) return json(res, 400, { erro: 'Preencha o endereço (rua e cidade, ou CEP) para buscar a posição.' });
-    let r; try { r = await geocodificar(L); } catch (e) { return json(res, 502, { erro: 'O serviço de mapas não respondeu (' + e.message + ').' }); }
+    if (!temEndereco(L, db0.padroes)) return json(res, 400, { erro: 'Preencha o endereço (rua e cidade, ou CEP) para buscar a posição.' });
+    let r; try { r = await geocodificar(L, db0.padroes); } catch (e) { return json(res, 502, { erro: 'O serviço de mapas não respondeu (' + e.message + ').' }); }
     if (!r) return json(res, 404, { erro: 'Endereço não encontrado no mapa. Marque a posição à mão (arraste o marcador) ou use a localização do celular no local.' });
     novo = { lat: r.lat, lon: r.lon, geoFonte: 'endereco', geoAchado: r.achado.slice(0, 300) };
     partes = r.partes;
@@ -825,9 +888,11 @@ async function posicaoLocalRoute(req, res, url, id) {
   } else {
     const lat = +b.lat, lon = +b.lon;
     if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180) || (!lat && !lon)) return json(res, 400, { erro: 'Posição inválida.' });
-    novo = { lat: +lat.toFixed(6), lon: +lon.toFixed(6), geoFonte: b.fonte === 'gps' ? 'gps' : 'manual', geoAchado: '' };
-    // endereço do ponto marcado (para completar o cadastro); sem serviço de mapas, segue sem ele
-    if (GEOCODIFICAR) partes = await enderecoDaPosicao(novo.lat, novo.lon).catch(() => ({}));
+    novo = { lat: +lat.toFixed(6), lon: +lon.toFixed(6), geoFonte: b.fonte === 'gps' ? 'gps' : 'manual', geoAchado: txt(b.achado, 300) };
+    // escolhido na busca pelo nome: o endereço já veio junto; senão, o endereço do ponto marcado
+    // (para completar o cadastro); sem serviço de mapas, segue sem ele
+    if (b.partes && typeof b.partes === 'object') { const sp = sanitizeLocal({ nome: '-', ...b.partes }); partes = Object.fromEntries(['logradouro', 'numero', 'bairro', 'cidade', 'uf', 'cep'].filter(k => sp[k]).map(k => [k, sp[k]])); }
+    else if (GEOCODIFICAR) partes = await enderecoDaPosicao(novo.lat, novo.lon).catch(() => ({}));
   }
   const out = await withLock('receb-locais', async () => {
     const db = await lerLocais(), x = db.locais.find(l => l.id === id);
@@ -1618,6 +1683,9 @@ const TROCAS_FILE = path.join(MON_DIR, 'trocas.json');
 const TROCA_SALTO = 25, TROCA_MIN = 50; // subiu pelo menos 25 pontos e foi a 50% ou mais
 async function lerTrocas() { try { return JSON.parse(await fsp.readFile(TROCAS_FILE, 'utf8')); } catch { return null; } }
 const ehTroca = (de, para) => de != null && para != null && para - de >= TROCA_SALTO && para >= TROCA_MIN;
+// troca antecipada: tinta/toner (não a caixa) trocado com mais de TROCA_ALERTA_PCT% ainda (0 desliga o alerta)
+const TROCA_ALERTA_PCT = Math.max(0, Math.min(99, +(process.env.TROCA_ALERTA_PCT ?? 10) || 0));
+const ehAntecipada = t => TROCA_ALERTA_PCT > 0 && t.item !== 'caixa' && t.de > TROCA_ALERTA_PCT;
 async function registrarTrocas(c, ant, r) {
   if (!ant || !ant.ok || !ant.itens) return;
   const antes = new Map(ant.itens.map(i => [i.item + '|' + i.idx, i]));
@@ -1632,8 +1700,15 @@ async function registrarTrocas(c, ant, r) {
   const loc = ((await ultimosLocais()).get(chaveSelbRec(c.selb)) || {}).local || '';
   const regs = novas.map(n => ({ id: crypto.randomBytes(5).toString('hex'), t: r.lidoEm, selb: c.selb, item: n.item, de: n.de, para: n.para,
     codigo: n.codigo || cods[n.item] || '', local: loc, modelo: [c.marca, c.modelo].filter(Boolean).join(' ') || r.modelo || '', origem: 'leitura' }));
+  for (const t of regs) if (ehAntecipada(t)) t.antecipada = true;
   await withLock('trocas', async () => { const l = (await lerTrocas()) || []; l.push(...regs); await writeJsonAtomic(TROCAS_FILE, l.slice(-50000)); });
   for (const t of regs) await audit({ acao: 'suprimento_trocado', selb: t.selb, item: t.item, de: t.de, para: t.para, codigo: t.codigo });
+  for (const t of regs.filter(x => x.antecipada)) {
+    const nome = { preto: 'Toner/tinta preto', azul: 'Tinta/toner azul (ciano)', magenta: 'Tinta/toner magenta', amarelo: 'Tinta/toner amarelo' }[t.item] || t.item;
+    const onde = [t.modelo, await localCompleto(t.local)].filter(Boolean).join(' · ');
+    await registrarAlerta({ tipo: 'troca_antecipada', selb: t.selb, ip: c.ip, item: t.item, pct: t.de, de: t.de, para: t.para, codigo: t.codigo,
+      texto: `⚠️ Troca antecipada: ${nome} da ${t.selb} trocado com ${t.de}% ainda (foi a ${t.para}%)${t.codigo ? ' — ' + t.codigo : ''}${onde ? ' — ' + onde : ''}` });
+  }
 }
 // primeira vez: procura trocas no histórico de níveis já guardado (suprimentos-AAAA-MM.jsonl)
 async function trocasDoHistorico() {
@@ -1702,10 +1777,10 @@ async function suprimentosRoute(req, res, url, acao) {
     const locs = await ultimosLocais(), principal = principalDe((await lerLocais()).locais);
     const trocas = ((await lerTrocas()) || []).filter(t => Date.parse(t.t) >= desde && (!selb || chaveSelbRec(t.selb) === chaveSelbRec(selb))).reverse().map(t => {
       const c = cads.get(chaveSelbRec(t.selb)), local = t.local || ((locs.get(chaveSelbRec(t.selb)) || {}).local || '');
-      return { ...t, codigo: t.codigo || (c ? { ...codsDoModelo(cat, modeloDoSelb(c, supr.selbs[chaveSelbRec(t.selb)])), ...RecebOCR.codigosObs(c.obs, c.cor === 'pb') }[t.item] || '' : ''),
+      return { ...t, antecipada: ehAntecipada(t), codigo: t.codigo || (c ? { ...codsDoModelo(cat, modeloDoSelb(c, supr.selbs[chaveSelbRec(t.selb)])), ...RecebOCR.codigosObs(c.obs, c.cor === 'pb') }[t.item] || '' : ''),
         local, localPrincipal: principal(local), modelo: t.modelo || (c ? [c.marca, c.modelo].filter(Boolean).join(' ') : '') };
     });
-    return json(res, 200, { dias, maxDias: SUPR_DIAS, trocas });
+    return json(res, 200, { dias, maxDias: SUPR_DIAS, trocas, limiteAntecipada: TROCA_ALERTA_PCT });
   } else if (acao === 'codigos') {
     if (req.method === 'PUT') {
       // grava os códigos digitados de um modelo ({chave, nome, codigos: {item: código}}); vazio = volta ao aprendido
@@ -2556,6 +2631,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/receb-textos') return await textosRoute(req, res, url);
     const cp = p.match(/^\/api\/endereco\/cep\/([0-9-]{8,9})$/);
     if (cp) return await cepRoute(req, res, url, cp[1]);
+    if (p === '/api/endereco/busca') return await buscaLugarRoute(req, res, url);
     const lg = p.match(/^\/api\/receb-locais\/([0-9a-f]{10})\/posicao$/);
     if (lg) return await posicaoLocalRoute(req, res, url, lg[1]);
     const lc = p.match(/^\/api\/receb-locais(?:\/([^/]+))?$/);

@@ -1049,3 +1049,12 @@ tr.es-pend { background: var(--accent-soft); }
 .lf-cep-msg { display: block; margin-top: 3px; font-size: 12px; font-weight: 500; }
 .lf-geo-msg { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; padding: 6px 10px; border-radius: 8px; background: var(--ok-soft); color: var(--ok); font-size: 13px; }
 .lf-geo-msg .ic { width: 14px; height: 14px; }
+/* busca do endereço pelo nome do local */
+.lf-busca { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.lf-busca small .ic { width: 13px; height: 13px; vertical-align: -2px; color: var(--ok); }
+.lf-busca-res { flex-basis: 100%; display: flex; flex-direction: column; gap: 6px; }
+.lf-busca-res:empty { display: none; }
+.lf-res { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: inherit; font: inherit; cursor: pointer; }
+.lf-res:hover, .lf-res:focus-visible { border-color: var(--accent); background: var(--accent-soft); }
+.lf-res small { font-size: 12px; }
+.lf-busca-res .btn { align-self: flex-start; }
