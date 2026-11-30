@@ -228,7 +228,8 @@ async function renderSuprimentosResumo() {
   const el = $('#mod-receb');
   el.innerHTML = abasReceb('suprimentos') + '<div class="panel">Carregando...</div>';
   if (!(await needServer(el, { offline: true }))) return;
-  await Promise.all([atualizarMonitor(), carregarSelbsCad(), carregarLocais()]);
+  await Promise.all([atualizarMonitor(), carregarSelbsCad(), carregarLocais(), carregarEstoque(), carregarCatalogoCodigos()]);
+  const idxCod = indiceCodigos();
   const D = MON.dados;
   if (!D) { el.innerHTML = abasReceb('suprimentos') + '<div class="panel"><p class="err">Não foi possível carregar as impressoras.</p></div>'; return; }
   const imps = D.impressoras;
@@ -257,11 +258,12 @@ async function renderSuprimentosResumo() {
         ${statHtml(semLeitura.length, 'sem leitura', 'relogio', '')}
       </div>
       ${compras.length ? `<h3 class="sr-h3">${TX('suprimentos.compras')}</h3>
-      <div class="tablewrap"><table><thead><tr><th class="nosort">Código</th><th class="nosort">Item</th><th class="nosort">Impressoras</th><th class="nosort t">Qtd.</th></tr></thead><tbody>
+      <div class="tablewrap"><table><thead><tr><th class="nosort">Código</th><th class="nosort">Item</th><th class="nosort">Impressoras</th><th class="nosort t">Qtd.</th><th class="nosort t" title="Unidades no estoque de reserva">Estoque</th></tr></thead><tbody>
       ${compras.map(g => `<tr><td class="mono"><b>${esc(g.cod || '—')}</b>${g.cod ? '' : ` <small class="muted">sem código — preencha em <a href="#srCodigos">Códigos por modelo</a></small>`}</td>
         <td><span class="sr-item"><span class="it-bola it-${g.item}">${g.item === 'caixa' ? IC('caixa') : ''}</span><span>${esc(SUP_NOME[g.item])}<br><small class="muted">${esc(g.modelo)}</small></span></span></td>
         <td>${g.selbs.map(x => `<a href="#receb/impressoras~${encodeURIComponent(x)}">${esc(x)}</a>`).join(', ')}</td>
-        <td class="t"><b>${g.selbs.length}</b>${g.trocar ? ` <span class="badge bad" title="com 5% ou menos">${g.trocar} trocar</span>` : ''}</td></tr>`).join('')}
+        <td class="t"><b>${g.selbs.length}</b>${g.trocar ? ` <span class="badge bad" title="com 5% ou menos">${g.trocar} trocar</span>` : ''}</td>
+        <td class="t">${(() => { const e = g.cod && estoqueDoCodigo(g.cod); return !e ? `<a class="muted" href="#receb/estoque" title="Não está no estoque">—</a>` : `<a href="#receb/estoque" class="badge ${e.qtd >= g.selbs.length ? 'ok' : e.qtd ? 'warn' : 'bad'}" title="${esc(e.guardado || '')}">${e.qtd}</a>`; })()}</td></tr>`).join('')}
       </tbody></table></div>` : ''}
     </div>
     <div class="panel">
@@ -293,7 +295,7 @@ async function renderSuprimentosResumo() {
       if (!q) return true;
       const s = supDe(i.selb), c = cadDe(i.selb);
       const cods = s && s.ok ? s.itens.map(x => (codigoSup(x, i.selb) || {}).cod || '') : [];
-      return nrm([i.selb, localImp(i), nomeImp(i), i.ip, c && c.obs, ...cods].join(' ')).includes(q);
+      return nrm([i.selb, localImp(i), nomeImp(i), i.ip, c && c.obs, ...cods].join(' ')).includes(q) || (normCod(SR.q).length >= 3 && codigosDoSelb(i.selb, idxCod).some(x => normCod(x).includes(normCod(SR.q))));
     }).sort((a, b) => SR.ordem === 'selb' ? a.selb.localeCompare(b.selb, 'pt', { numeric: true })
       : SR.ordem === 'local' ? (localImp(a) || '~').localeCompare(localImp(b) || '~', 'pt') || a.selb.localeCompare(b.selb, 'pt', { numeric: true })
       : menorNivel(supDe(a.selb)) - menorNivel(supDe(b.selb)));

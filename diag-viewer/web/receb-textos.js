@@ -13,6 +13,7 @@ const TEXTOS_RECEB = [
     ['aba.selbs', 'Aba SELBs', 'SELBs'],
     ['aba.impressoras', 'Aba Impressoras', 'Impressoras'],
     ['aba.suprimentos', 'Aba Suprimentos', 'Suprimentos'],
+    ['aba.estoque', 'Aba Estoque', 'Estoque'],
     ['aba.treino', 'Aba Treinamento', 'Treinamento'],
     ['aba.textos', 'Aba Personalizar', 'Personalizar'],
   ]],
@@ -43,6 +44,10 @@ const TEXTOS_RECEB = [
     ['suprimentos.titulo', 'Título', 'Tinta, toner e caixa de manutenção'],
     ['suprimentos.compras', 'Título: lista de compras', 'Para comprar / separar'],
     ['suprimentos.rodape', 'Nota de rodapé', 'Caixa de manutenção em % de vida útil (100% = nova). n/i = a impressora não informa. * código que a impressora não informa: da observação do SELB ou da tabela de códigos do modelo.'],
+  ]],
+  ['Estoque', [
+    ['estoque.titulo', 'Título', 'Estoque de reserva'],
+    ['estoque.ajuda', 'Texto de ajuda', 'Tintas, toners e caixas guardados para reposição. Busque por **código** para ver as impressoras que o usam (e quais estão precisando agora); use **+** e **−** para entrada e saída de 1, ou **Movimentar** para dar baixa para uma impressora ou fazer uma contagem. Funciona também sem conexão.'],
   ]],
   ['Treinamento', [
     ['treino.titulo', 'Título', 'Modo treinamento'],

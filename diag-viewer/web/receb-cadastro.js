@@ -15,7 +15,7 @@ const kSelb = t => RecebOCR.normalizar(t).replace(/ /g, '');
 
 function abasReceb(on) {
   const a = (k, rot, href) => `<a href="${href}" class="${on === k ? 'on' : ''}">${rot}</a>`;
-  return `<nav class="rb-abas">${[['entregas', '#receb'], ['locais', '#receb/locais'], ['selbs', '#receb/selbs'], ['impressoras', '#receb/impressoras'], ['suprimentos', '#receb/suprimentos'], ['treino', '#receb/treino'], ['textos', '#receb/textos']]
+  return `<nav class="rb-abas">${[['entregas', '#receb'], ['locais', '#receb/locais'], ['selbs', '#receb/selbs'], ['impressoras', '#receb/impressoras'], ['suprimentos', '#receb/suprimentos'], ['estoque', '#receb/estoque'], ['treino', '#receb/treino'], ['textos', '#receb/textos']]
     .map(([k, href]) => a(k, esc(Tp('aba.' + k)), href)).join('')}</nav>`;
 }
 
@@ -457,7 +457,8 @@ async function renderSelbs(editar = '') {
   const el = $('#mod-receb');
   el.innerHTML = abasReceb('selbs') + '<div class="panel">Carregando...</div>';
   if (!(await needServer(el, { offline: true }))) return;
-  const [regs, , cads] = await Promise.all([carregarEntregas(), carregarLocais(), carregarSelbsCad(), atualizarMonitor()]);
+  const [regs, , cads] = await Promise.all([carregarEntregas(), carregarLocais(), carregarSelbsCad(), atualizarMonitor(), carregarCatalogoCodigos()]);
+  const idxCod = indiceCodigos(); // busca também pelo código da tinta/toner/caixa
   const mapa = new Map();
   const novoS = sel => ({ selb: sel.toUpperCase(), n: 0, locais: new Map(), ult: null, itens: new Map() });
   // uma entrega com vários SELBs conta para cada um deles
@@ -505,7 +506,8 @@ async function renderSelbs(editar = '') {
       if (CAD.soSemCad && c) return false;
       if (CAD.soIpRep && !(c && c.ip && repetidos.has(c.ip))) return false;
       if (CAD.soSemLocal && (s.locais.size || (c && c.local))) return false;
-      return !q || kSelb(s.selb).includes(qk) || [...s.locais.values()].some(o => nrm(o.nome).includes(q)) || (c && nrm([c.marca, c.modelo, c.serie, c.ip, c.obs, c.local].join(' ')).includes(q));
+      return !q || kSelb(s.selb).includes(qk) || [...s.locais.values()].some(o => nrm(o.nome).includes(q)) || (c && nrm([c.marca, c.modelo, c.serie, c.ip, c.obs, c.local].join(' ')).includes(q))
+        || (normCod(CAD.qSelb).length >= 3 && codigosDoSelb(s.selb, idxCod).some(x => normCod(x).includes(normCod(CAD.qSelb))));
     });
     $('#sbN').textContent = `${lista.length} de ${selbs.length}`;
     $('#sbLista').innerHTML = !lista.length ? vazioHtml('tag', 'Nenhum SELB', 'Os SELBs aparecem aqui conforme as folhas são importadas, ou cadastre um em "Cadastrar SELB".') : `<div class="tablewrap"><table><thead><tr><th class="nosort">SELB / equipamento</th><th class="nosort">Entregas</th><th class="nosort">Itens entregues</th><th class="nosort">Locais</th><th class="nosort">Última entrega</th><th class="nosort"></th></tr></thead><tbody>
