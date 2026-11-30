@@ -170,6 +170,10 @@ async function renderLocais(editarId) {
         ${CAD.categorias.length ? `<div class="cat-filtro" role="group" aria-label="Filtrar por categoria">${[['', 'Todas'], ...CAD.categorias.map(c => [c.id, c.nome, c.cor]), ['-', 'Sem categoria']].map(([id, nome, cor]) => `<button type="button" class="cat-chip ${cor ? 'cat-' + cor : ''} ${CAD.fCat === id ? 'on' : ''}" data-fcat="${esc(id)}">${esc(nome)} <small>${id ? CAD.locais.filter(L => !L.pai || !CAD.locais.some(x => x.id === L.pai)).filter(L => casaCategoria(L.nome, id)).length : ''}</small></button>`).join('')}</div>` : ''}</div>
       <div class="tablewrap"><table><thead><tr><th class="nosort" style="width:28px"></th><th class="nosort">Local</th><th class="nosort">Endereço</th><th class="nosort">Entregas</th><th class="nosort"></th></tr></thead><tbody id="lcLista"></tbody></table></div>`}
     </div>
+    ${CAD.locais.length ? `<div class="panel" data-recolher="locais-mapa">
+      <div class="head-row"><h2>${IC('local')} Mapa dos locais</h2></div>
+      <div id="lcMapa"><p class="muted">Carregando o mapa…</p></div>
+    </div>` : ''}
     <div class="panel" data-recolher="locais-usados">
       <div class="head-row"><h2>${TX('locais.usados')}</h2></div>
       <p class="muted">${TX('locais.usadosAjuda')}</p>
@@ -193,6 +197,7 @@ async function renderLocais(editarId) {
       <td>${end ? esc(end) : P && enderecoTxt(P) ? `<span class="muted">${esc(enderecoTxt(P))} (do principal)</span>` : '<span class="muted">sem endereço</span>'}${L.obs ? `<br><small>${esc(L.obs)}</small>` : ''}</td>
       <td>${n ? `<button class="linklike" data-ver="${esc(L.nome)}">${n}</button>` : '0'}${vincDe(L).length ? ` <small class="muted" title="SELBs vinculados: ${esc(vincDe(L).join(', '))}">· ${vincDe(L).length} SELB${vincDe(L).length > 1 ? 's' : ''} vinculado${vincDe(L).length > 1 ? 's' : ''}</small>` : ''}${nSubs ? ` <small class="muted" title="entregas nas salas/sublocais">+${nSubs} nas salas</small>` : ''}</td>
       <td class="acoes">${P ? `<button class="btn ghost small" data-solta="${esc(L.id)}" title="Deixa de ser sala de ${esc(P.nome)}">Desvincular</button>` : ''}
+        ${posicaoDoLocal(L) || end || (P && enderecoTxt(P)) ? botaoGps(L.nome) : ''}
         <a class="btn ghost small" href="#receb/locais~${esc(L.id)}">Editar</a>
         <button class="btn ghost small perigo" data-excluir="${esc(L.id)}">Excluir</button></td></tr>`;
   };
@@ -344,6 +349,11 @@ async function renderLocais(editarId) {
   };
   if (editando) ligarFormLocal(editando);
   desenharCad();
+  const desenharMapa = () => { if ($('#lcMapa') && !$('#lcMapa').closest('.panel').classList.contains('recolhido')) painelMapaLocais($('#lcMapa'), L => casaCategoria(L.nome, CAD.fCat)); };
+  desenharMapa();
+  el.querySelectorAll('[data-fcat]').forEach(b => b.addEventListener('click', desenharMapa));
+  const tog = el.querySelector('[data-recolher="locais-mapa"] .rc-tog');
+  if (tog) tog.addEventListener('click', () => setTimeout(desenharMapa, 50));
   desenharUsados();
   atualizarSel();
 }
@@ -430,10 +440,12 @@ function formLocal(L) {
       <label class="full">Ponto de referência <input id="lfReferencia" value="${v('referencia')}" maxlength="300"></label>
       <label class="full">Observações <textarea id="lfObs" rows="2" maxlength="1000">${v('obs')}</textarea></label>
     </div>
+    ${L.id ? '<div id="lfMapa" class="lf-mapa"></div>' : '<p class="muted"><small>Depois de salvar, a posição no mapa é procurada pelo endereço (dá para ajustar aqui).</small></p>'}
     <div class="dlg-actions"><a class="btn ghost" href="#receb/locais">Cancelar</a><button class="btn" id="lfSalvar">Salvar local</button></div>
   </div>`;
 }
 function ligarFormLocal(L) {
+  if (L.id && $('#lfMapa')) previaMapaLocal($('#lfMapa'), L);
   CAD.novoNome = '';
   $('#lcForm').scrollIntoView({ block: 'start' });
   $('#lfNome').focus();
