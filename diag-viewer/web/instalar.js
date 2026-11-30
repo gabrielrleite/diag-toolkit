@@ -153,20 +153,29 @@ window.appNovaVersao = (nome, sozinho) => {
   dep.onclick = () => t.remove();
   document.body.appendChild(t);
 };
+// o Android vai pedir a permissão para o app instalar a própria atualização (só na 1ª vez)
+window.appPedePermissao = () => {
+  const t = document.createElement('div');
+  t.className = 'app-novo noprint';
+  t.innerHTML = '<span>Na tela seguinte, ligue <b>Permitir desta fonte</b> e volte para o app: a atualização continua sozinha (sem baixar nada).</span>';
+  document.body.appendChild(t); setTimeout(() => t.remove(), 15000);
+};
 window.appAvisoInstalacao = msg => alert('A atualização do app não foi instalada: ' + msg + '. Ela será oferecida de novo na próxima vez que o app conectar ao servidor.');
 // app 1.2 (ainda sem o atualizador): a interface, que já chega sozinha, oferece a versão nova pelo servidor
+// (a partir da 1.4 o próprio app baixa e instala: este aviso não aparece)
 async function verificarAppAntigo() {
-  if (typeof DiagApp.instalarAtualizacao === 'function' || !srv.base) return;
+  const atual = parseInt(String(DiagApp.versao()).split('.')[1], 10) || 0;
+  if (typeof DiagApp.instalarAtualizacao === 'function' || atual >= 4 || !srv.base) return;
+  if (+lerFlag('appAntigoDepois') > Date.now()) return; // "Depois": pergunta de novo amanhã
   const r = await api('app/versao.json').catch(() => null);
   const v = r && r.ok ? await r.json().catch(() => null) : null;
-  const atual = parseInt(String(DiagApp.versao()).split('.')[1], 10) || 0;
   if (!v || !(v.versaoCodigo > atual) || document.getElementById('appApk')) return;
   const t = document.createElement('div');
   t.id = 'appApk'; t.className = 'app-novo noprint';
-  t.innerHTML = `<span>Nova versão do app (${esc(v.versaoNome)}): depois desta, ele se atualiza sozinho.</span><button class="btn small" type="button">Atualizar</button><button class="btn ghost small" type="button">Depois</button>`;
+  t.innerHTML = `<span>Este app (${esc(DiagApp.versao())}) ainda não se atualiza sozinho: instale a ${esc(v.versaoNome)} <b>uma última vez</b> pelo arquivo. Depois dela, as atualizações chegam pelo próprio app, sem baixar nada.</span><button class="btn small" type="button">Baixar ${esc(v.versaoNome)}</button><button class="btn ghost small" type="button">Depois</button>`;
   const [at, dep] = t.querySelectorAll('button');
   at.onclick = () => { DiagApp.abrirNoNavegador(srv.base + 'app/central-diag.apk'); t.innerHTML = '<span>Baixando… abra o arquivo e toque em <b>Atualizar</b> (os dados ficam).</span>'; setTimeout(() => t.remove(), 12000); };
-  dep.onclick = () => t.remove();
+  dep.onclick = () => { gravarFlag('appAntigoDepois', String(Date.now() + 86400000)); t.remove(); };
   document.body.appendChild(t);
 }
 function iniciarApp() {
