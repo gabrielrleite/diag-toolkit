@@ -2250,6 +2250,35 @@ async function serveStatic(req, res, url) {
 const APP_ORIGEM = 'https://appassets.androidplatform.net';
 const APP_APK_URL = process.env.APP_APK_URL || 'https://github.com/gabrielrleite/diag-toolkit/releases/latest/download/central-diag.apk';
 const APP_FORA = new Set(['vendor', 'coleta', 'download', 'agente', 'assinador', 'sw.js', 'manifest.webmanifest']);
+// atualização do APK: o servidor baixa da release mais nova do GitHub (app-android-1.N, N = versionCode) e guarda;
+// o app consulta /app/versao.json ao conectar e baixa daqui pela rede local
+const APP_REPO = process.env.APP_REPO || 'gabrielrleite/diag-toolkit';
+const APP_DIR = path.join(DATA, 'app');
+const APP_APK_ARQ = path.join(APP_DIR, 'central-diag.apk'), APP_VERSAO_ARQ = path.join(APP_DIR, 'versao.json');
+async function versaoApkLocal() { try { return JSON.parse(await fsp.readFile(APP_VERSAO_ARQ, 'utf8')); } catch { return { versaoCodigo: 0 }; } }
+async function atualizarApk() {
+  const r = await fetch(`https://api.github.com/repos/${APP_REPO}/releases?per_page=20`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'central-diag' }, signal: AbortSignal.timeout(20000) });
+  if (!r.ok) throw new Error('GitHub ' + r.status);
+  let melhor = null;
+  for (const rel of await r.json()) {
+    const m = /^app-android-1\.(\d+)$/.exec(rel.tag_name || ''), a = (rel.assets || []).find(x => x.name === 'central-diag.apk');
+    if (m && a && !rel.draft && (!melhor || +m[1] > melhor.codigo)) melhor = { codigo: +m[1], nome: '1.' + m[1], url: a.browser_download_url, tamanho: a.size };
+  }
+  const atual = await versaoApkLocal();
+  if (!melhor || melhor.codigo <= (atual.versaoCodigo || 0)) return;
+  const d = await fetch(melhor.url, { headers: { 'User-Agent': 'central-diag' }, signal: AbortSignal.timeout(300000) });
+  if (!d.ok) throw new Error('download ' + d.status);
+  const buf = Buffer.from(await d.arrayBuffer());
+  if (melhor.tamanho && buf.length !== melhor.tamanho) throw new Error('tamanho diferente');
+  await fsp.mkdir(APP_DIR, { recursive: true });
+  await fsp.writeFile(APP_APK_ARQ + '.part', buf);
+  await fsp.rename(APP_APK_ARQ + '.part', APP_APK_ARQ);
+  await writeJsonAtomic(APP_VERSAO_ARQ, { versaoCodigo: melhor.codigo, versaoNome: melhor.nome, sha256: crypto.createHash('sha256').update(buf).digest('hex'), tamanho: buf.length, baixadoEm: new Date().toISOString() });
+  console.log(`app Android ${melhor.nome} baixado para atualizar os celulares`);
+}
+setTimeout(() => atualizarApk().catch(e => console.error('app Android:', e.message)), 30000).unref();
+setInterval(() => atualizarApk().catch(e => console.error('app Android:', e.message)), 6 * 3600000).unref();
+
 let manifestoCache = null;
 async function manifestoApp() {
   const arquivos = [];
@@ -2292,7 +2321,13 @@ const server = http.createServer(async (req, res) => {
   }
   try {
     if (p === '/app/manifesto.json' && req.method === 'GET') return json(res, 200, await manifestoApp());
-    if (p === '/app/central-diag.apk') { res.writeHead(302, { ...SEC, Location: APP_APK_URL }); return res.end(); }
+    if (p === '/app/versao.json' && req.method === 'GET') return json(res, 200, await versaoApkLocal());
+    if (p === '/app/central-diag.apk') {
+      // guardado aqui: o celular baixa pela rede local (sem internet); senão, a release do GitHub
+      const st = await fsp.stat(APP_APK_ARQ).catch(() => null);
+      if (st) { res.writeHead(200, { ...SEC, 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': st.size, 'Content-Disposition': 'attachment; filename="central-diag.apk"', 'Cache-Control': 'no-cache' }); return fs.createReadStream(APP_APK_ARQ).pipe(res); }
+      res.writeHead(302, { ...SEC, Location: APP_APK_URL }); return res.end();
+    }
     if (p === '/api/info' && req.method === 'GET') {
       return json(res, 200, { envioAtivo: !!UPLOAD_TOKEN, leituraProtegida: !!READ_TOKEN, limiteMB: MAX_BYTES / 1048576, ocrServidor: !!OCR_URL });
     }
