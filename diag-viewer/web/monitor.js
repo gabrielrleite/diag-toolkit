@@ -477,6 +477,7 @@ async function renderImpressora(selb) {
   el.innerHTML = abasReceb('impressoras') + '<div class="panel">Carregando...</div>';
   if (!(await needServer(el, { offline: true }))) return;
   if (!MON.dados) await atualizarMonitor();
+  if (!CAD.locais.length) await carregarLocais(); // "Como chegar" (GPS) precisa do cadastro do local
   const i = MON.dados && MON.dados.impressoras.find(x => RecebOCR.chaveSelb(x.selb) === RecebOCR.chaveSelb(selb));
   const dias = MON.diasDet;
   const r = await api(`api/monitor/historico?selb=${encodeURIComponent(selb)}&dias=${dias}`).catch(() => null);
@@ -486,7 +487,7 @@ async function renderImpressora(selb) {
   const foraMin = H.quedas.reduce((a, q) => a + (q.fim ? q.min : Math.round((Date.now() - Date.parse(q.inicio)) / 60000)), 0);
   el.innerHTML = abasReceb('impressoras') + `
     <div class="panel ld-bar"><div><a href="#receb/impressoras" class="btn small ghost">← Impressoras</a>
-        <b class="ld-title">${esc(selb)}</b><small>${i ? esc(nomeImp(i)) + (i.local ? ' · ' + esc(localImp(i)) : '') : ''}</small>
+        <b class="ld-title">${esc(selb)}</b><small>${i ? esc(nomeImp(i)) + (i.local ? ' · ' + esc(localImp(i)) : '') : ''}</small>${i && i.local && localCadastrado(i.local) ? ' ' + botaoGps(i.local, 'Como chegar') : ''}
         ${i ? `<a class="ip-link" href="http://${esc(i.ip)}" target="_blank" rel="noopener">${situacaoHtml(i.ip)}${esc(i.ip)}</a>` : ''}</div>
       <div class="filters" style="margin:0">
         <div class="seg2">${[[1, '24 h'], [7, '7 dias'], [30, '30 dias']].map(([d, t]) => `<label class="seg-op"><input type="radio" name="impDias" value="${d}" ${d === dias ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>

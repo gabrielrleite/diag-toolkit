@@ -18,6 +18,8 @@ import android.view.Window;
 import android.view.WindowInsets;
 import android.widget.FrameLayout;
 import android.webkit.CookieManager;
+import android.webkit.GeolocationPermissions;
+import android.content.pm.PackageManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.MimeTypeMap;
 import android.webkit.ValueCallback;
@@ -70,6 +72,9 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private ValueCallback<Uri[]> retornoArquivo;
     private Uri fotoCamera;
+    private GeolocationPermissions.Callback retornoGps;
+    private String origemGps;
+    static final int PEDIR_LOCALIZACAO = 8;
     private final Set<String> noApk = new HashSet<>();
 
     @Override
@@ -88,6 +93,7 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(true);
         s.setMediaPlaybackRequiresUserGesture(true);
+        s.setGeolocationEnabled(true);
         // a página é https (dentro do app) e o servidor da rede local é http
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         s.setUserAgentString(s.getUserAgentString() + " CentralDiagApp/" + versao());
@@ -493,6 +499,14 @@ public class MainActivity extends Activity {
 
     // ---------------------------------------------------------------- fotos (câmera ou galeria) para <input type=file>
     class Chrome extends WebChromeClient {
+        // "Usar minha localização" (posição do local no mapa): pede a permissão de localização do Android
+        @Override
+        public void onGeolocationPermissionsShowPrompt(String origem, GeolocationPermissions.Callback cb) {
+            if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) { cb.invoke(origem, true, false); return; }
+            retornoGps = cb; origemGps = origem;
+            requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION}, PEDIR_LOCALIZACAO);
+        }
+
         @Override
         public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
             if (retornoArquivo != null) retornoArquivo.onReceiveValue(null);
@@ -528,6 +542,16 @@ public class MainActivity extends Activity {
             }
             return true;
         }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int pedido, String[] permissoes, int[] resultados) {
+        super.onRequestPermissionsResult(pedido, permissoes, resultados);
+        if (pedido != PEDIR_LOCALIZACAO || retornoGps == null) return;
+        boolean ok = false;
+        for (int r : resultados) ok |= r == PackageManager.PERMISSION_GRANTED;
+        retornoGps.invoke(origemGps, ok, false);
+        retornoGps = null;
     }
 
     @Override

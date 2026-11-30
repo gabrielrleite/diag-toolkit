@@ -1024,3 +1024,25 @@ tr.es-pend { background: var(--accent-soft); }
 /* dentro do app Android */
 .app-novo { position: fixed; left: 50%; transform: translateX(-50%); top: max(10px, env(safe-area-inset-top)); z-index: 60; display: flex; align-items: center; gap: 10px;
   background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 999px; padding: 6px 8px 6px 14px; box-shadow: var(--shadow-lg); font-size: 13px; }
+
+/* mapa dos locais (Leaflet + OpenStreetMap) */
+.mapa-caixa { position: relative; }
+.mapa-locais { height: 380px; border-radius: 12px; border: 1px solid var(--line); overflow: hidden; z-index: 0; }
+.mapa-local { height: 240px; border-radius: 12px; border: 1px solid var(--line); overflow: hidden; z-index: 0; }
+@media (max-width: 600px) { .mapa-locais { height: 300px; } }
+.mapa-aviso { position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 500; margin: 0; padding: 6px 10px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); font-size: 12.5px; }
+.mapa-pino { background: none; border: 0; }
+.mapa-pino span { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: var(--c);
+  border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .35); color: #fff; font: 700 11px/1 system-ui, sans-serif; }
+.mapa-pino span:not(:empty) { line-height: 22px; }
+.mapa-pop { font: 13px/1.45 inherit; min-width: 190px; }
+.mapa-pop-acoes { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+.leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--panel); color: var(--ink); }
+.leaflet-container { font: inherit; background: var(--panel-2); }
+.leaflet-container a.btn { color: var(--accent); }
+.leaflet-container a.btn:not(.ghost) { color: #fff; }
+.gps-btn .ic { width: 14px; height: 14px; }
+.gps-lista { display: flex; flex-direction: column; gap: 8px; }
+.gps-lista .btn { justify-content: center; min-height: 44px; }
+.lf-mapa { margin: 14px 0; }
+.mapa-pino span b { transform: rotate(45deg); }
