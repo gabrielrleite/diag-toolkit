@@ -145,6 +145,9 @@ function ligarPausa(raiz, depois) {
 }
 
 // ================================================================== tela inicial + contador do menu
+// Início: no celular, só as primeiras (o resto em "ver todas")
+const MAX_INICIO_CEL = 3, MAX_INICIO_PC = 9;
+Object.defineProperty(window, 'MAX_INICIO', { get: () => matchMedia('(max-width: 600px)').matches ? MAX_INICIO_CEL : MAX_INICIO_PC });
 function desenharMonitor() {
   const box = document.getElementById('impStatus'), badge = document.getElementById('sideImp');
   const D = MON.dados, imps = D ? D.impressoras : [];
@@ -152,6 +155,7 @@ function desenharMonitor() {
   const fora = D && D.pausa ? [] : ativas.filter(i => i.online === false).sort((a, b) => String(a.desde).localeCompare(String(b.desde)));
   const on = ativas.filter(i => i.online === true).length, pausadas = imps.length - ativas.length;
   if (badge) { badge.hidden = !fora.length; badge.textContent = fora.length; badge.title = `${fora.length} impressora(s) fora do ar`; }
+  if (typeof copiarAlertaCel === 'function') copiarAlertaCel();
   if (!box) return;
   if (!D || !imps.length) { box.hidden = true; return; }
   box.hidden = false;
@@ -172,9 +176,10 @@ function desenharMonitor() {
     box.innerHTML = `<div class="imp-linha"><span class="imp-ic bad">${IC('alerta')}</span>
       <div><b>${fora.length === 1 ? '1 impressora fora do ar' : `${fora.length} impressoras fora do ar`}</b><br><small>${on} online de ${ativas.length} · ${rodape}</small></div>
       <div class="imp-acoes">${botoes}</div></div>
-      <div class="imp-lista">${fora.map(i => `<div class="imp-item"><span class="mon-bola off"></span>
+      <div class="imp-lista">${fora.slice(0, MAX_INICIO).map(i => `<div class="imp-item"><span class="mon-bola off"></span>
         <div><b>${esc(i.selb)}</b> <span class="muted">${esc(nomeImp(i))}</span><br><small>${i.local ? esc(localImp(i)) + ' · ' : ''}fora do ar ${haQuanto(i.desde)}</small></div>
-        <a class="ip-link" href="http://${esc(i.ip)}" target="_blank" rel="noopener" title="Abrir o painel da impressora">${IC('monitor')}${esc(i.ip)}</a></div>`).join('')}</div>`;
+        <a class="ip-link" href="http://${esc(i.ip)}" target="_blank" rel="noopener" title="Abrir o painel da impressora">${IC('monitor')}${esc(i.ip)}</a></div>`).join('')}</div>
+      ${fora.length > MAX_INICIO ? `<a class="imp-mais" href="#receb/impressoras">e mais ${fora.length - MAX_INICIO} — ver todas</a>` : ''}`;
   }
   const b = document.getElementById('monVerificar');
   if (b) b.addEventListener('click', async () => { b.disabled = true; b.innerHTML = `${IC('relogio')}Verificando…`; await atualizarMonitor(true); });
@@ -194,9 +199,10 @@ function desenharSuprStatus() {
   box.innerHTML = `<div class="imp-linha"><span class="imp-ic warn">${IC('caixa')}</span>
     <div><b>${com.length === 1 ? '1 impressora com suprimento baixo' : `${com.length} impressoras com suprimento baixo`}</b><br><small>Tinta/toner ou vida útil da caixa de manutenção com ${LIMITE_SUP}% ou menos · leitura a cada ${SUP.dados.horas} h${SUP.dados.rodada ? `, última ${haQuanto(SUP.dados.rodada)}` : ''}</small></div>
     <div class="imp-acoes"><a class="btn ghost small" href="#receb/suprimentos">${IC('caixa')}Ver suprimentos</a></div></div>
-    <div class="imp-lista">${com.map(({ i, a }) => `<div class="imp-item sup">
+    <div class="imp-lista">${com.slice(0, MAX_INICIO).map(({ i, a }) => `<div class="imp-item sup">
       <div><b>${esc(i.selb)}</b> <span class="muted">${esc(nomeImp(i))}</span>${i.local ? `<br><small>${esc(localImp(i))}</small>` : ''}</div>
-      <div class="sup-tags">${a.map(z => `<span class="sup-tag ${z.estado === 'vazio' ? 'bad' : 'warn'}"><span class="it-bola it-${z.item}">${z.item === 'caixa' ? IC('caixa') : ''}</span>${esc(SUP_NOME[z.item])} ${esc(valorSup(z))}</span>`).join('')}</div></div>`).join('')}</div>`;
+      <div class="sup-tags">${a.map(z => `<span class="sup-tag ${z.estado === 'vazio' ? 'bad' : 'warn'}"><span class="it-bola it-${z.item}">${z.item === 'caixa' ? IC('caixa') : ''}</span>${esc(SUP_NOME[z.item])} ${esc(valorSup(z))}</span>`).join('')}</div></div>`).join('')}</div>
+    ${com.length > MAX_INICIO ? `<a class="imp-mais" href="#receb/suprimentos">e mais ${com.length - MAX_INICIO} — ver todas</a>` : ''}`;
 }
 
 // ================================================================== Recebimentos › Suprimentos (resumo de todas)
@@ -259,14 +265,13 @@ async function renderSuprimentosResumo() {
       </div>
       ${compras.length ? `<h3 class="sr-h3">${TX('suprimentos.compras')}</h3>
       <div class="tablewrap"><table><thead><tr><th class="nosort">Código</th><th class="nosort">Item</th><th class="nosort">Impressoras</th><th class="nosort t">Qtd.</th><th class="nosort t" title="Unidades no estoque de reserva">Estoque</th></tr></thead><tbody>
-      ${compras.map(g => `<tr><td class="mono"><b>${esc(g.cod || '—')}</b>${g.cod ? '' : ` <small class="muted">sem código — preencha em <a href="#srCodigos">Códigos por modelo</a></small>`}</td>
+      ${compras.map(g => `<tr><td class="mono"><b>${esc(g.cod || '—')}</b>${g.cod ? '' : ` <small class="muted">sem código — preencha em <a href="#receb/codigos">Códigos por modelo</a></small>`}</td>
         <td><span class="sr-item"><span class="it-bola it-${g.item}">${g.item === 'caixa' ? IC('caixa') : ''}</span><span>${esc(SUP_NOME[g.item])}<br><small class="muted">${esc(g.modelo)}</small></span></span></td>
         <td>${g.selbs.map(x => `<a href="#receb/impressoras~${encodeURIComponent(x)}">${esc(x)}</a>`).join(', ')}</td>
         <td class="t"><b>${g.selbs.length}</b>${g.trocar ? ` <span class="badge bad" title="com 5% ou menos">${g.trocar} trocar</span>` : ''}</td>
         <td class="t">${(() => { const e = g.cod && estoqueDoCodigo(g.cod); return !e ? `<a class="muted" href="#receb/estoque" title="Não está no estoque">—</a>` : `<a href="#receb/estoque" class="badge ${e.qtd >= g.selbs.length ? 'ok' : e.qtd ? 'warn' : 'bad'}" title="${esc(e.guardado || '')}">${e.qtd}</a>`; })()}</td></tr>`).join('')}
       </tbody></table></div>` : ''}
     </div>
-    ${painelIntensivoHtml()}
     <div class="panel">
       <div class="filters">
         <label>Buscar <input type="search" id="srQ" value="${esc(SR.q)}" placeholder="SELB, local, modelo, código" style="min-width:240px"></label>
@@ -277,17 +282,7 @@ async function renderSuprimentosResumo() {
       <div id="srGrade"></div>
       <p class="muted"><small>${TX('suprimentos.rodape')}</small></p>
     </div>
-    <div class="panel" data-recolher="sup-trocas" id="srTrocasP">
-      <div class="head-row"><h2>Trocas de tinta, toner e caixa</h2><div class="filters" style="margin:0">
-        <a class="btn ghost small" href="#receb/relatorio-trocas" title="Trocas antecipadas das impressoras escolhidas, para imprimir ou planilha">${IC('doc')}Relatório de antecipadas</a>
-        <label>Período <select id="srTrDias">${PERIODOS_SUP.map(([d, t]) => `<option value="${d}" ${d === (SR.diasTr || 90) ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div></div>
-      <div id="srTrocas"><p class="muted">Carregando…</p></div>
-    </div>
-    <div class="panel" data-recolher="sup-codigos" id="srCodigos">
-      <div class="head-row"><h2>Códigos por modelo</h2></div>
-      <p class="muted">A maioria das impressoras não informa o código do cartucho pela rede. Aqui fica um código por modelo e cor, que vale para <b>todas</b> as impressoras desse modelo: ele é aprendido do que alguma impressora informa ou do que foi anotado na observação de um SELB, e pode ser digitado ou corrigido. Campo vazio = usa o aprendido.</p>
-      <div id="srCodTab"><p class="muted">Carregando…</p></div>
-    </div>`;
+    <p class="sup-mais muted">Veja também: <a href="#receb/trocas">${IC('troca')}Trocas e relatórios</a> <a href="#receb/intensivo">${IC('pulso')}Monitoramento intensivo</a> <a href="#receb/codigos">${IC('tag')}Códigos por modelo</a> <a href="#receb/estoque">${IC('pasta')}Estoque</a></p>`;
   const desenhar = () => {
     const q = nrm(SR.q);
     const lista = imps.filter(i => {
@@ -314,13 +309,44 @@ async function renderSuprimentosResumo() {
   el.querySelectorAll('input[name="srF"]').forEach(r => r.addEventListener('change', () => { SR.filtro = r.value; desenhar(); }));
   $('#srOrdem').addEventListener('change', e => { SR.ordem = e.target.value; desenhar(); });
   if ($('#srCat')) $('#srCat').addEventListener('change', e => { SR.cat = e.target.value; desenhar(); });
-  desenharCodigos();
-  desenharTrocas();
-  INT.dados = null; desenharIntensivo(imps);
-  $('#srTrDias').addEventListener('change', e => { SR.diasTr = +e.target.value; desenharTrocas(); });
-  if ($('#srCat')) $('#srCat').addEventListener('change', () => desenharTrocas());
   ligarRecolhiveis(el);
   $('#srLer').addEventListener('click', async e => { const b = e.currentTarget; b.disabled = true; b.textContent = 'Lendo…'; await lerSuprimentosAgora(); renderSuprimentosResumo(); });
+}
+
+// ---- páginas que eram painéis de Suprimentos: Trocas e relatórios, Monitoramento intensivo, Códigos por modelo
+async function paginaSup(aba, corpo) {
+  const el = $('#mod-receb');
+  el.innerHTML = abasReceb(aba) + '<div class="panel">Carregando...</div>';
+  if (!(await needServer(el, { offline: true }))) return null;
+  await Promise.all([atualizarMonitor(), carregarSelbsCad(), carregarLocais(), carregarCatalogoCodigos()]);
+  el.innerHTML = abasReceb(aba) + corpo();
+  return el;
+}
+async function renderTrocasPagina() {
+  const el = await paginaSup('suprimentos', () => `<div class="panel" id="srTrocasP">
+      <div class="head-row"><h2>Trocas de tinta, toner e caixa</h2><div class="filters" style="margin:0">
+        <a class="btn small" href="#receb/relatorio-trocas" title="Trocas antecipadas das impressoras escolhidas, para imprimir ou planilha">${IC('doc')}Relatório de antecipadas</a>
+        ${CAD.categorias.length ? `<label>Categoria ${selectCategoria('srCat', SR.cat)}</label>` : ''}
+        <label>Período <select id="srTrDias">${PERIODOS_SUP.map(([d, t]) => `<option value="${d}" ${d === (SR.diasTr || 90) ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div></div>
+      <div id="srTrocas"><p class="muted">Carregando…</p></div>
+    </div>`);
+  if (!el) return;
+  desenharTrocas();
+  $('#srTrDias').addEventListener('change', e => { SR.diasTr = +e.target.value; desenharTrocas(); });
+  if ($('#srCat')) $('#srCat').addEventListener('change', e => { SR.cat = e.target.value; desenharTrocas(); });
+}
+async function renderIntensivoPagina() {
+  const el = await paginaSup('suprimentos', painelIntensivoHtml);
+  if (!el) return;
+  INT.dados = null; desenharIntensivo(MON.dados ? MON.dados.impressoras : []);
+}
+async function renderCodigosPagina() {
+  const el = await paginaSup('suprimentos', () => `<div class="panel" id="srCodigos">
+      <div class="head-row"><h2>Códigos por modelo</h2></div>
+      <p class="muted">A maioria das impressoras não informa o código do cartucho pela rede. Aqui fica um código por modelo e cor, que vale para <b>todas</b> as impressoras desse modelo: ele é aprendido do que alguma impressora informa ou do que foi anotado na observação de um SELB, e pode ser digitado ou corrigido. Campo vazio = usa o aprendido.</p>
+      <div id="srCodTab"><p class="muted">Carregando…</p></div>
+    </div>`);
+  if (el) desenharCodigos();
 }
 
 // trocas no período: quantas por item e por código (o que foi gasto) e a lista

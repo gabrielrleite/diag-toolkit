@@ -70,7 +70,7 @@ async function carregarTextosReceb(forcar = false) {
 }
 // nome do módulo no menu lateral (e no menu do celular)
 function aplicarTextosMenu() {
-  document.querySelectorAll('[data-mod-nome="receb"]').forEach(e => { e.textContent = Tp('modulo.titulo'); });
+  if (typeof desenharMenu === 'function') desenharMenu();
 }
 
 // ---------------------------------------------------------------- aba Personalizar

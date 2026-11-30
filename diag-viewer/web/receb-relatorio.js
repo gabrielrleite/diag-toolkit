@@ -18,7 +18,7 @@ async function renderRelatorioTrocas(arg) {
   const locais = [...new Set(imps.map(localImp).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt'));
   el.innerHTML = abasReceb('suprimentos') + `
     <div class="panel noprint">
-      <div class="head-row"><h2>Relatório de trocas antecipadas</h2><a class="btn ghost small" href="#receb/suprimentos">Voltar a Suprimentos</a></div>
+      <div class="head-row"><h2>Relatório de trocas antecipadas</h2><a class="btn ghost small" href="#receb/trocas">Voltar a Trocas</a></div>
       <p class="muted">Escolha as impressoras (SELBs) e o período. <b>Antecipada</b> = tinta ou toner trocado ainda com bastante (acima do limite do alerta), o que pode ser desperdício ou cartucho desviado.</p>
       <div class="rel-filtros">
         <div class="rel-bloco"><span class="lbl">Impressoras</span>

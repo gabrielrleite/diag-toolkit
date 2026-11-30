@@ -242,7 +242,7 @@ async function sincronizarFila() {
     desenharBarraOffline();
   }
   // tudo enviado: recarrega a tela com os dados do servidor (menos em formulário aberto)
-  if (enviados && !parou && !OFF.fila.some(x => !x.erro) && /^#receb(\/(selbs|impressoras|suprimentos))?$/.test(location.hash)) route();
+  if (enviados && !parou && !OFF.fila.some(x => !x.erro) && /^#receb(\/(selbs|impressoras|suprimentos|trocas|intensivo))?$/.test(location.hash)) route();
 }
 let offTimer = null;
 function agendarTentativa() {

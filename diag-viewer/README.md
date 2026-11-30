@@ -2,7 +2,9 @@
 
 Interface web para manutenção e patrimônio de TI. Tema claro, escuro ou automático (segue o sistema): botão no canto superior direito, com transição animada; a escolha fica salva no navegador. Fonte Inter embutida (`web/vendor/fonts`).
 
-Três módulos:
+**Navegação** (`web/nav.js`): menu lateral por assunto — **Início** (impressoras fora do ar, suprimentos baixos, pendências e atalhos); **Impressoras** (Status e histórico, Suprimentos, Trocas e relatórios, Monitoramento intensivo, Estoque); **Recebimentos** (Entregas, Nova entrega, Importar folhas); **Cadastros** (Locais, SELBs); **Manutenção de TI** (Remoção de hardware, Laudos, Equipamentos); **Configurações** (Personalizar textos, Treinamento do OCR, Códigos por modelo, Modelos de laudo, tema e servidor do app) e Downloads. No celular e no app Android, barra fixa embaixo (Início, Impressoras, Entregas, Locais e *Mais*, que abre o menu completo). Os endereços antigos (`#receb/...`) continuam valendo; novos: `#inicio`, `#coletas`, `#config`, `#receb/trocas`, `#receb/intensivo`, `#receb/codigos`.
+
+Módulos:
 
 - **Remoção de hardware**: análise das coletas do `diag-hardware.ps1` (janela de remoção, linha do tempo, integridade, aba Saúde) e relatório técnico com anexos.
 - **Laudos de manutenção**: laudo técnico numerado (`0001/2026`), com coleta vinculada (dados de saúde e achados automáticos), testes, peças, conclusão (reparado, aguardando peça, garantia, sem defeito, antieconômico, baixa), anexos e impressão. Cada alteração salva uma revisão.
