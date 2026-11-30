@@ -1587,6 +1587,24 @@ async function lerUma(c) {
     return { ...r, ip: c.ip };
   } catch (e) { return { ok: false, ip: c.ip, erro: await diagnosticarSnmp(c, com, e), sysDescr: e.sysDescr || '', lidoEm: new Date().toISOString() }; }
 }
+// lê um SELB e processa (alertas, trocas); devolve a linha do histórico. Leituras do mesmo SELB não se sobrepõem
+// (rodada normal e monitoramento intensivo ao mesmo tempo)
+const lendoSelb = new Map();
+function lerEProcessar(c) {
+  const k = chaveSelbRec(c.selb);
+  if (lendoSelb.has(k)) return lendoSelb.get(k);
+  const p = (async () => {
+    const r = await lerUma(c);
+    const ant = supr.selbs[k];
+    supr.selbs[k] = { selb: c.selb, ...r };
+    if (r.ok) await alertasSuprimento(c, ant, r).catch(e => console.error('alertas:', e.message));
+    if (r.ok) await registrarTrocas(c, ant, r).catch(e => console.error('trocas:', e.message));
+    return { r, linha: r.ok ? JSON.stringify({ t: r.lidoEm, s: c.selb, i: r.itens.map(i => [i.item, i.pct, i.estado, i.desc]) }) : null };
+  })().finally(() => lendoSelb.delete(k));
+  lendoSelb.set(k, p);
+  return p;
+}
+const gravarHistSup = linhas => linhas.length ? fsp.appendFile(path.join(MON_DIR, `suprimentos-${new Date().toISOString().slice(0, 7)}.jsonl`), linhas.join('\n') + '\n') : null;
 async function rodadaSuprimentos({ selb = '', forcar = false } = {}) {
   if (suprRodando) return suprRodando;
   suprRodando = (async () => {
@@ -1599,16 +1617,12 @@ async function rodadaSuprimentos({ selb = '', forcar = false } = {}) {
     const fila = [...cads], linhas = [];
     const trabalhar = async () => {
       while (fila.length) {
-        const c = fila.shift(), r = await lerUma(c);
-        const ant = supr.selbs[chaveSelbRec(c.selb)];
-        supr.selbs[chaveSelbRec(c.selb)] = { selb: c.selb, ...r };
-        if (r.ok) await alertasSuprimento(c, ant, r);
-        if (r.ok) await registrarTrocas(c, ant, r).catch(e => console.error('trocas:', e.message));
-        if (r.ok) linhas.push(JSON.stringify({ t: r.lidoEm, s: c.selb, i: r.itens.map(i => [i.item, i.pct, i.estado, i.desc]) }));
+        const { linha } = await lerEProcessar(fila.shift());
+        if (linha) linhas.push(linha);
       }
     };
     await Promise.all(Array.from({ length: Math.min(8, cads.length) }, trabalhar));
-    if (linhas.length) await fsp.appendFile(path.join(MON_DIR, `suprimentos-${new Date().toISOString().slice(0, 7)}.jsonl`), linhas.join('\n') + '\n');
+    await gravarHistSup(linhas);
     if (!selb) supr.rodada = new Date().toISOString();
     // SELB que saiu do cadastro (ou ficou sem IP) sai da lista
     const validos = new Set((await lerSelbsCad()).selbs.filter(c => ipOk(c.ip)).map(c => chaveSelbRec(c.selb)));
@@ -1616,6 +1630,87 @@ async function rodadaSuprimentos({ selb = '', forcar = false } = {}) {
     await writeJsonAtomic(SUPR_FILE, supr).catch(e => console.error('suprimentos:', e.message));
   })().finally(() => { suprRodando = null; });
   return suprRodando;
+}
+// ---- monitoramento intensivo: impressoras escolhidas lidas a cada 5-60 min até um prazo (ou até parar).
+// Cada leitura entra no histórico, nos alertas e nas trocas como as da rodada normal. monitor/intensivo.json
+const INT_FILE = path.join(MON_DIR, 'intensivo.json');
+const INT_MINUTOS = [5, 10, 15, 30, 60], INT_MAX_DIAS = 31;
+let intensivo = { ativos: [], encerrados: [] };
+try { intensivo = { ...intensivo, ...JSON.parse(fs.readFileSync(INT_FILE, 'utf8')) }; } catch { /* primeira vez */ }
+const salvarIntensivo = () => writeJsonAtomic(INT_FILE, intensivo).catch(e => console.error('intensivo:', e.message));
+function encerrarIntensivo(a, motivo) {
+  intensivo.ativos = intensivo.ativos.filter(x => x !== a);
+  intensivo.encerrados = [{ ...a, fim: new Date().toISOString(), motivo }, ...intensivo.encerrados].slice(0, 100);
+  audit({ acao: 'monitor_intensivo_fim', selb: a.selb, motivo, leituras: a.leituras || 0 }).catch(() => {});
+}
+let intRodando = false;
+async function rodadaIntensiva() {
+  if (intRodando) return;
+  intRodando = true;
+  try {
+    const agora = Date.now();
+    let mudou = false;
+    for (const a of [...intensivo.ativos]) if (Date.parse(a.ate) <= agora) { encerrarIntensivo(a, 'prazo'); mudou = true; }
+    // a hora de ler (com 15 s de folga, a verificação é a cada 30 s)
+    const devidos = intensivo.ativos.filter(a => !a.ultima || Date.parse(a.ultima) + a.min * 60000 - 15000 <= agora);
+    if (devidos.length) {
+      const cads = new Map((await lerSelbsCad()).selbs.map(c => [chaveSelbRec(c.selb), c])), linhas = [];
+      const fila = [...devidos];
+      await Promise.all(Array.from({ length: Math.min(8, fila.length) }, async () => {
+        while (fila.length) {
+          const a = fila.shift(), c = cads.get(chaveSelbRec(a.selb));
+          if (!c || !ipOk(c.ip)) { encerrarIntensivo(a, 'sem IP no cadastro'); continue; }
+          a.ultima = new Date().toISOString();
+          if (monitor.pausa.geral || selbPausado(c.selb)) { a.pulos = (a.pulos || 0) + 1; continue; } // pausada: não lê
+          const { r, linha } = await lerEProcessar(c);
+          a.leituras = (a.leituras || 0) + 1;
+          if (r.ok) { a.ultimoErro = ''; a.niveis = r.itens.filter(i => i.item !== 'outro').map(i => [i.item, i.pct]); }
+          else { a.falhas = (a.falhas || 0) + 1; a.ultimoErro = String(r.erro || '').slice(0, 300); }
+          if (linha) linhas.push(linha);
+        }
+      }));
+      await gravarHistSup(linhas);
+      await writeJsonAtomic(SUPR_FILE, supr).catch(e => console.error('suprimentos:', e.message));
+      mudou = true;
+    }
+    if (mudou) await salvarIntensivo();
+  } finally { intRodando = false; }
+}
+setInterval(() => rodadaIntensiva().catch(e => console.error('intensivo:', e.message)), 30000).unref();
+async function intensivoRoute(req, res) {
+  if (req.method === 'GET') { req.resume(); return json(res, 200, { ...intensivo, minutos: INT_MINUTOS, maxDias: INT_MAX_DIAS }); }
+  if (req.method !== 'POST') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
+  let b; try { b = await readJsonBody(req, 50000); } catch { return json(res, 400, { erro: 'Dados inválidos.' }); }
+  const lista = v => [...new Set((Array.isArray(v) ? v : []).map(x => txt(x, 40).trim()).filter(Boolean))].slice(0, 200);
+  // parar: {parar: [SELB...]} ou {parar: 'todas'}
+  if (b.parar) {
+    const ks = b.parar === 'todas' ? null : new Set(lista(b.parar).map(chaveSelbRec));
+    const n = intensivo.ativos.filter(a => !ks || ks.has(chaveSelbRec(a.selb)));
+    for (const a of n) encerrarIntensivo(a, 'interrompido');
+    await salvarIntensivo();
+    return json(res, 200, { ...intensivo, parados: n.length });
+  }
+  // iniciar (ou mudar): {selbs, min, ate: ISO}
+  const min = +b.min, ate = Date.parse(b.ate), agora = Date.now();
+  if (!INT_MINUTOS.includes(min)) return json(res, 400, { erro: `Intervalo inválido (${INT_MINUTOS.join(', ')} min).` });
+  if (!(ate > agora + 60000)) return json(res, 400, { erro: 'O prazo precisa ser no futuro.' });
+  if (ate > agora + INT_MAX_DIAS * 86400000) return json(res, 400, { erro: `Prazo de no máximo ${INT_MAX_DIAS} dias.` });
+  const cads = new Map((await lerSelbsCad()).selbs.map(c => [chaveSelbRec(c.selb), c]));
+  const selbs = lista(b.selbs), erros = [], iniciados = [];
+  if (!selbs.length) return json(res, 400, { erro: 'Escolha ao menos uma impressora.' });
+  for (const s of selbs) {
+    const c = cads.get(chaveSelbRec(s));
+    if (!c || !ipOk(c.ip)) { erros.push(`${s}: sem IP no cadastro`); continue; }
+    const ja = intensivo.ativos.find(a => chaveSelbRec(a.selb) === chaveSelbRec(c.selb));
+    const novo = { selb: c.selb, min, ate: new Date(ate).toISOString(), inicio: ja ? ja.inicio : new Date().toISOString(), ultima: ja ? ja.ultima : null,
+      leituras: ja ? ja.leituras || 0 : 0, falhas: ja ? ja.falhas || 0 : 0, niveis: ja ? ja.niveis : null, ultimoErro: ja ? ja.ultimoErro || '' : '' };
+    if (ja) Object.assign(ja, novo); else intensivo.ativos.push(novo);
+    iniciados.push(c.selb);
+  }
+  await salvarIntensivo();
+  await audit({ acao: 'monitor_intensivo', selbs: iniciados, min, ate: new Date(ate).toISOString(), ip: ipOf(req) });
+  setTimeout(() => rodadaIntensiva().catch(e => console.error('intensivo:', e.message)), 200); // 1ª leitura já
+  return json(res, 200, { ...intensivo, iniciados, erros });
 }
 // alerta quando tinta/toner/caixa cruza 25% (baixo) ou 5% (vazio) — uma vez por cruzamento
 const NOME_ITEM = { preto: 'preto', azul: 'azul', magenta: 'magenta', amarelo: 'amarelo' };
@@ -1744,6 +1839,7 @@ setTimeout(() => trocasDoHistorico().catch(e => console.error('trocas:', e.messa
 
 async function suprimentosRoute(req, res, url, acao) {
   if (!canRead(req, url)) { req.resume(); return json(res, 401, { erro: 'Token de leitura necessário.' }); }
+  if (acao === 'intensivo') return intensivoRoute(req, res);
   if (acao === 'testar') {
     // teste avulso (botão "Testar leitura" no cadastro): não grava nada
     if (req.method !== 'POST') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
@@ -2652,7 +2748,7 @@ const server = http.createServer(async (req, res) => {
     if (oc) return await ocrRoute(req, res, url, oc[1]);
     const tr = p.match(/^\/api\/treino(?:\/(config|exemplos|esquecer|exportar\.zip))?$/);
     if (tr) return await treinoRoute(req, res, url, tr[1]);
-    const su = p.match(/^\/api\/suprimentos(?:\/(ler|testar|historico|cadastro|codigos|trocas))?$/);
+    const su = p.match(/^\/api\/suprimentos(?:\/(ler|testar|historico|cadastro|codigos|trocas|intensivo))?$/);
     if (su) return await suprimentosRoute(req, res, url, su[1]);
     const mo = p.match(/^\/api\/monitor(?:\/(verificar|pausa|historico|quedas|alertas|alerta-teste))?$/);
     if (mo) return await monitorRoute(req, res, url, mo[1]);
