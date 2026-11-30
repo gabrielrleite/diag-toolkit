@@ -60,7 +60,7 @@ fs.mkdirSync(DIR, { recursive: true });
 
 const SEC = {
   // wasm-unsafe-eval: o OCR (Tesseract) roda em WebAssembly no navegador
-  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; connect-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'",
+  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'",
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
 };
@@ -2335,6 +2335,44 @@ async function serveStatic(req, res, url) {
 }
 
 // ------------------------------------------------------------------ roteamento
+// ------------------------------------------------------------------ ruas do mapa (OpenStreetMap)
+// O navegador pede as imagens do mapa a este servidor, que busca no OpenStreetMap identificando-se (política de
+// uso: User-Agent próprio, cache, poucas conexões) e guarda em DATA_DIR/mapa-ruas por 30 dias.
+const MAPA_RUAS_URL = process.env.MAPA_RUAS_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const RUAS_DIR = path.join(DATA, 'mapa-ruas');
+const RUAS_VALIDADE = 30 * 86400000;
+const ruasBaixando = new Map();
+let ruasAtivas = 0;
+const ruasFila = [];
+const ruasVez = () => new Promise(ok => { if (ruasAtivas < 2) { ruasAtivas++; ok(); } else ruasFila.push(ok); });
+const ruasLibera = () => { const prox = ruasFila.shift(); if (prox) prox(); else ruasAtivas--; };
+async function ruasMapa(req, res, z, x, y) {
+  req.resume();
+  if (z > 19 || x >= 2 ** z || y >= 2 ** z) { res.writeHead(404, SEC); return res.end(); }
+  const arq = path.join(RUAS_DIR, String(z), String(x), y + '.png');
+  const st = await fsp.stat(arq).catch(() => null);
+  const enviar = buf => { res.writeHead(200, { ...SEC, 'Content-Type': 'image/png', 'Content-Length': buf.length, 'Cache-Control': 'public, max-age=604800' }); res.end(buf); };
+  if (st && Date.now() - st.mtimeMs < RUAS_VALIDADE) return enviar(await fsp.readFile(arq));
+  const chave = `${z}/${x}/${y}`;
+  if (!ruasBaixando.has(chave)) ruasBaixando.set(chave, (async () => {
+    await ruasVez();
+    try {
+      const r = await fetch(MAPA_RUAS_URL.replace('{z}', z).replace('{x}', x).replace('{y}', y), {
+        headers: { 'User-Agent': 'CentralDiag/1.0 (servidor interno de TI; https://github.com/gabrielrleite/diag-toolkit)', Accept: 'image/png' },
+        signal: AbortSignal.timeout(15000) });
+      if (!r.ok) throw new Error('OpenStreetMap ' + r.status);
+      const buf = Buffer.from(await r.arrayBuffer());
+      await fsp.mkdir(path.dirname(arq), { recursive: true });
+      await fsp.writeFile(arq + '.part', buf); await fsp.rename(arq + '.part', arq);
+      return buf;
+    } finally { ruasLibera(); ruasBaixando.delete(chave); }
+  })());
+  try { return enviar(await ruasBaixando.get(chave)); } catch (e) {
+    if (st) return enviar(await fsp.readFile(arq)); // sem internet: a imagem antiga serve
+    res.writeHead(502, { ...SEC, 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('mapa indisponível: ' + e.message);
+  }
+}
+
 // ------------------------------------------------------------------ app Android
 // O app guarda a interface (web/, sem bibliotecas grandes e downloads) e atualiza sozinho pelo manifesto:
 // lista de arquivos com sha256; baixa só o que mudou. O APK é publicado nas releases do GitHub.
@@ -2412,6 +2450,8 @@ const server = http.createServer(async (req, res) => {
   }
   try {
     if (p === '/app/manifesto.json' && req.method === 'GET') return json(res, 200, await manifestoApp());
+    const tl = p.match(/^\/mapa\/ruas\/(\d{1,2})\/(\d{1,7})\/(\d{1,7})\.png$/);
+    if (tl && req.method === 'GET') return await ruasMapa(req, res, +tl[1], +tl[2], +tl[3]);
     if (p === '/app/versao.json' && req.method === 'GET') return json(res, 200, await versaoApkLocal());
     if (p === '/app/central-diag.apk') {
       // guardado aqui: o celular baixa pela rede local (sem internet); senão, a release do GitHub
