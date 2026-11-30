@@ -303,5 +303,5 @@ function desenharBarraOffline() {
   window.addEventListener('online', () => { setTimeout(() => sincronizarFila(), 1000); });
   window.addEventListener('offline', () => marcarOffline());
   // abrir a página sem servidor (só em HTTPS ou localhost: exigência dos navegadores para o service worker)
-  if ('serviceWorker' in navigator && window.isSecureContext && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && window.isSecureContext && location.protocol !== 'file:' && !APP) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

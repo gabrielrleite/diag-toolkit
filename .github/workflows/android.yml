@@ -1,0 +1,76 @@
+# Monta o app Android (central-diag.apk) e publica nas releases do GitHub.
+# O servidor da Central diag redireciona /app/central-diag.apk para a release mais recente.
+# Assinatura: a chave fica cifrada em android/assinatura.jks.enc; a senha vem do segredo ANDROID_CHAVE_SENHA
+# (Settings > Secrets and variables > Actions). Sem o segredo, monta só para conferir (não publica).
+name: App Android
+
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android.yml']
+  pull_request:
+    paths: ['android/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Interface dentro do app (cópia de diag-viewer/web, sem as bibliotecas grandes e os downloads)
+        run: |
+          mkdir -p android/app/src/main/assets/web
+          rsync -a --exclude vendor --exclude coleta --exclude download --exclude agente --exclude assinador \
+            --exclude sw.js --exclude manifest.webmanifest diag-viewer/web/ android/app/src/main/assets/web/
+          du -sh android/app/src/main/assets/web
+
+      - name: Chave de assinatura
+        id: chave
+        env:
+          SENHA: ${{ secrets.ANDROID_CHAVE_SENHA }}
+        run: |
+          if [ -n "$SENHA" ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in android/assinatura.jks.enc \
+              -out "$RUNNER_TEMP/central-diag.jks" -pass env:SENHA
+            echo "arquivo=$RUNNER_TEMP/central-diag.jks" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Segredo ANDROID_CHAVE_SENHA não configurado: APK montado só para conferir (não é publicado)."
+          fi
+
+      - name: Montar o APK
+        working-directory: android
+        env:
+          CHAVE_ARQUIVO: ${{ steps.chave.outputs.arquivo }}
+          CHAVE_SENHA: ${{ secrets.ANDROID_CHAVE_SENHA }}
+          VERSAO_CODIGO: ${{ github.run_number }}
+          VERSAO_NOME: 1.${{ github.run_number }}
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Guardar o APK (artefato do workflow)
+        uses: actions/upload-artifact@v4
+        with:
+          name: central-diag-apk
+          path: android/app/build/outputs/apk/release/*.apk
+
+      - name: Publicar na release
+        if: github.event_name != 'pull_request' && steps.chave.outputs.arquivo != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk central-diag.apk
+          gh release create "app-android-1.${{ github.run_number }}" central-diag.apk \
+            --title "App Android 1.${{ github.run_number }}" --target "${{ github.sha }}" --latest \
+            --notes "App Android da Central diag. Instale abrindo central-diag.apk no celular (Android 8+). A interface se atualiza sozinha pelo servidor; este APK só muda quando o app em si muda."

@@ -1,0 +1,48 @@
+plugins {
+    id 'com.android.application'
+}
+
+// assinatura: o workflow decifra a chave (android/assinatura.jks.enc) com o segredo ANDROID_CHAVE_SENHA
+def chave = System.getenv('CHAVE_ARQUIVO')
+def senha = System.getenv('CHAVE_SENHA')
+
+android {
+    namespace 'br.diag.central'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'br.diag.central'
+        minSdk 26
+        targetSdk 35
+        versionCode((System.getenv('VERSAO_CODIGO') ?: '1') as int)
+        versionName(System.getenv('VERSAO_NOME') ?: '1.0')
+    }
+
+    signingConfigs {
+        if (chave) {
+            central {
+                storeFile file(chave)
+                storePassword senha
+                keyAlias 'central-diag'
+                keyPassword senha
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig chave ? signingConfigs.central : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}

@@ -1021,3 +1021,6 @@ body.com-offbarra main { padding-bottom: 120px; }
 .es-num.warn { color: var(--warn); } .es-num.bad { color: var(--bad); }
 tr.es-pend { background: var(--accent-soft); }
 .ei-grade { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+/* dentro do app Android */
+.app-novo { position: fixed; left: 50%; transform: translateX(-50%); top: max(10px, env(safe-area-inset-top)); z-index: 60; display: flex; align-items: center; gap: 10px;
+  background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 999px; padding: 6px 8px 6px 14px; box-shadow: var(--shadow-lg); font-size: 13px; }

@@ -2244,12 +2244,55 @@ async function serveStatic(req, res, url) {
 }
 
 // ------------------------------------------------------------------ roteamento
+// ------------------------------------------------------------------ app Android
+// O app guarda a interface (web/, sem bibliotecas grandes e downloads) e atualiza sozinho pelo manifesto:
+// lista de arquivos com sha256; baixa só o que mudou. O APK é publicado nas releases do GitHub.
+const APP_ORIGEM = 'https://appassets.androidplatform.net';
+const APP_APK_URL = process.env.APP_APK_URL || 'https://github.com/gabrielrleite/diag-toolkit/releases/latest/download/central-diag.apk';
+const APP_FORA = new Set(['vendor', 'coleta', 'download', 'agente', 'assinador', 'sw.js', 'manifest.webmanifest']);
+let manifestoCache = null;
+async function manifestoApp() {
+  const arquivos = [];
+  const andar = async (dir, rel) => {
+    for (const d of await fsp.readdir(dir, { withFileTypes: true })) {
+      const r = rel ? rel + '/' + d.name : d.name;
+      if (!rel && APP_FORA.has(d.name)) continue;
+      if (d.isDirectory()) await andar(path.join(dir, d.name), r);
+      else if (d.isFile()) { const st = await fsp.stat(path.join(dir, d.name)); arquivos.push({ p: r, t: st.size, m: st.mtimeMs }); }
+    }
+  };
+  await andar(WEB, '');
+  // sha só dos arquivos que mudaram desde a última vez (tamanho/data)
+  const ant = new Map((manifestoCache || { arquivos: [] }).arquivos.map(a => [a.p, a]));
+  for (const a of arquivos) {
+    const o = ant.get(a.p);
+    a.sha = o && o.t === a.t && o.m === a.m ? o.sha : crypto.createHash('sha256').update(await fsp.readFile(path.join(WEB, a.p))).digest('hex');
+  }
+  arquivos.sort((x, y) => x.p.localeCompare(y.p));
+  manifestoCache = { arquivos };
+  return { versao: crypto.createHash('sha256').update(arquivos.map(a => a.p + a.sha).join('|')).digest('hex').slice(0, 16), arquivos: arquivos.map(({ p, t, sha }) => ({ p, t, sha })) };
+}
+
 const server = http.createServer(async (req, res) => {
   // caminhos como "//" fazem o new URL() lançar erro: responde 400 em vez de derrubar o servidor
   let url;
   try { url = new URL(req.url, 'http://x'); } catch { res.writeHead(400, SEC); return res.end(); }
   const p = url.pathname;
+  // app Android: a interface roda dentro do app (origem https://appassets.androidplatform.net) e chama a API
+  // daqui; só essa origem é liberada (CORS), com o pré-voo dos métodos e cabeçalhos usados
+  if (req.headers.origin === APP_ORIGEM) {
+    res.setHeader('Access-Control-Allow-Origin', APP_ORIGEM);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Expose-Headers', 'X-Sha256, Content-Disposition');
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, { 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS', 'Access-Control-Allow-Private-Network': 'true',
+        'Access-Control-Allow-Headers': 'X-Token, Content-Type, X-Nome, X-Legenda, X-Sha256, X-Modificado, X-Capturada', 'Access-Control-Max-Age': '86400' });
+      return res.end();
+    }
+  }
   try {
+    if (p === '/app/manifesto.json' && req.method === 'GET') return json(res, 200, await manifestoApp());
+    if (p === '/app/central-diag.apk') { res.writeHead(302, { ...SEC, Location: APP_APK_URL }); return res.end(); }
     if (p === '/api/info' && req.method === 'GET') {
       return json(res, 200, { envioAtivo: !!UPLOAD_TOKEN, leituraProtegida: !!READ_TOKEN, limiteMB: MAX_BYTES / 1048576, ocrServidor: !!OCR_URL });
     }

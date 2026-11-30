@@ -1,0 +1,21 @@
+# App Android da Central diag
+
+WebView que roda a interface de `diag-viewer/web` dentro do app:
+
+- arquivos da interface servidos de `https://appassets.androidplatform.net` (origem segura: IndexedDB, cópia offline e
+  fila funcionam) — primeiro os baixados do servidor (`files/web`), senão os que vieram no APK (`assets/web`);
+- `GET` para o que não está no app (`api/`, `vendor/`, downloads) é repassado ao servidor configurado;
+- chamadas da página à API passam pelo Android (`DiagApp.http`), sem CORS nem bloqueio de rede local;
+- ao abrir, baixa do servidor só os arquivos que mudaram (`app/manifesto.json`);
+- câmera/galeria para `<input type=file>`, impressão (`DiagApp.imprimir`), botão Voltar.
+
+Montagem: `.github/workflows/android.yml` (GitHub Actions). Copia `diag-viewer/web` (sem `vendor`, `coleta`,
+`download`, `agente`, `assinador`) para `app/src/main/assets/web`, monta com Gradle 8.10 / AGP 8.7 e publica
+`central-diag.apk` nas releases (`app-android-1.N`).
+
+Assinatura: `assinatura.jks.enc` é a chave cifrada (AES-256, PBKDF2). A senha fica no segredo
+`ANDROID_CHAVE_SENHA` do repositório. **Guarde a senha**: sem ela não dá para publicar atualizações que o Android
+aceite por cima do app instalado (seria preciso desinstalar e instalar de novo).
+
+Montar localmente (com Android SDK): copie a interface para `app/src/main/assets/web` e rode `gradle assembleRelease`
+(sem `CHAVE_ARQUIVO`/`CHAVE_SENHA` assina com a chave de debug).
