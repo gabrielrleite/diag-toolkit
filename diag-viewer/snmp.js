@@ -190,6 +190,50 @@ function codigoDe(desc) {
   const cands = String(desc || '').toUpperCase().match(/\b[A-Z]{1,4}-?[A-Z]?\d{2,6}[A-Z]{0,4}\b/g) || [];
   return cands.find(c => /\d/.test(c) && /[A-Z]/.test(c) && c.replace(/\D/g, '').length >= 2) || '';
 }
+// ---- Brother: o padrão (Printer MIB) costuma dar só "-3" (há toner, sem quantidade) para o toner/tinta, e a
+// porcentagem para o cilindro. A % real fica na MIB da Brother ("maintenance", 1.3.6.1.4.1.2435.2.3.9.4.2.1.5.5.8.0):
+// blocos de 7 bytes [código, 01, 04, valor de 4 bytes em centésimos de %] + 1 byte de verificação no fim; modelos
+// antigos: blocos de 5 bytes [código, 01, 02, valor, máximo] terminados em 0x14. Códigos como na biblioteca
+// "brother" (Home Assistant): 6f/a1 preto, 70/a2 ciano, 71/a3 magenta, 72/a4 amarelo (toner ou tinta que resta).
+const BROTHER_MANUT = '1.3.6.1.4.1.2435.2.3.9.4.2.1.5.5.8';
+const BROTHER_COD = { '6f': 'preto', a1: 'preto', 70: 'azul', a2: 'azul', 71: 'magenta', a3: 'magenta', 72: 'amarelo', a4: 'amarelo' };
+function nivelBrother(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 6) return {};
+  const h = buf.subarray(0, buf.length - 1).toString('hex'), out = {};
+  const n10 = Math.floor(h.length / 10), idx = Array.from({ length: Math.max(0, n10 - 1) }, (_, i) => (i + 1) * 10);
+  const legado = idx.length > 0 && idx.every(i => h.slice(i - 2, i) === '14');
+  const tam = legado ? 10 : 14;
+  for (let i = 0; i + tam <= h.length; i += tam) {
+    const c = h.slice(i, i + tam), item = BROTHER_COD[c.slice(0, 2)];
+    if (!item || out[item] != null) continue; // o primeiro código de cada cor vale
+    let pct;
+    if (legado) { const max = parseInt(c.slice(8, 10), 16); pct = max ? Math.round(parseInt(c.slice(6, 8), 16) / max * 100) : NaN; }
+    else pct = Math.round(parseInt(c.slice(-8), 16) / 100);
+    if (Number.isFinite(pct) && pct >= 0 && pct <= 100) out[item] = pct;
+  }
+  return out;
+}
+const estadoPct = pct => pct <= 5 ? 'vazio' : pct <= LIMITE_BAIXO ? 'baixo' : 'ok';
+async function completarBrother(ip, comunidade, opc, versao, r) {
+  if (!/brother/i.test(r.modelo + ' ' + r.sysDescr)) return;
+  const faltam = ['preto', 'azul', 'magenta', 'amarelo'].filter(c => !r.itens.some(i => i.item === c && i.pct != null));
+  if (!faltam.length) return;
+  let niveis = {};
+  try {
+    const { valores } = await percorrer(ip, comunidade, [BROTHER_MANUT], { ...opc, versao: versao === 'v1' ? 'v1' : 'auto' });
+    niveis = nivelBrother([...valores.values()][0]);
+  } catch { return; } // sem a MIB da Brother: fica o que o padrão informou
+  const tinta = r.itens.some(i => [5, 6].includes(i.tipo) || /\bink\b|tinta/i.test(i.desc));
+  const NOME = { preto: 'preto', azul: 'ciano', magenta: 'magenta', amarelo: 'amarelo' };
+  for (const cor of faltam) {
+    const pct = niveis[cor];
+    if (pct == null) continue;
+    const ja = r.itens.find(i => i.item === cor && i.pct == null);
+    if (ja) Object.assign(ja, { pct, estado: estadoPct(pct), fonte: 'brother' });
+    else r.itens.push({ idx: 'brother.' + cor, desc: `${tinta ? 'Tinta' : 'Toner'} ${NOME[cor]}`, cor: cor === 'azul' ? 'cyan' : cor === 'preto' ? 'black' : cor === 'amarelo' ? 'yellow' : 'magenta',
+      item: cor, codigo: '', classe: 3, tipo: tinta ? 5 : 3, tipoTxt: tinta ? 'tinta' : 'toner', max: 100, nivel: pct, pct, receptaculo: false, estado: estadoPct(pct), fonte: 'brother' });
+  }
+}
 async function lerSuprimentos(ip, comunidade = 'public', opc = {}) {
   const t0 = Date.now();
   const { versao, valores } = await percorrer(ip, comunidade, Object.values(MIB), opc);
@@ -213,7 +257,7 @@ async function lerSuprimentos(ip, comunidade = 'public', opc = {}) {
     // todo suprimento é lido como o que RESTA (a caixa de manutenção como vida útil: 100% = nova), como as
     // impressoras deste parque informam. Alerta em 25% ou menos; 5% ou menos = vazio/trocar.
     const receptaculo = cl === 4;
-    if (pct != null) estado = pct <= 5 ? 'vazio' : pct <= LIMITE_BAIXO ? 'baixo' : 'ok';
+    if (pct != null) estado = estadoPct(pct);
     return { idx: k, desc: ds, cor, item, codigo: codigoDe(ds), classe: cl, tipo: tp, tipoTxt: TIPO_TXT[tp] || '', max: mx, nivel: nv, pct, receptaculo, estado };
   });
   const r = {
@@ -221,6 +265,9 @@ async function lerSuprimentos(ip, comunidade = 'public', opc = {}) {
     modelo: texto([...col(MIB.modelo).values()][0]) || texto([...col(MIB.sysDescr).values()][0]).slice(0, 120),
     serie: texto([...col(MIB.serie).values()][0]), itens,
   };
+  r.sysDescr = texto([...col(MIB.sysDescr).values()][0]);
+  await completarBrother(ip, comunidade, opc, versao, r);
+  r.ms = Date.now() - t0;
   r.equipamento = equipamentoDe(r);
   return r;
 }
@@ -254,4 +301,4 @@ function equipamentoDe(r) {
   return out;
 }
 
-module.exports = { percorrer, sondar, lerSuprimentos, equipamentoDe, classificar, codigoDe, LIMITE_BAIXO, _ber: { mensagem, decodificar, oid, int, tlv, seq } };
+module.exports = { percorrer, sondar, lerSuprimentos, equipamentoDe, classificar, codigoDe, nivelBrother, LIMITE_BAIXO, _ber: { mensagem, decodificar, oid, int, tlv, seq } };

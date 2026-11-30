@@ -11,7 +11,7 @@ function agente(tabela, { comunidade = 'public', soV1 = false, maxVbs = 0, tooBi
   const cmp = (a, b) => { const x = ordem(a), y = ordem(b); for (let k = 0; k < Math.min(x.length, y.length); k++) if (x[k] !== y[k]) return x[k] - y[k]; return x.length - y.length; };
   const t = [...tabela].sort((a, b) => cmp(a[0], b[0]));
   const prox = o => t.find(([x]) => cmp(x, o) > 0);
-  const valor = ([, tipo, v]) => tipo === 's' ? tlv(0x04, Buffer.from(v)) : int(v);
+  const valor = ([, tipo, v]) => tipo === 's' ? tlv(0x04, Buffer.from(v)) : tipo === 'x' ? tlv(0x04, Buffer.from(v, 'hex')) : int(v);
   const sock = dgram.createSocket('udp4');
   sock.on('message', (buf, rinfo) => {
     // versão e comunidade: 1º e 2º campos da SEQUENCE (o tamanho pode ocupar 1 ou mais bytes)
@@ -114,5 +114,40 @@ const brother = [
   assert.strictEqual(snmp.codigoDe('Print Cartridge Black SP C252HA'), 'C252HA');
   assert.strictEqual(snmp.codigoDe('Black Toner Cartridge'), '');
   assert.strictEqual(snmp.codigoDe('Maintenance Box C9345'), 'C9345');
+  // ---- Brother: toner "-3" no padrão; a % vem da MIB da Brother (maintenance)
+  const BM = '1.3.6.1.4.1.2435.2.3.9.4.2.1.5.5.8.0';
+  const blob = '630104000000011101040000052c410104000022c4310104000000016f01040000190081010400000046860104 0000000a'.replace(/ /g, '') + 'ff';
+  assert.deepStrictEqual(snmp.nivelBrother(Buffer.from(blob, 'hex')), { preto: 64 });
+  // modelo antigo: blocos de 5 bytes (valor / máximo)
+  assert.deepStrictEqual(snmp.nivelBrother(Buffer.from('a101020414a201020c14a301020614a401020b14ff', 'hex')), { preto: 20, azul: 60, magenta: 30, amarelo: 55 });
+  assert.deepStrictEqual(snmp.nivelBrother(Buffer.from('ff', 'hex')), {});
+  const brotherMenos3 = brother.map(l => l[0] === `${B}.8.1.1` ? [l[0], 'i', -2] : l[0] === `${B}.9.1.1` ? [l[0], 'i', -3] : l);
+  const a5 = await agente([...brotherMenos3, [BM, 'x', blob]]);
+  const r5 = await snmp.lerSuprimentos('127.0.0.1', 'public', { porta: a5.address().port, timeout: 300 });
+  const t5 = r5.itens.find(i => i.desc === 'Black Toner Cartridge');
+  assert.deepStrictEqual([t5.item, t5.pct, t5.estado, t5.fonte], ['preto', 64, 'ok', 'brother']);
+  assert.strictEqual(r5.itens.find(i => i.desc === 'Drum Unit').pct, 70); // o cilindro continua
+  a5.close();
+  // toner nem aparece no padrão (só o cilindro): o item é criado pela MIB da Brother
+  const soDrum = brother.filter(l => !/\.1\.1$/.test(l[0]) || !l[0].startsWith(B));
+  const a6 = await agente([...soDrum, [BM, 'x', blob]]);
+  const r6 = await snmp.lerSuprimentos('127.0.0.1', 'public', { porta: a6.address().port, timeout: 300 });
+  const t6 = r6.itens.find(i => i.item === 'preto');
+  assert.deepStrictEqual([t6.desc, t6.pct, t6.tipoTxt, t6.fonte], ['Toner preto', 64, 'toner', 'brother']);
+  assert.strictEqual(r6.equipamento.suprimento, 'toner');
+  a6.close();
+  // Brother sem a MIB própria: fica o "-3" (há toner), sem quebrar a leitura
+  const a7 = await agente(brotherMenos3);
+  const r7 = await snmp.lerSuprimentos('127.0.0.1', 'public', { porta: a7.address().port, timeout: 200, repeticoes: 0 });
+  const t7 = r7.itens.find(i => i.desc === 'Black Toner Cartridge');
+  assert.deepStrictEqual([t7.pct, t7.estado], [null, 'tem']);
+  a7.close();
+  // outras marcas não fazem a consulta extra
+  const a8 = await agente(brotherMenos3.map(l => l[0] === '1.3.6.1.2.1.25.3.2.1.3.1' ? [l[0], 's', 'HP LaserJet M404'] : l[0] === '1.3.6.1.2.1.1.1.0' ? [l[0], 's', 'HP ETHERNET'] : l));
+  await snmp.lerSuprimentos('127.0.0.1', 'public', { porta: a8.address().port, timeout: 200, repeticoes: 0 });
+  const pedidosHp = a8.pedidos; a8.close();
+  const a9 = await agente(brotherMenos3);
+  await snmp.lerSuprimentos('127.0.0.1', 'public', { porta: a9.address().port, timeout: 200, repeticoes: 0 });
+  assert.ok(a9.pedidos > pedidosHp, 'Brother faz 1 consulta a mais'); a9.close();
   console.log('snmp: ok');
 })().catch(e => { console.error(e); process.exit(1); });
