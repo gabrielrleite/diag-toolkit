@@ -44,19 +44,142 @@ const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const WEB = path.join(__dirname, 'web');
 const UPLOAD_TOKEN = process.env.UPLOAD_TOKEN || '';
 const READ_TOKEN = process.env.READ_TOKEN || '';
-const MAX_BYTES = (+process.env.MAX_MB || 500) * 1048576;
 const OCR_URL = (process.env.OCR_URL || '').replace(/\/$/, ''); // serviço diag-ocr (ex.: http://ocr:8000)
-const MONITOR_MIN = Math.max(1, +process.env.MONITOR_MIN || 5); // intervalo do ping das impressoras (minutos)
-// alertas (queda/retorno de impressora, suprimento abaixo de 25%) enviados por POST JSON a este endereço:
-// Teams/Google Chat/Slack (campo "text"), Discord ("content") ou ntfy. Vazio = só na tela.
-const ALERTA_WEBHOOK = (process.env.ALERTA_WEBHOOK || '').trim();
 const DIR = path.join(DATA, 'coletas');
 const ID_RE = /^\d{8}T\d{6}Z-[0-9a-f]{6}$/;
 const AID_RE = /^[0-9a-f]{12}$/;
-const ANX_MAX = (+process.env.ANEXO_MAX_MB || 25) * 1048576;
 const ANX_TYPES = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif', 'application/pdf': '.pdf' };
 
 fs.mkdirSync(DIR, { recursive: true });
+
+// ------------------------------------------------------------------ configurações (interface > variável da stack > padrão)
+// Gravadas em DATA_DIR/config.json pela página Configurações; valem na hora (sem reiniciar). A variável de ambiente da
+// stack continua valendo enquanto o valor não for alterado pela interface ("Restaurar" volta a ela).
+const CONFIG_FILE = path.join(DATA, 'config.json');
+const CFG_DEF = [
+  // impressoras
+  { k: 'monitorMin', env: 'MONITOR_MIN', tipo: 'int', min: 1, max: 240, padrao: 5, grupo: 'impressoras', un: 'min', rotulo: 'Verificar se as impressoras estão online a cada', ajuda: 'Ping de 28 bytes por impressora; se falhar, confirma pelas portas de impressão.' },
+  { k: 'monitorDias', env: 'MONITOR_DIAS', tipo: 'int', min: 1, max: 365, padrao: 30, grupo: 'impressoras', un: 'dias', rotulo: 'Guardar o histórico de online/fora do ar por' },
+  { k: 'suprHoras', env: 'SUPRIMENTOS_HORAS', tipo: 'num', min: 0.25, max: 72, padrao: 6, grupo: 'impressoras', un: 'h', rotulo: 'Ler tinta, toner e caixa (SNMP) a cada', ajuda: 'Use decimais para menos de 1 hora (0,5 = 30 min). Para algumas impressoras com mais frequência, use o Monitoramento intensivo.' },
+  { k: 'suprDias', env: 'SUPRIMENTOS_DIAS', tipo: 'int', min: 30, max: 1825, padrao: 365, grupo: 'impressoras', un: 'dias', rotulo: 'Guardar o histórico dos níveis por' },
+  { k: 'snmpComunidade', env: 'SNMP_COMUNIDADE', tipo: 'texto', max: 64, padrao: 'public', grupo: 'impressoras', rotulo: 'Comunidade SNMP padrão', ajuda: 'Vale para os SELBs sem comunidade própria no cadastro.' },
+  { k: 'snmpPorta', env: 'SNMP_PORTA', tipo: 'int', min: 1, max: 65535, padrao: 161, grupo: 'impressoras', rotulo: 'Porta SNMP' },
+  // limites
+  { k: 'limiteBaixo', tipo: 'int', min: 1, max: 90, padrao: 25, grupo: 'limites', un: '%', rotulo: 'Suprimento baixo (alerta) em', ajuda: 'Tinta, toner e vida útil da caixa de manutenção.' },
+  { k: 'limiteVazio', tipo: 'int', min: 0, max: 50, padrao: 5, grupo: 'limites', un: '%', rotulo: 'Trocar (vazio) em', ajuda: 'Precisa ser menor que o de suprimento baixo.' },
+  { k: 'trocaAlertaPct', env: 'TROCA_ALERTA_PCT', tipo: 'int', min: 0, max: 99, padrao: 10, grupo: 'limites', un: '%', rotulo: 'Troca antecipada: tinta/toner trocado com mais de', ajuda: '0 desliga o alerta de troca antecipada.' },
+  { k: 'trocaSalto', tipo: 'int', min: 5, max: 100, padrao: 25, grupo: 'limites', un: 'pontos', rotulo: 'Detectar troca quando o nível sobe pelo menos' },
+  { k: 'trocaMin', tipo: 'int', min: 10, max: 100, padrao: 50, grupo: 'limites', un: '%', rotulo: '… e vai a pelo menos' },
+  // alertas
+  { k: 'alertaWebhook', env: 'ALERTA_WEBHOOK', tipo: 'url', max: 500, padrao: '', grupo: 'alertas', rotulo: 'Webhook dos alertas', ajuda: 'Teams (Workflows), Google Chat, Discord, Slack ou ntfy.sh. Vazio = alertas só na tela.' },
+  { k: 'alertaQueda', tipo: 'bool', padrao: true, grupo: 'alertas', rotulo: 'Enviar quando uma impressora cai ou volta' },
+  { k: 'alertaSuprimento', tipo: 'bool', padrao: true, grupo: 'alertas', rotulo: 'Enviar suprimento baixo / para trocar' },
+  { k: 'alertaTroca', tipo: 'bool', padrao: true, grupo: 'alertas', rotulo: 'Enviar troca antecipada' },
+  // monitoramento intensivo
+  { k: 'intMinutos', tipo: 'lista', min: 1, max: 1440, padrao: [5, 10, 15, 30, 60], grupo: 'intensivo', un: 'min', rotulo: 'Intervalos oferecidos', ajuda: 'Separados por vírgula (ex.: 5, 10, 15, 30, 60).' },
+  { k: 'intMaxDias', tipo: 'int', min: 1, max: 365, padrao: 31, grupo: 'intensivo', un: 'dias', rotulo: 'Prazo máximo' },
+  // mapa e endereços
+  { k: 'geocodificar', env: 'GEOCODIFICAR', tipo: 'bool', padrao: true, grupo: 'mapa', rotulo: 'Procurar a posição dos locais pelo endereço (OpenStreetMap)' },
+  { k: 'geocoderUrl', env: 'GEOCODER_URL', tipo: 'url', max: 300, padrao: 'https://nominatim.openstreetmap.org/search', grupo: 'mapa', rotulo: 'Serviço de busca de endereços (Nominatim)' },
+  { k: 'cepUrl', env: 'CEP_URL', tipo: 'url', max: 300, padrao: 'https://viacep.com.br/ws/{cep}/json/', grupo: 'mapa', marcas: ['{cep}'], rotulo: 'Serviço de CEP', ajuda: 'Use {cep} no lugar do número.' },
+  { k: 'mapaRuasUrl', env: 'MAPA_RUAS_URL', tipo: 'url', max: 300, padrao: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', grupo: 'mapa', marcas: ['{z}', '{x}', '{y}'], rotulo: 'Imagens das ruas do mapa', ajuda: 'Use {z}, {x} e {y}.' },
+  // envios
+  { k: 'maxMb', env: 'MAX_MB', tipo: 'int', min: 1, max: 4096, padrao: 500, grupo: 'envios', un: 'MB', rotulo: 'Tamanho máximo de uma coleta enviada pelos PCs' },
+  { k: 'anexoMaxMb', env: 'ANEXO_MAX_MB', tipo: 'int', min: 1, max: 500, padrao: 25, grupo: 'envios', un: 'MB', rotulo: 'Tamanho máximo de cada anexo ou foto' },
+];
+let cfgSalvo = {};
+try { cfgSalvo = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) || {}; } catch { /* primeira vez */ }
+// valor da stack (variável de ambiente) já convertido; undefined = não definida
+function cfgEnv(d) {
+  const v = d.env ? process.env[d.env] : undefined;
+  if (v === undefined || v === '') return undefined;
+  try { return cfgValidar(d, d.tipo === 'bool' ? v !== '0' && v !== 'false' : v); } catch { return undefined; }
+}
+// converte e confere um valor; erro com mensagem para a tela
+function cfgValidar(d, v) {
+  if (d.tipo === 'bool') return v === true || v === 'true' || v === 1 || v === '1';
+  if (d.tipo === 'int' || d.tipo === 'num') {
+    const n = typeof v === 'string' ? +v.replace(',', '.') : +v;
+    if (!Number.isFinite(n) || (d.tipo === 'int' && !Number.isInteger(n))) throw new Error(`${d.rotulo}: número inválido.`);
+    if (n < d.min || n > d.max) throw new Error(`${d.rotulo}: use de ${String(d.min).replace('.', ',')} a ${d.max}${d.un ? ' ' + d.un : ''}.`);
+    return n;
+  }
+  if (d.tipo === 'lista') {
+    const l = [...new Set((Array.isArray(v) ? v : String(v).split(/[,;\s]+/)).filter(x => x !== '').map(Number))].sort((a, b) => a - b);
+    if (!l.length || l.length > 12 || l.some(n => !Number.isInteger(n) || n < d.min || n > d.max)) throw new Error(`${d.rotulo}: de 1 a 12 números inteiros, de ${d.min} a ${d.max}.`);
+    return l;
+  }
+  const t = String(v ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, d.max);
+  if (d.tipo === 'url' && t) {
+    let u; try { u = new URL(t.replace(/\{[a-z]+\}/g, '0')); } catch { throw new Error(`${d.rotulo}: endereço inválido.`); }
+    if (!/^https?:$/.test(u.protocol)) throw new Error(`${d.rotulo}: use http:// ou https://.`);
+    for (const m of d.marcas || []) if (!t.includes(m)) throw new Error(`${d.rotulo}: falta ${m} no endereço.`);
+  }
+  if (d.tipo === 'texto' && !t) throw new Error(`${d.rotulo}: não pode ficar vazio.`);
+  return t;
+}
+function cfgValor(d) {
+  if (Object.prototype.hasOwnProperty.call(cfgSalvo, d.k)) { try { return cfgValidar(d, cfgSalvo[d.k]); } catch { /* inválido no arquivo: ignora */ } }
+  const e = cfgEnv(d);
+  return e !== undefined ? e : d.padrao;
+}
+const CFG = {};
+// variáveis usadas pelo resto do servidor (atualizadas a cada mudança)
+let MAX_BYTES, ANX_MAX, MONITOR_MIN, MONITOR_DIAS, ALERTA_WEBHOOK, SUPR_HORAS, SUPR_DIAS, SNMP_COMUNIDADE, SNMP_PORTA, TROCA_ALERTA_PCT, TROCA_SALTO, TROCA_MIN,
+  INT_MINUTOS, INT_MAX_DIAS, GEOCODIFICAR, GEOCODER_URL, CEP_URL, MAPA_RUAS_URL;
+function aplicarConfig() {
+  for (const d of CFG_DEF) CFG[d.k] = cfgValor(d);
+  if (CFG.limiteVazio >= CFG.limiteBaixo) CFG.limiteVazio = Math.max(0, CFG.limiteBaixo - 1);
+  MAX_BYTES = CFG.maxMb * 1048576; ANX_MAX = CFG.anexoMaxMb * 1048576;
+  MONITOR_MIN = CFG.monitorMin; MONITOR_DIAS = CFG.monitorDias; ALERTA_WEBHOOK = CFG.alertaWebhook;
+  SUPR_HORAS = CFG.suprHoras; SUPR_DIAS = CFG.suprDias; SNMP_COMUNIDADE = CFG.snmpComunidade; SNMP_PORTA = CFG.snmpPorta;
+  TROCA_ALERTA_PCT = CFG.trocaAlertaPct; TROCA_SALTO = CFG.trocaSalto; TROCA_MIN = CFG.trocaMin;
+  INT_MINUTOS = CFG.intMinutos; INT_MAX_DIAS = CFG.intMaxDias;
+  GEOCODIFICAR = CFG.geocodificar; GEOCODER_URL = CFG.geocoderUrl; CEP_URL = CFG.cepUrl; MAPA_RUAS_URL = CFG.mapaRuasUrl;
+  require('./snmp').definirLimites(CFG.limiteBaixo, CFG.limiteVazio);
+}
+aplicarConfig();
+// tarefas periódicas com intervalo configurável: o próximo disparo usa o valor atual; reagendar() aplica na hora
+const ciclos = {};
+function ciclo(nome, msFn, fn) {
+  const c = ciclos[nome] = ciclos[nome] || {};
+  clearTimeout(c.t); Object.assign(c, { msFn, fn });
+  c.t = setTimeout(async () => { try { await fn(); } catch (e) { console.error(nome + ':', e.message); } ciclo(nome, msFn, fn); }, Math.max(5000, msFn()));
+  c.t.unref();
+}
+const reagendar = nome => { const c = ciclos[nome]; if (c) ciclo(nome, c.msFn, c.fn); };
+const temCfg = k => Object.prototype.hasOwnProperty.call(cfgSalvo, k);
+function configPayload() {
+  return {
+    itens: CFG_DEF.map(d => { const st = cfgEnv(d); return { k: d.k, tipo: d.tipo, min: d.min, max: d.max, un: d.un || '', grupo: d.grupo, rotulo: d.rotulo, ajuda: d.ajuda || '',
+      padrao: d.padrao, valor: CFG[d.k], env: d.env || '', stack: st === undefined ? null : st, origem: temCfg(d.k) ? 'interface' : st !== undefined ? 'stack' : 'padrao' }; }),
+    sistema: { porta: PORT, dados: DATA, envioAtivo: !!UPLOAD_TOKEN, leituraProtegida: !!READ_TOKEN, ocr: OCR_URL || '', apk: APP_APK_URL },
+  };
+}
+// GET: valores, padrões e origem; PUT {valores: {chave: valor}, restaurar: [chave]}
+async function configRoute(req, res, url) {
+  if (!canRead(req, url)) { req.resume(); return json(res, 401, { erro: 'Token de leitura necessário.' }); }
+  if (req.method === 'GET') { req.resume(); return json(res, 200, configPayload()); }
+  if (req.method !== 'PUT') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
+  let b; try { b = await readJsonBody(req, 20000); } catch { return json(res, 400, { erro: 'Dados inválidos.' }); }
+  const novo = { ...cfgSalvo }, mudou = [];
+  try {
+    for (const k of Array.isArray(b.restaurar) ? b.restaurar : []) if (CFG_DEF.some(d => d.k === k) && temCfg(k)) { delete novo[k]; mudou.push(k); }
+    for (const [k, v] of Object.entries(b.valores && typeof b.valores === 'object' ? b.valores : {})) {
+      const d = CFG_DEF.find(x => x.k === k);
+      if (!d) continue;
+      novo[k] = cfgValidar(d, v); mudou.push(k);
+    }
+    // conferências entre campos (com o valor efetivo de cada um)
+    const ef = k => Object.prototype.hasOwnProperty.call(novo, k) ? novo[k] : (cfgEnv(CFG_DEF.find(d => d.k === k)) ?? CFG_DEF.find(d => d.k === k).padrao);
+    if (ef('limiteVazio') >= ef('limiteBaixo')) throw new Error('"Trocar (vazio)" precisa ser menor que "Suprimento baixo".');
+  } catch (e) { return json(res, 400, { erro: e.message }); }
+  await writeJsonAtomic(CONFIG_FILE, novo);
+  cfgSalvo = novo; aplicarConfig();
+  reagendar('monitor'); reagendar('suprimentos');
+  await audit({ acao: 'configuracoes', mudou: [...new Set(mudou)], ip: ipOf(req) });
+  return json(res, 200, configPayload());
+}
 
 const SEC = {
   // wasm-unsafe-eval: o OCR (Tesseract) roda em WebAssembly no navegador
@@ -576,7 +699,7 @@ async function locaisRoute(req, res, url, id) {
     // procura a posição de todos os locais com endereço e sem posição (em segundo plano, 1 por segundo)
     if (req.method !== 'POST') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
     req.resume();
-    if (!GEOCODIFICAR) return json(res, 400, { erro: 'Busca de posição desligada no servidor (GEOCODIFICAR=0).' });
+    if (!GEOCODIFICAR) return json(res, 400, { erro: 'Busca de posição desligada (Configurações › Mapa e endereços).' });
     const db = await lerLocais(), ids = db.locais.filter(l => temEndereco(l, db.padroes) && l.lat == null).map(l => l.id);
     ids.forEach(agendarGeo);
     return json(res, 200, { agendados: ids.length });
@@ -721,8 +844,6 @@ async function garantirLocais(nomes) {
 // ---- posição dos locais no mapa (latitude/longitude)
 // Pelo endereço: OpenStreetMap (Nominatim), uma consulta por segundo, sem chave (GEOCODIFICAR=0 desliga;
 // GEOCODER_URL troca o serviço). Ou marcada à mão no mapa / pelo GPS do celular (essas não são trocadas sozinhas).
-const GEOCODIFICAR = process.env.GEOCODIFICAR !== '0';
-const GEOCODER_URL = process.env.GEOCODER_URL || 'https://nominatim.openstreetmap.org/search';
 // sem cidade no local, vale a cidade do endereço padrão (pad)
 const temEndereco = (L, pad) => !!(L && (L.logradouro || L.cep) && (L.cidade || L.cep || (pad && pad.cidade)));
 const comPadroes = (L, pad) => pad ? { ...L, cidade: L.cidade || pad.cidade || '', uf: L.uf || (L.cidade && L.cidade !== pad.cidade ? '' : pad.uf) || '' } : L;
@@ -787,7 +908,6 @@ async function enderecoDaPosicao(lat, lon) {
   return j && j.address ? partesEndereco(j.address) : {};
 }
 // CEP -> endereço (ViaCEP, base dos Correios); guardado em memória
-const CEP_URL = process.env.CEP_URL || 'https://viacep.com.br/ws/{cep}/json/';
 const cepCache = new Map();
 async function buscarCep(cep) {
   const d = String(cep || '').replace(/\D/g, '');
@@ -844,7 +964,7 @@ async function buscarLugar(q, area, todo) {
 async function buscaLugarRoute(req, res, url) {
   req.resume();
   if (!canRead(req, url)) return json(res, 401, { erro: 'Token de leitura necessário.' });
-  if (!GEOCODIFICAR) return json(res, 400, { erro: 'Busca no mapa desligada no servidor (GEOCODIFICAR=0).' });
+  if (!GEOCODIFICAR) return json(res, 400, { erro: 'Busca no mapa desligada (Configurações › Mapa e endereços).' });
   const limpa = (k, n) => txt(url.searchParams.get(k), n).replace(/[\r\n\t]+/g, ' ').trim();
   const q = limpa('q', 160);
   if (q.length < 3) return json(res, 400, { erro: 'Digite ao menos 3 letras.' });
@@ -887,7 +1007,7 @@ async function posicaoLocalRoute(req, res, url, id) {
   if (b.buscar) {
     const db0 = await lerLocais(), L = db0.locais.find(l => l.id === id);
     if (!L) return json(res, 404, { erro: 'Local não encontrado.' });
-    if (!GEOCODIFICAR) return json(res, 400, { erro: 'Busca de posição desligada no servidor (GEOCODIFICAR=0).' });
+    if (!GEOCODIFICAR) return json(res, 400, { erro: 'Busca de posição desligada (Configurações › Mapa e endereços).' });
     if (!temEndereco(L, db0.padroes)) return json(res, 400, { erro: 'Preencha o endereço (rua e cidade, ou CEP) para buscar a posição.' });
     let r; try { r = await geocodificar(L, db0.padroes); } catch (e) { return json(res, 502, { erro: 'O serviço de mapas não respondeu (' + e.message + ').' }); }
     if (!r) return json(res, 404, { erro: 'Endereço não encontrado no mapa. Marque a posição à mão (arraste o marcador) ou use a localização do celular no local.' });
@@ -1282,7 +1402,6 @@ const MONITOR_FILE = path.join(RDIR, 'monitor.json');
 const MON_DIR = path.join(RDIR, 'monitor');
 fs.mkdirSync(MON_DIR, { recursive: true });
 const QUEDAS_FILE = path.join(MON_DIR, 'quedas.json');
-const MONITOR_DIAS = Math.max(1, +process.env.MONITOR_DIAS || 30);
 const IP_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 const ipOk = ip => IP_RE.test(ip || '') && ip.split('.').every(n => +n <= 255);
 // estados[ip] = { online, desde, verificadoEm, ms, via }; pausa = { geral: {ate, em} | null, selbs: { SELB: {ate, em, motivo} } }
@@ -1355,8 +1474,10 @@ async function registrarQuedas(mudancas) {
 // ---- alertas: registro (monitor/alertas.json, últimos 2000) e envio opcional por webhook
 const ALERTAS_FILE = path.join(MON_DIR, 'alertas.json');
 async function lerAlertas() { try { return JSON.parse(await fsp.readFile(ALERTAS_FILE, 'utf8')); } catch { return []; } }
+const TIPO_CFG = { queda: 'alertaQueda', retorno: 'alertaQueda', suprimento: 'alertaSuprimento', troca_antecipada: 'alertaTroca' };
 async function enviarWebhook(texto, dados) {
   if (!ALERTA_WEBHOOK) return { enviado: false };
+  if (dados && TIPO_CFG[dados.evento] && !CFG[TIPO_CFG[dados.evento]]) return { enviado: false, desligado: true }; // tipo desligado nas Configurações
   try {
     const ntfy = /ntfy/i.test(ALERTA_WEBHOOK);
     const r = await fetch(ALERTA_WEBHOOK, {
@@ -1530,7 +1651,7 @@ async function monitorRoute(req, res, url, acao) {
   } else if (acao === 'alerta-teste') {
     if (req.method !== 'POST') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
     req.resume();
-    if (!ALERTA_WEBHOOK) return json(res, 400, { erro: 'ALERTA_WEBHOOK não configurado no servidor.' });
+    if (!ALERTA_WEBHOOK) return json(res, 400, { erro: 'Webhook dos alertas não configurado (Configurações › Alertas).' });
     return json(res, 200, await enviarWebhook('🔔 Teste de alerta da Central diag: o envio está funcionando.', { evento: 'teste' }));
   } else if (acao === 'quedas') {
     const dias = Math.max(1, Math.min(400, +url.searchParams.get('dias') || 30));
@@ -1552,7 +1673,7 @@ async function monitorRoute(req, res, url, acao) {
     pausa: monitor.pausa.geral, impressoras });
 }
 setTimeout(() => rodadaMonitor().catch(e => console.error('monitor:', e.message)), 15000).unref();
-setInterval(() => rodadaMonitor().catch(e => console.error('monitor:', e.message)), MONITOR_MIN * 60000).unref();
+ciclo('monitor', () => MONITOR_MIN * 60000, rodadaMonitor);
 setTimeout(() => limparHistoricoMonitor().catch(() => {}), 60000).unref();
 setInterval(() => limparHistoricoMonitor().catch(() => {}), 86400000).unref();
 
@@ -1561,11 +1682,7 @@ setInterval(() => limparHistoricoMonitor().catch(() => {}), 86400000).unref();
 // de cada SELB com IP (pula as fora do ar e as pausadas). Consulta de ~100 bytes; resposta de poucas centenas.
 // Último resultado em recebimentos/monitor/suprimentos.json; histórico em suprimentos-AAAA-MM.jsonl.
 const snmp = require('./snmp');
-const SUPR_HORAS = Math.max(1, +process.env.SUPRIMENTOS_HORAS || 6);
-const SUPR_DIAS = Math.max(30, +process.env.SUPRIMENTOS_DIAS || 365);
 const SUPR_FILE = path.join(MON_DIR, 'suprimentos.json');
-const SNMP_COMUNIDADE = process.env.SNMP_COMUNIDADE || 'public';
-const SNMP_PORTA = +process.env.SNMP_PORTA || 161;
 let supr = { rodada: null, selbs: {} }, suprRodando = null;
 try { supr = { ...supr, ...JSON.parse(fs.readFileSync(SUPR_FILE, 'utf8')) }; } catch { /* primeira vez */ }
 // quando a leitura falha, uma sonda pequena separa as causas: SNMP desligado, comunidade errada ou rede
@@ -1634,7 +1751,6 @@ async function rodadaSuprimentos({ selb = '', forcar = false } = {}) {
 // ---- monitoramento intensivo: impressoras escolhidas lidas a cada 5-60 min até um prazo (ou até parar).
 // Cada leitura entra no histórico, nos alertas e nas trocas como as da rodada normal. monitor/intensivo.json
 const INT_FILE = path.join(MON_DIR, 'intensivo.json');
-const INT_MINUTOS = [5, 10, 15, 30, 60], INT_MAX_DIAS = 31;
 let intensivo = { ativos: [], encerrados: [] };
 try { intensivo = { ...intensivo, ...JSON.parse(fs.readFileSync(INT_FILE, 'utf8')) }; } catch { /* primeira vez */ }
 const salvarIntensivo = () => writeJsonAtomic(INT_FILE, intensivo).catch(e => console.error('intensivo:', e.message));
@@ -1785,11 +1901,10 @@ const codsDoModelo = (cat, m) => m && cat.get(m.chave) ? Object.fromEntries(Obje
 // ---- trocas de tinta/toner/caixa: o nível de um item sobe de repente entre duas leituras
 // (ex.: 4% -> 100%). Fica em monitor/trocas.json (não expira com o histórico de níveis).
 const TROCAS_FILE = path.join(MON_DIR, 'trocas.json');
-const TROCA_SALTO = 25, TROCA_MIN = 50; // subiu pelo menos 25 pontos e foi a 50% ou mais
+// troca: subiu pelo menos TROCA_SALTO pontos e foi a TROCA_MIN% ou mais (padrão 25 e 50; configuráveis)
 async function lerTrocas() { try { return JSON.parse(await fsp.readFile(TROCAS_FILE, 'utf8')); } catch { return null; } }
 const ehTroca = (de, para) => de != null && para != null && para - de >= TROCA_SALTO && para >= TROCA_MIN;
 // troca antecipada: tinta/toner (não a caixa) trocado com mais de TROCA_ALERTA_PCT% ainda (0 desliga o alerta)
-const TROCA_ALERTA_PCT = Math.max(0, Math.min(99, +(process.env.TROCA_ALERTA_PCT ?? 10) || 0));
 const ehAntecipada = t => TROCA_ALERTA_PCT > 0 && t.item !== 'caixa' && t.de > TROCA_ALERTA_PCT;
 async function registrarTrocas(c, ant, r) {
   if (!ant || !ant.ok || !ant.itens) return;
@@ -1940,10 +2055,13 @@ async function suprimentosRoute(req, res, url, acao) {
   // cada leitura leva os códigos do modelo (para quando a impressora não informa)
   const cat = await catalogoCodigos(), cads = new Map((await lerSelbsCad()).selbs.map(c => [chaveSelbRec(c.selb), c]));
   const selbs = Object.fromEntries(Object.entries(supr.selbs).map(([k, r]) => [k, { ...r, modeloCod: codsDoModelo(cat, modeloDoSelb(cads.get(k), r)) }]));
-  json(res, 200, { horas: SUPR_HORAS, rodada: supr.rodada, lendo: !!suprRodando, selbs });
+  // situação (baixo/vazio) pelos limites atuais (podem ter mudado depois da leitura)
+  for (const r of Object.values(selbs)) if (r.ok && r.itens) r.itens = r.itens.map(i => i.pct != null ? { ...i, estado: snmp.estadoPct(i.pct) } : i);
+  json(res, 200, { horas: SUPR_HORAS, rodada: supr.rodada, lendo: !!suprRodando, limites: { baixo: CFG.limiteBaixo, vazio: CFG.limiteVazio }, selbs });
 }
-setTimeout(() => rodadaSuprimentos().catch(e => console.error('suprimentos:', e.message)), 120000).unref(); // 2 min após subir
-setInterval(() => rodadaSuprimentos().catch(e => console.error('suprimentos:', e.message)), SUPR_HORAS * 3600000).unref();
+// 2 min após subir; depois, SUPR_HORAS depois da última rodada (mudar o intervalo vale na hora)
+setTimeout(() => rodadaSuprimentos().catch(e => console.error('suprimentos:', e.message)), 120000).unref();
+ciclo('suprimentos', () => Math.max(60000, (supr.rodada ? Date.parse(supr.rodada) : Date.now()) + SUPR_HORAS * 3600000 - Date.now()), rodadaSuprimentos);
 setInterval(() => limparHistoricoSuprimentos().catch(() => {}), 86400000).unref();
 
 // ------------------------------------------------------------------ OCR no servidor (repasse ao diag-ocr)
@@ -2604,7 +2722,6 @@ async function serveStatic(req, res, url) {
 // ------------------------------------------------------------------ ruas do mapa (OpenStreetMap)
 // O navegador pede as imagens do mapa a este servidor, que busca no OpenStreetMap identificando-se (política de
 // uso: User-Agent próprio, cache, poucas conexões) e guarda em DATA_DIR/mapa-ruas por 30 dias.
-const MAPA_RUAS_URL = process.env.MAPA_RUAS_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const RUAS_DIR = path.join(DATA, 'mapa-ruas');
 const RUAS_VALIDADE = 30 * 86400000;
 const ruasBaixando = new Map();
@@ -2758,6 +2875,7 @@ const server = http.createServer(async (req, res) => {
     const cp = p.match(/^\/api\/endereco\/cep\/([0-9-]{8,9})$/);
     if (cp) return await cepRoute(req, res, url, cp[1]);
     if (p === '/api/endereco/busca') return await buscaLugarRoute(req, res, url);
+    if (p === '/api/config') return await configRoute(req, res, url);
     const lg = p.match(/^\/api\/receb-locais\/([0-9a-f]{10})\/posicao$/);
     if (lg) return await posicaoLocalRoute(req, res, url, lg[1]);
     const lc = p.match(/^\/api\/receb-locais(?:\/([^/]+))?$/);

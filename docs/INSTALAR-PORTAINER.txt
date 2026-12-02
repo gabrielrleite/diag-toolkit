@@ -98,6 +98,13 @@ TINTA / TONER / CAIXA DE MANUTENÇÃO PELA REDE (SNMP):
   - Código do cartucho: vem da impressora; se ela não informar, use a
     observação do SELB, ex.: "T544120 (preto), T544220 (azul) · Caixa C9345".
 
+CONFIGURAÇÕES PELA INTERFACE:
+  Intervalos (ping, leitura de tinta/toner), histórico, SNMP, limites dos
+  alertas, webhook, monitoramento intensivo, mapa e tamanhos de envio podem
+  ser alterados em Configurações > Sistema, sem reiniciar. As variáveis
+  abaixo continuam valendo como valor inicial; o que for salvo na interface
+  passa por cima ("Restaurar" volta ao valor da stack).
+
 ALERTAS (tinta/toner/caixa com 25% ou menos, impressora caiu/voltou,
 tinta/toner trocado com mais de 10% ainda - "troca antecipada"):
   Sempre ficam em Recebimentos > Impressoras > Alertas. Para receber

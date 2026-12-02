@@ -184,7 +184,8 @@ function classificar(desc, corante, classe, tipo) {
   if (/black|preto|negro|\bbk\b|\bk\b|mono/.test(d)) return 'preto';
   return 'outro';
 }
-const LIMITE_BAIXO = 25; // % (tinta/toner e vida útil da caixa)
+let LIMITE_BAIXO = 25, LIMITE_VAZIO = 5; // % (tinta/toner e vida útil da caixa); configuráveis pelo servidor
+function definirLimites(baixo, vazio) { if (baixo > 0) LIMITE_BAIXO = baixo; if (vazio >= 0 && vazio < LIMITE_BAIXO) LIMITE_VAZIO = vazio; }
 // código do cartucho/toner quando vem no nome (ex.: "Black Toner Cartridge TN-3472", "HP 26A CF226A", "T544120")
 function codigoDe(desc) {
   const cands = String(desc || '').toUpperCase().match(/\b[A-Z]{1,4}-?[A-Z]?\d{2,6}[A-Z]{0,4}\b/g) || [];
@@ -213,7 +214,7 @@ function nivelBrother(buf) {
   }
   return out;
 }
-const estadoPct = pct => pct <= 5 ? 'vazio' : pct <= LIMITE_BAIXO ? 'baixo' : 'ok';
+const estadoPct = pct => pct <= LIMITE_VAZIO ? 'vazio' : pct <= LIMITE_BAIXO ? 'baixo' : 'ok';
 async function completarBrother(ip, comunidade, opc, versao, r) {
   if (!/brother/i.test(r.modelo + ' ' + r.sysDescr)) return;
   const faltam = ['preto', 'azul', 'magenta', 'amarelo'].filter(c => !r.itens.some(i => i.item === c && i.pct != null));
@@ -301,4 +302,4 @@ function equipamentoDe(r) {
   return out;
 }
 
-module.exports = { percorrer, sondar, lerSuprimentos, equipamentoDe, classificar, codigoDe, nivelBrother, LIMITE_BAIXO, _ber: { mensagem, decodificar, oid, int, tlv, seq } };
+module.exports = { percorrer, sondar, lerSuprimentos, equipamentoDe, classificar, codigoDe, nivelBrother, definirLimites, estadoPct, get LIMITE_BAIXO() { return LIMITE_BAIXO; }, get LIMITE_VAZIO() { return LIMITE_VAZIO; }, _ber: { mensagem, decodificar, oid, int, tlv, seq } };

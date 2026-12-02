@@ -28,7 +28,7 @@ const NAV = [
     { k: 'equip', t: () => 'Equipamentos', ic: 'monitor', href: '#equip', sub: 'Histórico de coletas e laudos por patrimônio' },
   ] },
   { g: '', itens: [
-    { k: 'config', t: () => 'Configurações', ic: 'engrenagem', href: '#config', sub: 'Textos, treinamento do OCR, códigos por modelo e mais' },
+    { k: 'config', t: () => 'Configurações', ic: 'engrenagem', href: '#config', sub: 'Intervalos, limites, alertas, textos, OCR, códigos e mais' },
     { k: 'downloads', t: () => 'Downloads', ic: 'download', href: 'download/', ext: true },
   ] },
 ];
@@ -129,7 +129,10 @@ function renderConfig() {
     <div class="panel"><div class="head-row"><h2>Este aparelho</h2></div><div class="atalhos" id="cfgAparelho">
       <button type="button" class="atalho" data-tema-btn-cfg><span class="atalho-ic">${IC('raio')}</span><span><b>Tema claro / escuro</b><small>alterna a aparência</small></span></button>
       ${typeof APP !== 'undefined' && APP ? `<button type="button" class="atalho" id="cfgServidor"><span class="atalho-ic">${IC('raio')}</span><span><b>Servidor do app</b><small>endereço e versão do app</small></span></button>` : ''}
-      <a class="atalho" href="download/"><span class="atalho-ic">${IC('download')}</span><span><b>Downloads</b><small>scripts e app Android</small></span></a></div></div>`;
+      <a class="atalho" href="download/"><span class="atalho-ic">${IC('download')}</span><span><b>Downloads</b><small>scripts e app Android</small></span></a></div></div>
+    <h2 class="cfg-secao">Sistema</h2><p class="muted cfg-secao-sub">Intervalos, limites, alertas, mapa e envios. Vale na hora, para todos; o salvo aqui passa por cima da variável da stack.</p>
+    <div id="cfgSistema"></div>`;
+  if (typeof renderConfigSistema === 'function') renderConfigSistema(el.querySelector('#cfgSistema'));
   const tb = el.querySelector('[data-tema-btn-cfg]');
   if (tb) tb.onclick = () => { const b = document.querySelector('.side [data-tema-btn]'); if (b) b.click(); };
   const sv = el.querySelector('#cfgServidor');

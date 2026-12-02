@@ -1125,3 +1125,25 @@ tr.es-pend { background: var(--accent-soft); }
   .top .pg h1 { font-size: 17px; }
   #pgSub { display: none; }
 }
+/* Configurações do sistema */
+.cfg-secao { margin: 22px 2px 2px; font-size: 18px; }
+.cfg-secao-sub { margin: 0 2px 12px; }
+.cfg-grupo h2 .ic, .panel > .head-row h2 > .ic { width: 18px; height: 18px; vertical-align: -3px; margin-right: 8px; color: var(--accent); }
+.cfg-campos { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px 18px; }
+.cfg-campo { display: flex; flex-direction: column; gap: 5px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+.cfg-rot { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.cfg-in { display: flex; align-items: center; gap: 8px; }
+.cfg-in input { flex: 1; min-width: 0; }
+.cfg-in input[type=number] { max-width: 140px; }
+.cfg-un { color: var(--muted); font-size: 13px; }
+.cfg-bool { display: flex; align-items: center; gap: 10px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); cursor: pointer; }
+.cfg-bool input { width: 18px; height: 18px; flex: none; }
+.cfg-ajuda { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.cfg-origem { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+.cfg-msg { margin-right: auto; display: inline-flex; align-items: center; gap: 6px; }
+.cfg-msg.ok { color: var(--ok); }
+.cfg-msg .ic { width: 15px; height: 15px; }
+.cfg-sistema { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; margin: 10px 0 0; font-size: 13.5px; }
+.cfg-sistema dt { color: var(--muted); }
+.cfg-sistema dd { margin: 0; word-break: break-all; }
+@media (max-width: 600px) { .cfg-campos { grid-template-columns: 1fr; } .cfg-sistema { grid-template-columns: 1fr; gap: 2px; } .cfg-sistema dd { margin-bottom: 8px; } }
