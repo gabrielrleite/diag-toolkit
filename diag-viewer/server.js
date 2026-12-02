@@ -154,7 +154,7 @@ const ciclos = {};
 function ciclo(nome, msFn, fn) {
   const c = ciclos[nome] = ciclos[nome] || {};
   clearTimeout(c.t); Object.assign(c, { msFn, fn });
-  c.t = setTimeout(async () => { try { await fn(); } catch (e) { console.error(nome + ':', e.message); } ciclo(nome, msFn, fn); }, Math.max(5000, msFn()));
+  c.t = setTimeout(() => quem.exit(async () => { try { await fn(); } catch (e) { console.error(nome + ':', e.message); } ciclo(nome, msFn, fn); }), Math.max(5000, msFn()));
   c.t.unref();
 }
 const reagendar = nome => { const c = ciclos[nome]; if (c) ciclo(nome, c.msFn, c.fn); };
@@ -252,6 +252,9 @@ async function rotacionarAuditoria() {
 }
 // GET /api/auditoria?de=&ate=&usuario=&acao=&q=&pular=[&formato=csv]: registros do período (mês corrente no
 // audit.log, meses anteriores no arquivo), do mais novo ao mais antigo, 300 por vez; + usuários e ações do período
+// eventos gerados pelo próprio servidor (ping, leituras, alertas, prazos): nunca são de um usuário
+const ACOES_SISTEMA = new Set(['impressora_caiu', 'impressora_voltou', 'suprimento_trocado', 'suprimentos_rodada_falhou']);
+const ehDoSistema = r => ACOES_SISTEMA.has(r.acao) || /^alerta_/.test(r.acao || '') || (r.acao === 'monitor_intensivo_fim' && r.motivo !== 'interrompido');
 async function auditoriaRoute(req, res, url) {
   req.resume();
   if (req.method !== 'GET') return json(res, 405, { erro: 'Método não permitido.' });
@@ -266,7 +269,8 @@ async function auditoriaRoute(req, res, url) {
   for (let d = new Date(de.slice(0, 7) + '-01T00:00:00Z'); d.toISOString().slice(0, 7) <= ate.slice(0, 7) && d.toISOString().slice(0, 7) < mesAtual; d.setUTCMonth(d.getUTCMonth() + 1))
     regs.push(...await ARQ.registros('auditoria', d.toISOString().slice(0, 7)));
   for (const l of (await fsp.readFile(AUDIT_FILE, 'utf8').catch(() => '')).split('\n')) { if (!l) continue; try { regs.push(JSON.parse(l)); } catch { /* linha incompleta */ } }
-  regs = regs.filter(r => { const t = Date.parse(r.quando); return t >= t0 && t <= t1; });
+  regs = regs.filter(r => { const t = Date.parse(r.quando); return t >= t0 && t <= t1; })
+    .map(r => ehDoSistema(r) ? { ...r, usuario: undefined, sistema: true } : r);
   const usuarios = [...new Set(regs.map(r => r.usuario).filter(Boolean))].sort();
   const acoes = Object.entries(regs.reduce((a, r) => (a[r.acao] = (a[r.acao] || 0) + 1, a), {})).sort((a, b) => b[1] - a[1]);
   const filtrados = regs.filter(r => (!usuario || (usuario === '-' ? !r.usuario : r.usuario === usuario)) && (!acao || r.acao === acao || (acao.endsWith('*') && String(r.acao).startsWith(acao.slice(0, -1))))
@@ -1128,6 +1132,7 @@ async function buscaLugarRoute(req, res, url) {
 const geo = { fila: [], rodando: false };
 function agendarGeo(id) { if (GEOCODIFICAR && !geo.fila.includes(id)) { geo.fila.push(id); processarGeo(); } }
 async function processarGeo() {
+  if (quem.getStore()) return quem.exit(() => processarGeo()); // tarefa automática: não leva o usuário do pedido que a disparou
   if (geo.rodando) return;
   geo.rodando = true;
   try {
@@ -1677,6 +1682,7 @@ async function ultimosLocais() {
 const descImp = (c, local) => [c.selb, [c.marca, c.modelo].filter(Boolean).join(' '), local].filter(Boolean).join(' · ');
 
 async function rodadaMonitor({ forcar = false } = {}) {
+  if (quem.getStore()) return quem.exit(() => rodadaMonitor({ forcar })); // tarefa automática: não leva o usuário do pedido que a disparou
   if (monitorRodando) return monitorRodando;
   monitorRodando = (async () => {
     if (limparPausasVencidas()) await salvarMonitor();
@@ -1877,6 +1883,7 @@ function lerEProcessar(c) {
 }
 const gravarHistSup = linhas => linhas.length ? fsp.appendFile(path.join(MON_DIR, `suprimentos-${new Date().toISOString().slice(0, 7)}.jsonl`), linhas.join('\n') + '\n') : null;
 async function rodadaSuprimentos({ selb = '', forcar = false } = {}) {
+  if (quem.getStore()) return quem.exit(() => rodadaSuprimentos({ selb, forcar })); // tarefa automática: não leva o usuário do pedido que a disparou
   if (suprRodando) return suprRodando;
   suprRodando = (async () => {
     limparPausasVencidas();
@@ -1919,6 +1926,7 @@ function encerrarIntensivo(a, motivo) {
 }
 let intRodando = false;
 async function rodadaIntensiva() {
+  if (quem.getStore()) return quem.exit(() => rodadaIntensiva()); // tarefa automática: não leva o usuário do pedido que a disparou
   if (intRodando) return;
   intRodando = true;
   try {
@@ -2246,9 +2254,10 @@ function proximaSupNormal() {
 function agendarSup(ms, motivo) {
   clearTimeout(SUP_AG.t);
   SUP_AG.proxima = new Date(Date.now() + ms).toISOString(); SUP_AG.motivo = motivo;
-  SUP_AG.t = setTimeout(rodarSupAgendada, ms); SUP_AG.t.unref();
+  SUP_AG.t = setTimeout(() => quem.exit(rodarSupAgendada), ms); SUP_AG.t.unref();
 }
 async function rodarSupAgendada() {
+  if (quem.getStore()) return quem.exit(() => rodarSupAgendada()); // tarefa automática: não leva o usuário do pedido que a disparou
   let falha = null, r = null;
   try { r = await rodadaSuprimentos(); } catch (e) { falha = 'erro no servidor: ' + e.message; }
   if (!falha && r && r.erro) falha = 'erro no servidor ao ' + r.erro;
