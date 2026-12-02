@@ -50,6 +50,12 @@ async function route() {
     history.replaceState(null, '', '#modelo/' + (MD.cur.id || 'novo')); return;
   }
   if (mod !== 'modelo') { MD.dirty = false; MD.cur = null; }
+  // sem permissão para o módulo: volta ao Início com o aviso
+  NAV.semPermissao = '';
+  if (typeof podeVer === 'function' && !podeVer(modDaRota())) {
+    const it = NAV_ITENS.find(i => i.k === navChave()); NAV.semPermissao = it ? valor(it.t) : 'esta página';
+    history.replaceState(null, '', '#inicio'); showModule('inicio'); return renderInicio();
+  }
   if (['laudos', 'laudo', 'modelos', 'modelo'].includes(mod)) {
     if (LD.dirty && LD.cur && !(mod === 'laudo' && arg === LD.cur.id) && !confirm('Há alterações não salvas no laudo. Sair mesmo assim?')) {
       history.replaceState(null, '', '#laudo/' + (LD.cur.id || 'novo')); return;
@@ -64,7 +70,7 @@ async function route() {
   if (mod === 'equip') { showModule('equip'); return renderEquip(arg || ''); }
   if (mod === 'receb') { await carregarTextosReceb(); showModule('receb'); return renderReceb(h.split('/').slice(1).join('/') || ''); }
   if (mod === 'coletas') return showModule('coletas');
-  if (mod === 'config') { await carregarTextosReceb(); showModule('config'); return renderConfig(); }
+  if (mod === 'config') { await carregarTextosReceb(); showModule('config'); return arg === 'usuarios' ? renderUsuarios() : renderConfig(); }
   showModule('inicio');
   renderInicio();
 }
@@ -83,7 +89,8 @@ async function needServer(el, opc = {}) {
   }
   // sem servidor, não espera o tempo todo da rede (no 4G/5G o IP da rede local não responde nada)
   const sabidoOffline = typeof OFF !== 'undefined' && !OFF.online;
-  const r = await api('api/laudos', { signal: AbortSignal.timeout(sabidoOffline ? 3000 : 10000) }).catch(() => null);
+  // conferência neutra (qualquer usuário logado pode): o módulo carrega os próprios dados depois
+  const r = await api('api/eu', { signal: AbortSignal.timeout(sabidoOffline ? 3000 : 10000) }).catch(() => null);
   // Recebimentos (entregas, locais, SELBs, impressoras, suprimentos) funcionam offline com a cópia guardada
   if ((!r || r.status >= 502) && opc.offline && typeof offTemDados === 'function') {
     if (await offTemDados()) return true;
@@ -96,7 +103,9 @@ async function needServer(el, opc = {}) {
     ligarCampoToken('mtok', route);
     return false;
   }
-  LD.list = r.ok ? await r.json() : [];
+  if (r.ok) { const eu = await r.json().catch(() => null); if (eu && typeof aplicarEu === 'function') aplicarEu(eu); }
+  // laudos e equipamentos usam a lista de laudos
+  if (opc.laudos) { const rl = await api('api/laudos').catch(() => null); LD.list = rl && rl.ok ? await rl.json() : []; }
   return true;
 }
 async function loadColetasList() {
@@ -109,7 +118,7 @@ async function loadColetasList() {
 async function renderLaudoList() {
   const el = $('#mod-laudos');
   el.innerHTML = '<div class="panel">Carregando...</div>';
-  if (!(await needServer(el))) return;
+  if (!(await needServer(el, { laudos: true }))) return;
   el.innerHTML = `
     <div class="panel">
       <div class="head-row"><h2>Todos os laudos</h2><div class="filters" style="margin:0"><a href="#modelos" class="btn ghost">Modelos</a><button class="btn" id="ldNovo">Novo laudo</button></div></div>
@@ -152,7 +161,7 @@ async function openLaudo(id) {
   const el = $('#mod-laudos');
   if (LD.cur && (LD.cur.id === id || (id === 'novo' && !LD.cur.id))) return; // já aberto
   el.innerHTML = '<div class="panel">Carregando...</div>';
-  if (!(await needServer(el))) return;
+  if (!(await needServer(el, { laudos: true }))) return;
   await Promise.all([loadColetasList(), loadModelos()]);
   LD.anexos = [];
   if (id === 'novo') {
@@ -877,7 +886,7 @@ function chaveEquip(patr, comp) {
 async function renderEquip(sel) {
   const el = $('#mod-equip');
   el.innerHTML = '<div class="panel">Carregando...</div>';
-  if (!(await needServer(el))) return;
+  if (!(await needServer(el, { laudos: true }))) return;
   await loadColetasList();
   const map = new Map();
   const get = (k, patr, comp) => { if (!map.has(k)) map.set(k, { k, patrimonio: k.startsWith('P:') ? k.slice(2) : '', computadores: new Set(), coletas: [], laudos: [] }); const o = map.get(k); if (comp) o.computadores.add(comp); return o; };

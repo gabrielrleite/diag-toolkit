@@ -1,0 +1,223 @@
+'use strict';
+/*
+  Acesso por usuário: tela de login, quem está usando (api/eu), menu conforme as permissões, "Minha conta" (trocar
+  senha, sair) e a página Configurações › Usuários (administradores). Sem usuários no servidor, nada muda: vale o
+  token de leitura de sempre.
+*/
+const ACESSO = { eu: null, modulos: [], logando: false };
+try { ACESSO.eu = JSON.parse(localStorage.getItem('diagEu') || 'null'); } catch { /* sem storage */ }
+const NIVEL_TXT = ['não vê', 'só vê', 'vê e altera'];
+// pode ver o módulo? (sem usuários, ou administrador: tudo)
+function podeVer(mod, nivel = 1) {
+  const u = srv.usuarios ? ACESSO.eu : null;
+  return !mod || !u || u.admin || ((u.perm || {})[mod] || 0) >= nivel;
+}
+const ehAdminUI = () => !srv.usuarios || !!(ACESSO.eu && ACESSO.eu.admin);
+function guardarModo(usuarios) {
+  srv.usuarios = !!usuarios;
+  try { localStorage.setItem('diagModoUsuarios', usuarios ? '1' : '0'); } catch { /* sem storage */ }
+}
+// resposta de api/eu: guarda (para o menu funcionar offline) e redesenha o menu
+function aplicarEu(eu) {
+  if (!eu) return;
+  guardarModo(eu.modo === 'usuarios');
+  ACESSO.eu = eu.usuario || null; ACESSO.modulos = eu.modulos || ACESSO.modulos;
+  try { if (ACESSO.eu) localStorage.setItem('diagEu', JSON.stringify(ACESSO.eu)); else localStorage.removeItem('diagEu'); } catch { /* sem storage */ }
+  document.body.classList.toggle('sem-impressoras', !podeVer('impressoras') && !podeVer('estoque'));
+  if (typeof desenharMenu === 'function') desenharMenu();
+  desenharUsuarioChip();
+  if (ACESSO.eu && ACESSO.eu.trocarSenha && !document.querySelector('.dlg-conta')) setTimeout(() => janelaMinhaConta(true), 300);
+}
+async function entrarComSenha(login, senha, lembrar) {
+  if (!String(login || '').trim() || !senha) return { erro: 'Informe usuário e senha.' };
+  const r = await apiRede('api/sessao', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: login.trim(), senha, lembrar }) }).catch(() => null);
+  const j = r ? await r.json().catch(() => ({})) : {};
+  if (!r || !r.ok) return { erro: j.erro || 'Sem conexão com o servidor.' };
+  salvarToken(j.token, lembrar);
+  aplicarEu({ modo: 'usuarios', usuario: j.usuario, modulos: ACESSO.modulos });
+  return { ok: true };
+}
+// ao abrir: o servidor usa usuários? quem sou eu?
+async function iniciarAcesso() {
+  if (location.protocol === 'file:') return;
+  const antes = srv.usuarios;
+  const ri = await apiRede('api/info', { signal: AbortSignal.timeout(8000) }).catch(() => null);
+  if (!ri || !ri.ok) return; // offline: fica o que estava guardado
+  const info = await ri.json().catch(() => ({}));
+  guardarModo(info.usuarios);
+  if (!srv.usuarios) { ACESSO.eu = null; try { localStorage.removeItem('diagEu'); } catch { /* sem storage */ } if (antes) route(); desenharMenu(); desenharUsuarioChip(); return; }
+  const r = await apiRede('api/eu').catch(() => null);
+  if (r && r.status === 401) return pedirLogin();
+  if (r && r.ok) { aplicarEu(await r.json()); if (!antes) route(); }
+}
+
+// ---------------------------------------------------------------- tela de login (por cima de tudo)
+function pedirLogin(msg) {
+  if (ACESSO.logando) return;
+  ACESSO.logando = true;
+  const d = document.createElement('div');
+  d.className = 'tela-login'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true');
+  d.innerHTML = `<form class="login-caixa" autocomplete="on">
+    <div class="login-marca"><svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#4b5fe0"/><path d="M7 17h4l2.2-5 3.6 10 2.4-6.5 1.3 1.5H25" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <div><b>Central diag</b><small>Entre com seu usuário</small></div></div>
+    ${msg ? `<p class="login-msg">${esc(msg)}</p>` : ''}
+    <label>Usuário <input id="lgLogin" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+    <label>Senha <input id="lgSenha" type="password" autocomplete="current-password" required></label>
+    <label class="chk"><input type="checkbox" id="lgLembrar" checked> lembrar neste aparelho</label>
+    <p class="err" id="lgErro" hidden></p>
+    <button type="submit" class="btn" id="lgEntrar">Entrar</button>
+    <small class="muted">Esqueceu a senha? Peça a um administrador para definir uma nova.</small></form>`;
+  document.body.appendChild(d);
+  document.body.classList.add('com-login');
+  let login = ''; try { login = localStorage.getItem('diagUltimoLogin') || ''; } catch { /* sem storage */ }
+  if (login) d.querySelector('#lgLogin').value = login;
+  setTimeout(() => d.querySelector(login ? '#lgSenha' : '#lgLogin').focus(), 50);
+  d.querySelector('form').onsubmit = async e => {
+    e.preventDefault();
+    const b = d.querySelector('#lgEntrar'), er = d.querySelector('#lgErro'), l = d.querySelector('#lgLogin').value;
+    b.disabled = true; b.textContent = 'Entrando…'; er.hidden = true;
+    const r = await entrarComSenha(l, d.querySelector('#lgSenha').value, d.querySelector('#lgLembrar').checked);
+    b.disabled = false; b.textContent = 'Entrar';
+    if (r.erro) { er.hidden = false; er.textContent = r.erro; d.querySelector('#lgSenha').select(); return; }
+    try { localStorage.setItem('diagUltimoLogin', l.trim().toLowerCase()); } catch { /* sem storage */ }
+    d.remove(); document.body.classList.remove('com-login'); ACESSO.logando = false;
+    route();
+  };
+}
+async function sair() {
+  await apiRede('api/sessao', { method: 'DELETE' }).catch(() => null);
+  salvarToken('', false);
+  ACESSO.eu = null; try { localStorage.removeItem('diagEu'); } catch { /* sem storage */ }
+  desenharUsuarioChip();
+  pedirLogin('Você saiu.');
+}
+
+// ---------------------------------------------------------------- quem está usando (rodapé do menu)
+function desenharUsuarioChip() {
+  const pe = document.querySelector('.side-pe');
+  if (!pe) return;
+  let c = document.getElementById('usuarioChip');
+  if (!srv.usuarios || !ACESSO.eu) { if (c) c.remove(); return; }
+  if (!c) { c = document.createElement('button'); c.type = 'button'; c.id = 'usuarioChip'; c.className = 'usuario-chip'; pe.parentNode.insertBefore(c, pe); c.onclick = () => janelaMinhaConta(); }
+  const u = ACESSO.eu, ini = (u.nome || u.login).split(/\s+/).map(x => x[0]).slice(0, 2).join('').toUpperCase();
+  c.innerHTML = `<span class="usuario-ini">${esc(ini)}</span><span class="usuario-nome"><b>${esc(u.nome)}</b><small>${u.admin ? 'acesso geral' : esc(u.login)}</small></span>`;
+  c.title = 'Minha conta: trocar senha ou sair';
+}
+function janelaMinhaConta(obrigatorio = false) {
+  const u = ACESSO.eu; if (!u) return;
+  const d = document.createElement('dialog');
+  d.className = 'dlg dlg-conta';
+  const mods = (ACESSO.modulos || []).map(([id, nome]) => [nome, u.admin ? 2 : (u.perm || {})[id] || 0]).filter(([, n]) => n);
+  d.innerHTML = `<form><h2>${esc(u.nome)}</h2>
+    <p class="muted">Usuário <b>${esc(u.login)}</b> · ${u.admin ? 'acesso geral (administrador)' : mods.length ? mods.map(([n, v]) => `${esc(n)}: ${NIVEL_TXT[v]}`).join(' · ') : 'sem módulos liberados'}</p>
+    ${obrigatorio ? '<p class="inst-alerta">Defina uma senha nova para continuar.</p>' : ''}
+    <h3 class="sr-h3">Trocar a senha</h3>
+    <label>Senha atual <input type="password" id="mcAtual" autocomplete="current-password"></label>
+    <div class="dlg-row"><label>Senha nova <input type="password" id="mcNova" autocomplete="new-password" minlength="6"></label>
+      <label>Repita a senha nova <input type="password" id="mcNova2" autocomplete="new-password"></label></div>
+    <p class="err" id="mcErro" hidden></p>
+    <div class="dlg-actions">${obrigatorio ? '' : '<button type="button" class="btn ghost perigo" id="mcSair">Sair</button><button type="button" class="btn ghost" id="mcFechar">Fechar</button>'}<button type="submit" class="btn">Trocar senha</button></div></form>`;
+  document.body.appendChild(d); d.showModal();
+  if (obrigatorio) d.addEventListener('cancel', e => e.preventDefault());
+  const q = s => d.querySelector(s), erro = t => { q('#mcErro').hidden = !t; q('#mcErro').textContent = t || ''; };
+  if (q('#mcFechar')) q('#mcFechar').onclick = () => d.close();
+  if (q('#mcSair')) q('#mcSair').onclick = () => { d.close(); sair(); };
+  q('form').onsubmit = async e => {
+    e.preventDefault();
+    if (q('#mcNova').value.length < 6) return erro('A senha nova precisa de pelo menos 6 caracteres.');
+    if (q('#mcNova').value !== q('#mcNova2').value) return erro('As duas senhas novas não são iguais.');
+    const r = await api('api/eu/senha', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ atual: q('#mcAtual').value, nova: q('#mcNova').value }) }).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : {};
+    if (!r || !r.ok) return erro(j.erro || 'Sem conexão com o servidor.');
+    if (ACESSO.eu) ACESSO.eu.trocarSenha = false;
+    d.close(); alert('Senha trocada. As outras sessões deste usuário foram encerradas.');
+  };
+  d.addEventListener('close', () => d.remove());
+}
+
+// ---------------------------------------------------------------- Configurações › Usuários (administradores)
+async function renderUsuarios() {
+  const el = $('#mod-config');
+  el.innerHTML = '<div class="panel">Carregando...</div>';
+  if (!ehAdminUI()) { el.innerHTML = '<div class="panel"><h2>Usuários</h2><p>Só administradores gerenciam usuários.</p></div>'; return; }
+  const r = await api('api/usuarios').catch(() => null);
+  const j = r && r.ok ? await r.json() : null;
+  if (!j) { el.innerHTML = `<div class="panel"><p class="err">${r && r.status === 403 ? 'Só administradores gerenciam usuários.' : 'Não foi possível carregar os usuários (sem conexão?).'}</p></div>`; return; }
+  ACESSO.modulos = j.modulos;
+  const lista = j.usuarios.sort((a, b) => (b.ativo - a.ativo) || a.nome.localeCompare(b.nome, 'pt-BR'));
+  const acessoTxt = u => u.admin ? '<span class="badge ok">acesso geral</span>'
+    : j.modulos.filter(([id]) => u.perm[id]).map(([id, nome]) => `<span class="badge ${u.perm[id] === 2 ? 'ok' : ''}" title="${NIVEL_TXT[u.perm[id]]}">${esc(nome)}${u.perm[id] === 1 ? ' (só vê)' : ''}</span>`).join(' ') || '<span class="muted">nenhum módulo</span>';
+  el.innerHTML = `<div class="panel">
+      <div class="head-row"><h2>${IC('cadeado')}Usuários e permissões</h2><div class="filters" style="margin:0"><a class="btn ghost small" href="#config">Voltar</a>${lista.length ? '<button class="btn" id="usNovo">' + IC('mais') + 'Novo usuário</button>' : ''}</div></div>
+      ${!lista.length ? `<div class="us-vazio"><p><b>Ainda não há usuários:</b> hoje o acesso é ${srv.token ? 'pelo token de leitura da stack' : 'livre (sem token)'}.</p>
+        <p>Crie o primeiro usuário — ele terá <b>acesso geral</b> (administrador) e você já entra com ele. A partir daí, cada pessoa entra com o próprio usuário e senha, e o token de leitura antigo <b>deixa de dar acesso</b> (avise quem usa o app ou o navegador com o token).</p>
+        <button class="btn" id="usPrimeiro">${IC('mais')}Criar o primeiro administrador</button></div>`
+      : `<p class="muted">Acesso geral = tudo, inclusive usuários. Por módulo: <b>só vê</b> ou <b>vê e altera</b>. Desativar encerra as sessões na hora.</p>
+      <div class="tablewrap"><table><thead><tr><th class="nosort">Nome</th><th class="nosort">Usuário</th><th class="nosort">Acesso</th><th class="nosort">Último acesso</th><th class="nosort"></th></tr></thead><tbody>
+        ${lista.map(u => `<tr${u.ativo ? '' : ' class="us-inativo"'}><td><b>${esc(u.nome)}</b>${u.ativo ? '' : ' <span class="badge">desativado</span>'}${ACESSO.eu && ACESSO.eu.id === u.id ? ' <span class="badge">você</span>' : ''}</td>
+          <td class="mono">${esc(u.login)}</td><td>${acessoTxt(u)}</td>
+          <td><small>${u.ultimoAcesso ? new Date(u.ultimoAcesso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : 'nunca'}${u.sessoes ? ` · ${u.sessoes} sessão(ões)` : ''}</small></td>
+          <td class="us-acoes"><button class="btn ghost small" data-us-edit="${esc(u.id)}">Editar</button>${ACESSO.eu && ACESSO.eu.id === u.id ? '' : `<button class="btn ghost small perigo" data-us-del="${esc(u.id)}">Excluir</button>`}</td></tr>`).join('')}
+      </tbody></table></div>`}
+    </div>`;
+  const recarregar = () => renderUsuarios();
+  if ($('#usPrimeiro')) $('#usPrimeiro').onclick = () => janelaUsuario(null, j.modulos, true, recarregar);
+  if ($('#usNovo')) $('#usNovo').onclick = () => janelaUsuario(null, j.modulos, false, recarregar);
+  el.querySelectorAll('[data-us-edit]').forEach(b => b.onclick = () => janelaUsuario(lista.find(u => u.id === b.dataset.usEdit), j.modulos, false, recarregar));
+  el.querySelectorAll('[data-us-del]').forEach(b => b.onclick = async () => {
+    const u = lista.find(x => x.id === b.dataset.usDel);
+    if (!confirm(`Excluir o usuário "${u.login}" (${u.nome})? Para só tirar o acesso, use Editar › desativado.`)) return;
+    const rr = await api('api/usuarios/' + u.id, { method: 'DELETE' }).catch(() => null);
+    const jj = rr ? await rr.json().catch(() => ({})) : {};
+    if (!rr || !rr.ok) return alert('Não foi possível excluir: ' + (jj.erro || 'sem conexão.'));
+    recarregar();
+  });
+}
+function janelaUsuario(u, modulos, primeiro, depois) {
+  const novo = !u, d = document.createElement('dialog');
+  d.className = 'dlg dlg-largo';
+  const perm = (u && u.perm) || {};
+  d.innerHTML = `<form><h2>${primeiro ? 'Primeiro administrador' : novo ? 'Novo usuário' : 'Editar ' + esc(u.login)}</h2>
+    <div class="dlg-row"><label>Nome <input id="ujNome" value="${esc(u ? u.nome : '')}" maxlength="80" required></label>
+      <label>Usuário (para entrar) <input id="ujLogin" value="${esc(u ? u.login : '')}" maxlength="40" autocapitalize="none" spellcheck="false" required placeholder="ex.: maria.silva"></label></div>
+    <div class="dlg-row"><label>${novo ? 'Senha' : 'Senha nova'} <input id="ujSenha" type="password" autocomplete="new-password" minlength="6" ${novo ? 'required' : 'placeholder="deixe vazio para manter"'}></label>
+      ${primeiro ? '' : `<label class="chk us-chk"><input type="checkbox" id="ujTrocar" ${u && u.trocarSenha ? 'checked' : novo ? 'checked' : ''}> pedir para trocar a senha no próximo acesso</label>`}</div>
+    ${primeiro ? '<p class="inst-alerta">Este usuário terá acesso geral. Guarde a senha: sem nenhum administrador, só apagando <code>usuarios.json</code> na pasta de dados do servidor.</p>' : `
+    <fieldset class="us-acesso"><legend>Acesso</legend>
+      <label class="chk"><input type="radio" name="ujTipo" value="geral" ${u && u.admin ? 'checked' : ''}> <b>Geral</b> — tudo, inclusive usuários e configurações</label>
+      <label class="chk"><input type="radio" name="ujTipo" value="mod" ${!u || !u.admin ? 'checked' : ''}> <b>Por módulo</b></label>
+      <div class="us-mods" id="ujMods">${modulos.map(([id, nome, desc]) => `<div class="us-mod"><span><b>${esc(nome)}</b><small class="muted">${esc(desc || '')}</small></span>
+        <select data-mod="${esc(id)}" aria-label="${esc(nome)}">${NIVEL_TXT.map((t, n) => `<option value="${n}" ${(perm[id] || 0) === n ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`).join('')}</div>
+      ${u ? `<label class="chk"><input type="checkbox" id="ujAtivo" ${u.ativo ? 'checked' : ''}> ativo (desmarcado: não entra mais e as sessões abertas caem)</label>` : ''}
+    </fieldset>`}
+    <p class="err" id="ujErro" hidden></p>
+    <div class="dlg-actions"><button type="button" class="btn ghost" id="ujCancelar">Cancelar</button><button type="submit" class="btn">${primeiro ? 'Criar e entrar' : 'Salvar'}</button></div></form>`;
+  document.body.appendChild(d); d.showModal();
+  const q = s => d.querySelector(s);
+  const mods = () => { const m = q('#ujMods'); if (m) m.classList.toggle('desligado', q('input[name="ujTipo"]:checked').value === 'geral'); };
+  d.querySelectorAll('input[name="ujTipo"]').forEach(x => x.onchange = mods); if (q('#ujMods')) mods();
+  q('#ujCancelar').onclick = () => d.close();
+  q('form').onsubmit = async e => {
+    e.preventDefault();
+    const corpo = { nome: q('#ujNome').value.trim(), login: q('#ujLogin').value.trim().toLowerCase() };
+    if (q('#ujSenha').value) corpo.senha = q('#ujSenha').value;
+    if (!primeiro) {
+      corpo.admin = q('input[name="ujTipo"]:checked').value === 'geral';
+      corpo.perm = Object.fromEntries([...d.querySelectorAll('[data-mod]')].map(s => [s.dataset.mod, +s.value]));
+      if (q('#ujTrocar')) corpo.trocarSenha = q('#ujTrocar').checked;
+      if (q('#ujAtivo')) corpo.ativo = q('#ujAtivo').checked;
+      if (!corpo.admin && !Object.values(corpo.perm).some(Boolean) && !confirm('Nenhum módulo liberado: o usuário só verá a página Início. Salvar mesmo assim?')) return;
+    }
+    const r = await api('api/usuarios' + (u ? '/' + u.id : ''), { method: u ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) }).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : {};
+    if (!r || !r.ok) { q('#ujErro').hidden = false; q('#ujErro').textContent = j.erro || 'Sem conexão com o servidor.'; return; }
+    d.close();
+    if (j.token) { salvarToken(j.token, true); try { localStorage.setItem('diagUltimoLogin', j.usuario.login); } catch { /* sem storage */ } aplicarEu({ modo: 'usuarios', usuario: j.usuario, modulos }); alert('Pronto: usuários ativados e você já entrou como ' + j.usuario.login + '.'); }
+    else if (ACESSO.eu && j.usuario && ACESSO.eu.id === j.usuario.id) aplicarEu({ modo: 'usuarios', usuario: j.usuario, modulos });
+    depois();
+  };
+  d.addEventListener('close', () => d.remove());
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { desenharUsuarioChip(); iniciarAcesso(); });
+else setTimeout(() => { desenharUsuarioChip(); iniciarAcesso(); }, 0);

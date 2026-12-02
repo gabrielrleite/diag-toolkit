@@ -61,6 +61,10 @@ const CFG_DEF = [
   { k: 'monitorMin', env: 'MONITOR_MIN', tipo: 'int', min: 1, max: 240, padrao: 5, grupo: 'impressoras', un: 'min', rotulo: 'Verificar se as impressoras estão online a cada', ajuda: 'Ping de 28 bytes por impressora; se falhar, confirma pelas portas de impressão.' },
   { k: 'monitorDias', env: 'MONITOR_DIAS', tipo: 'int', min: 1, max: 365, padrao: 30, grupo: 'impressoras', un: 'dias', rotulo: 'Guardar o histórico de online/fora do ar por' },
   { k: 'suprHoras', env: 'SUPRIMENTOS_HORAS', tipo: 'num', min: 0.25, max: 72, padrao: 6, grupo: 'impressoras', un: 'h', rotulo: 'Ler tinta, toner e caixa (SNMP) a cada', ajuda: 'Use decimais para menos de 1 hora (0,5 = 30 min). Para algumas impressoras com mais frequência, use o Monitoramento intensivo.' },
+  { k: 'suprInicio', env: 'SUPRIMENTOS_INICIO', tipo: 'hora', padrao: '', grupo: 'impressoras', rotulo: 'Começar as leituras de tinta/toner às', ajuda: 'Ex.: 12:00 com intervalo de 6 h = 12h, 18h, 0h e 6h, todo dia. Vazio = conta a partir da última leitura.' },
+  { k: 'suprRetentarMin', tipo: 'int', min: 1, max: 240, padrao: 15, grupo: 'impressoras', un: 'min', rotulo: 'Se a leitura falhar por problema do servidor, tentar de novo em', ajuda: 'Falha = erro interno, disco, ou nenhuma impressora respondeu (rede do servidor). Impressora desligada não conta.' },
+  { k: 'suprTentativas', tipo: 'int', min: 0, max: 10, padrao: 3, grupo: 'impressoras', un: 'vezes', rotulo: '… no máximo', ajuda: 'Depois, volta ao horário normal. 0 = não repete.' },
+  { k: 'fuso', env: 'TZ', tipo: 'fuso', max: 60, padrao: 'America/Sao_Paulo', grupo: 'impressoras', rotulo: 'Fuso horário dos horários', ajuda: 'Ex.: America/Sao_Paulo, America/Manaus, America/Recife.' },
   { k: 'suprDias', env: 'SUPRIMENTOS_DIAS', tipo: 'int', min: 30, max: 1825, padrao: 365, grupo: 'impressoras', un: 'dias', rotulo: 'Guardar o histórico dos níveis por' },
   { k: 'snmpComunidade', env: 'SNMP_COMUNIDADE', tipo: 'texto', max: 64, padrao: 'public', grupo: 'impressoras', rotulo: 'Comunidade SNMP padrão', ajuda: 'Vale para os SELBs sem comunidade própria no cadastro.' },
   { k: 'snmpPorta', env: 'SNMP_PORTA', tipo: 'int', min: 1, max: 65535, padrao: 161, grupo: 'impressoras', rotulo: 'Porta SNMP' },
@@ -109,7 +113,13 @@ function cfgValidar(d, v) {
     if (!l.length || l.length > 12 || l.some(n => !Number.isInteger(n) || n < d.min || n > d.max)) throw new Error(`${d.rotulo}: de 1 a 12 números inteiros, de ${d.min} a ${d.max}.`);
     return l;
   }
+  if (d.tipo === 'hora') {
+    const h = String(v ?? '').trim();
+    if (h && !/^([01]\d|2[0-3]):[0-5]\d$/.test(h)) throw new Error(`${d.rotulo}: use HH:MM (ex.: 12:00).`);
+    return h;
+  }
   const t = String(v ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, d.max);
+  if (d.tipo === 'fuso') { try { new Intl.DateTimeFormat('pt-BR', { timeZone: t }); } catch { throw new Error(`${d.rotulo}: fuso desconhecido (ex.: America/Sao_Paulo).`); } }
   if (d.tipo === 'url' && t) {
     let u; try { u = new URL(t.replace(/\{[a-z]+\}/g, '0')); } catch { throw new Error(`${d.rotulo}: endereço inválido.`); }
     if (!/^https?:$/.test(u.protocol)) throw new Error(`${d.rotulo}: use http:// ou https://.`);
@@ -176,7 +186,7 @@ async function configRoute(req, res, url) {
   } catch (e) { return json(res, 400, { erro: e.message }); }
   await writeJsonAtomic(CONFIG_FILE, novo);
   cfgSalvo = novo; aplicarConfig();
-  reagendar('monitor'); reagendar('suprimentos');
+  reagendar('monitor'); reagendarSup();
   await audit({ acao: 'configuracoes', mudou: [...new Set(mudou)], ip: ipOf(req) });
   return json(res, 200, configPayload());
 }
@@ -208,11 +218,81 @@ function hdr(req, name, max = 200) {
   try { v = decodeURIComponent(v); } catch { /* mantem bruto */ }
   return v.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, max);
 }
+// quem fez: o usuário da sessão do pedido (AsyncLocalStorage) entra em cada linha da auditoria
+const { AsyncLocalStorage } = require('async_hooks');
+const quem = new AsyncLocalStorage();
 async function audit(ev) {
-  const line = JSON.stringify({ quando: new Date().toISOString(), ...ev }) + '\n';
+  const u = quem.getStore();
+  const line = JSON.stringify({ quando: new Date().toISOString(), ...(u && u.login ? { usuario: u.login } : {}), ...ev }) + '\n';
   await fsp.appendFile(path.join(DATA, 'audit.log'), line).catch(e => console.error('audit:', e.message));
 }
-function canRead(req, url) { return !READ_TOKEN || safeEq(tokenOf(req, url), READ_TOKEN); }
+// ---- acesso: com usuários cadastrados, pela sessão (login); senão, pelo READ_TOKEN da stack (ou aberto)
+const contas = require('./usuarios');
+const USU = contas.criar(DATA, (f, d) => writeJsonAtomic(f, d));
+function autenticar(req, url) {
+  const tok = tokenOf(req, url);
+  if (USU.temUsuarios()) { const u = USU.daSessao(tok); return u ? { ok: true, modo: 'usuarios', usuario: u } : { ok: false, modo: 'usuarios' }; }
+  return { ok: !READ_TOKEN || safeEq(tok, READ_TOKEN), modo: READ_TOKEN ? 'token' : 'aberto' };
+}
+function podeRegra(acesso, regra) {
+  if (!acesso.ok) return false;
+  const u = acesso.usuario;
+  if (!u || u.admin || !regra || !regra.mods.length) return true;
+  return regra.mods.some(m => (u.perm[m] || 0) >= regra.nivel);
+}
+const nomeMod = id => (contas.MODULOS.find(m => m[0] === id) || [id, id])[1];
+// as rotas continuam chamando canRead: o porteiro (no início do pedido) já conferiu login e permissão
+function canRead(req, url) { return req.acesso ? req.acesso.ok : autenticar(req, url).ok; }
+const ehAdmin = req => !!(req.acesso && req.acesso.ok && (!req.acesso.usuario || req.acesso.usuario.admin));
+
+// POST /api/sessao {login, senha, lembrar} entra; DELETE sai
+async function sessaoRoute(req, res, url) {
+  if (req.method === 'DELETE') { req.resume(); const t = tokenOf(req, url); if (t) await USU.sair(t); return json(res, 200, { ok: true }); }
+  if (req.method !== 'POST') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
+  let b; try { b = await readJsonBody(req, 5000); } catch { return json(res, 400, { erro: 'Dados inválidos.' }); }
+  if (!USU.temUsuarios()) return json(res, 400, { erro: 'Ainda não há usuários: o acesso é pelo token.' });
+  const r = await USU.entrar(b.login, b.senha, b.lembrar !== false, ipOf(req), req.headers['user-agent']);
+  await audit({ acao: r.erro ? 'login_falhou' : 'login', login: String(b.login || '').slice(0, 40).toLowerCase(), ip: ipOf(req) });
+  return r.erro ? json(res, r.codigo || 400, { erro: r.erro }) : json(res, 200, r);
+}
+// GET /api/eu: quem está usando e o que pode; POST /api/eu/senha {atual, nova}
+async function euRoute(req, res, url, sub) {
+  const a = req.acesso;
+  if (sub === 'senha') {
+    if (req.method !== 'POST' || !a.usuario) { req.resume(); return json(res, 400, { erro: 'Só para quem entrou com usuário.' }); }
+    let b; try { b = await readJsonBody(req, 5000); } catch { return json(res, 400, { erro: 'Dados inválidos.' }); }
+    const r = await USU.trocarSenha(a.usuario.id, b.atual, b.nova, tokenOf(req, url));
+    if (!r.erro) await audit({ acao: 'senha_trocada', ip: ipOf(req) });
+    return r.erro ? json(res, r.codigo || 400, { erro: r.erro }) : json(res, 200, r);
+  }
+  req.resume();
+  return json(res, 200, { modo: a.modo, usuario: a.usuario || null, modulos: contas.MODULOS });
+}
+// /api/usuarios (administradores): lista, cria; /api/usuarios/:id altera ou exclui. Sem usuários ainda: quem tem
+// acesso cria o primeiro, que é sempre administrador (e já entra com ele)
+async function usuariosRoute(req, res, url, id) {
+  if (!ehAdmin(req)) { req.resume(); return json(res, 403, { erro: 'Só administradores gerenciam usuários.' }); }
+  if (req.method === 'GET' && !id) { req.resume(); return json(res, 200, { usuarios: USU.lista().map(u => ({ ...u, sessoes: USU.sessoesDe(u.id) })), modulos: contas.MODULOS }); }
+  if (id && !/^[0-9a-f]{12}$/.test(id)) { req.resume(); return json(res, 400, { erro: 'id inválido' }); }
+  if (req.method === 'DELETE' && id) {
+    req.resume();
+    if (req.acesso.usuario && req.acesso.usuario.id === id) return json(res, 400, { erro: 'Você não pode excluir o próprio usuário.' });
+    const r = await USU.excluir(id);
+    if (!r.erro) await audit({ acao: 'usuario_excluido', login: r.login, ip: ipOf(req) });
+    return r.erro ? json(res, r.codigo || 400, { erro: r.erro }) : json(res, 200, r);
+  }
+  if (!((req.method === 'POST' && !id) || (req.method === 'PUT' && id))) { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
+  let b; try { b = await readJsonBody(req, 10000); } catch { return json(res, 400, { erro: 'Dados inválidos.' }); }
+  const primeiro = !USU.temUsuarios();
+  if (primeiro) Object.assign(b, { admin: true, ativo: true });
+  if (req.acesso.usuario && req.acesso.usuario.id === id && (b.admin === false || b.ativo === false)) return json(res, 400, { erro: 'Você não pode tirar o próprio acesso geral nem se desativar.' });
+  const r = await USU.salvarUsuario(id || null, b);
+  if (r.erro) return json(res, r.codigo || 400, { erro: r.erro });
+  await audit({ acao: id ? 'usuario_alterado' : 'usuario_criado', login: r.usuario.login, admin: r.usuario.admin, perm: r.usuario.perm, senhaNova: !!b.senha, ip: ipOf(req) });
+  // primeiro usuário: já entra com ele (o token antigo deixa de valer)
+  if (primeiro) { const s = await USU.entrar(r.usuario.login, b.senha, true, ipOf(req), req.headers['user-agent']); return json(res, 201, { ...r, token: s.token }); }
+  return json(res, id ? 200 : 201, r);
+}
 
 async function listMeta() {
   const names = (await fsp.readdir(DIR)).filter(n => n.endsWith('.json') && ID_RE.test(n.slice(0, -5)));
@@ -1726,7 +1806,7 @@ async function rodadaSuprimentos({ selb = '', forcar = false } = {}) {
   if (suprRodando) return suprRodando;
   suprRodando = (async () => {
     limparPausasVencidas();
-    if (monitor.pausa.geral && !forcar) return;
+    if (monitor.pausa.geral && !forcar) return { pausado: true };
     let cads = (await lerSelbsCad()).selbs.filter(c => ipOk(c.ip));
     if (selb) cads = cads.filter(c => chaveSelbRec(c.selb) === chaveSelbRec(selb));
     // automática: pula pausadas e fora do ar; manual ("Ler suprimentos"): tenta todas as não pausadas
@@ -1739,12 +1819,14 @@ async function rodadaSuprimentos({ selb = '', forcar = false } = {}) {
       }
     };
     await Promise.all(Array.from({ length: Math.min(8, cads.length) }, trabalhar));
-    await gravarHistSup(linhas);
+    let erro = null; // problema do servidor (disco cheio, permissão...): conta como falha da rodada
+    await Promise.resolve(gravarHistSup(linhas)).catch(e => { erro = 'gravar o histórico: ' + e.message; });
     if (!selb) supr.rodada = new Date().toISOString();
     // SELB que saiu do cadastro (ou ficou sem IP) sai da lista
     const validos = new Set((await lerSelbsCad()).selbs.filter(c => ipOk(c.ip)).map(c => chaveSelbRec(c.selb)));
     for (const k of Object.keys(supr.selbs)) if (!validos.has(k)) delete supr.selbs[k];
-    await writeJsonAtomic(SUPR_FILE, supr).catch(e => console.error('suprimentos:', e.message));
+    await writeJsonAtomic(SUPR_FILE, supr).catch(e => { console.error('suprimentos:', e.message); erro = erro || 'gravar as leituras: ' + e.message; });
+    return { tentadas: cads.length, lidas: linhas.length, erro };
   })().finally(() => { suprRodando = null; });
   return suprRodando;
 }
@@ -2057,11 +2139,57 @@ async function suprimentosRoute(req, res, url, acao) {
   const selbs = Object.fromEntries(Object.entries(supr.selbs).map(([k, r]) => [k, { ...r, modeloCod: codsDoModelo(cat, modeloDoSelb(cads.get(k), r)) }]));
   // situação (baixo/vazio) pelos limites atuais (podem ter mudado depois da leitura)
   for (const r of Object.values(selbs)) if (r.ok && r.itens) r.itens = r.itens.map(i => i.pct != null ? { ...i, estado: snmp.estadoPct(i.pct) } : i);
-  json(res, 200, { horas: SUPR_HORAS, rodada: supr.rodada, lendo: !!suprRodando, limites: { baixo: CFG.limiteBaixo, vazio: CFG.limiteVazio }, selbs });
+  json(res, 200, { horas: SUPR_HORAS, rodada: supr.rodada, lendo: !!suprRodando, inicio: CFG.suprInicio, proxima: SUP_AG.proxima, proximaMotivo: SUP_AG.motivo, falha: SUP_AG.falha, limites: { baixo: CFG.limiteBaixo, vazio: CFG.limiteVazio }, selbs });
 }
-// 2 min após subir; depois, SUPR_HORAS depois da última rodada (mudar o intervalo vale na hora)
-setTimeout(() => rodadaSuprimentos().catch(e => console.error('suprimentos:', e.message)), 120000).unref();
-ciclo('suprimentos', () => Math.max(60000, (supr.rodada ? Date.parse(supr.rodada) : Date.now()) + SUPR_HORAS * 3600000 - Date.now()), rodadaSuprimentos);
+// ---- agenda da leitura automática: a cada SUPR_HORAS; com horário inicial (ex.: 12:00), nos horários 12:00 + n × intervalo
+// do dia (no fuso configurado); sem ele, contando da última rodada. Rodada que falha por problema do SERVIDOR (erro
+// interno, disco, ou nenhuma impressora respondeu — rede do servidor) é repetida em suprRetentarMin, até suprTentativas vezes.
+const SUP_AG = { t: null, tentativa: 0, proxima: null, motivo: '', falha: null };
+// diferença entre o relógio do fuso e o UTC, em ms, no instante ms
+function deslocFuso(ms, tz) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    .formatToParts(ms).filter(x => x.type !== 'literal').map(x => [x.type, +x.value]));
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
+}
+// próximo horário "inicio + k × passo" depois de agora (a sequência recomeça no horário inicial de cada dia)
+function proximaAncorada(agora, inicio, passo, tz) {
+  const [hh, mm] = inicio.split(':').map(Number), off = deslocFuso(agora, tz), parede = new Date(agora + off);
+  const base = Date.UTC(parede.getUTCFullYear(), parede.getUTCMonth(), parede.getUTCDate(), hh, mm) - off;
+  const doDia = Math.max(1, Math.ceil(86400000 / passo)); // quantas cabem num dia a partir do horário inicial
+  for (let dia = -1; dia <= 1; dia++) for (let k = 0; k < doDia; k++) {
+    const t = base + dia * 86400000 + k * passo;
+    if (t > agora + 1000 && t < base + (dia + 1) * 86400000) return t;
+  }
+  return base + 86400000;
+}
+function proximaSupNormal() {
+  const passo = SUPR_HORAS * 3600000;
+  if (CFG.suprInicio) return Math.max(5000, proximaAncorada(Date.now(), CFG.suprInicio, passo, CFG.fuso) - Date.now());
+  return Math.max(60000, (supr.rodada ? Date.parse(supr.rodada) : Date.now()) + passo - Date.now());
+}
+function agendarSup(ms, motivo) {
+  clearTimeout(SUP_AG.t);
+  SUP_AG.proxima = new Date(Date.now() + ms).toISOString(); SUP_AG.motivo = motivo;
+  SUP_AG.t = setTimeout(rodarSupAgendada, ms); SUP_AG.t.unref();
+}
+async function rodarSupAgendada() {
+  let falha = null, r = null;
+  try { r = await rodadaSuprimentos(); } catch (e) { falha = 'erro no servidor: ' + e.message; }
+  if (!falha && r && r.erro) falha = 'erro no servidor ao ' + r.erro;
+  if (!falha && r && r.tentadas >= 2 && r.lidas === 0) falha = `nenhuma das ${r.tentadas} impressoras respondeu — provável problema de rede do servidor`;
+  if (falha) {
+    SUP_AG.falha = { erro: falha, quando: new Date().toISOString(), tentativa: SUP_AG.tentativa + 1, de: CFG.suprTentativas + 1 };
+    console.error('suprimentos: rodada falhou:', falha);
+    await audit({ acao: 'suprimentos_rodada_falhou', erro: falha, tentativa: SUP_AG.tentativa + 1 });
+    if (SUP_AG.tentativa < CFG.suprTentativas) { SUP_AG.tentativa++; return agendarSup(CFG.suprRetentarMin * 60000, 'nova tentativa'); }
+  } else SUP_AG.falha = null;
+  SUP_AG.tentativa = 0;
+  agendarSup(proximaSupNormal(), 'normal');
+}
+// mudou intervalo/horário: recalcula (se não estiver no meio das novas tentativas)
+const reagendarSup = () => { if (!SUP_AG.tentativa) agendarSup(proximaSupNormal(), 'normal'); };
+// ao subir: leitura em 2 min se a última está velha (ou nunca houve); senão, no próximo horário
+agendarSup(!supr.rodada || Date.now() - Date.parse(supr.rodada) > SUPR_HORAS * 3600000 ? 120000 : proximaSupNormal(), 'normal');
 setInterval(() => limparHistoricoSuprimentos().catch(() => {}), 86400000).unref();
 
 // ------------------------------------------------------------------ OCR no servidor (repasse ao diag-ocr)
@@ -2819,6 +2947,7 @@ const server = http.createServer(async (req, res) => {
   let url;
   try { url = new URL(req.url, 'http://x'); } catch { res.writeHead(400, SEC); return res.end(); }
   const p = url.pathname;
+  quem.enterWith({}); // cada pedido começa sem usuário (conexões reaproveitadas não herdam o anterior)
   // app Android: a interface roda dentro do app (origem https://appassets.androidplatform.net) e chama a API
   // daqui; só essa origem é liberada (CORS), com o pré-voo dos métodos e cabeçalhos usados
   if (req.headers.origin === APP_ORIGEM) {
@@ -2843,8 +2972,25 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(302, { ...SEC, Location: APP_APK_URL }); return res.end();
     }
     if (p === '/api/info' && req.method === 'GET') {
-      return json(res, 200, { envioAtivo: !!UPLOAD_TOKEN, leituraProtegida: !!READ_TOKEN, limiteMB: MAX_BYTES / 1048576, ocrServidor: !!OCR_URL });
+      return json(res, 200, { envioAtivo: !!UPLOAD_TOKEN, leituraProtegida: !!READ_TOKEN || USU.temUsuarios(), usuarios: USU.temUsuarios(), limiteMB: MAX_BYTES / 1048576, ocrServidor: !!OCR_URL });
     }
+    if (p === '/api/sessao') return await sessaoRoute(req, res, url);
+    // porteiro da API: login (ou token) e permissão do módulo da rota. Ficam de fora o envio das coletas pelos PCs
+    // (UPLOAD_TOKEN) e o link de assinatura do Agente diag (código próprio)
+    if (p.startsWith('/api/') && !(p === '/api/coletas' && req.method === 'POST') && !p.startsWith('/api/assinatura/')) {
+      req.acesso = autenticar(req, url);
+      if (!req.acesso.ok) { req.resume(); return json(res, 401, req.acesso.modo === 'usuarios' ? { erro: 'Entre com seu usuário e senha.', login: true } : { erro: 'Token de leitura necessário.' }); }
+      if (req.acesso.usuario) quem.getStore().login = req.acesso.usuario.login;
+      const regra = contas.regraDaRota(p, req.method);
+      if (!podeRegra(req.acesso, regra)) {
+        req.resume();
+        return json(res, 403, { erro: `Sem permissão para ${regra.nivel >= 2 ? 'alterar' : 'ver'} ${regra.mods.map(nomeMod).join(' / ')}. Peça a um administrador.`, semPermissao: true });
+      }
+    }
+    const ue = p.match(/^\/api\/eu(?:\/(senha))?$/);
+    if (ue) return await euRoute(req, res, url, ue[1]);
+    const us = p.match(/^\/api\/usuarios(?:\/([^/]+))?$/);
+    if (us) return await usuariosRoute(req, res, url, us[1]);
     if (p === '/api/coletas' && req.method === 'POST') return await upload(req, res, url);
     if (p === '/api/coletas' && req.method === 'GET') {
       if (!canRead(req, url)) return json(res, 401, { erro: 'Token de leitura necessário.' });

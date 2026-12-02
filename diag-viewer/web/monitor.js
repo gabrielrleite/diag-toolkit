@@ -232,6 +232,14 @@ function cartaoSup(i) {
     ${s ? `<small class="muted sr-lido">lido ${haQuanto(s.lidoEm)}</small>` : ''}
   </article>`;
 }
+// "a cada 6 h a partir das 12:00 · última há 2 h · próxima às 18:00" (+ falha da última rodada, se houver)
+const horaCurta = iso => new Date(iso).toLocaleString('pt-BR', { hour: '2-digit', minute: '2-digit', ...(new Date(iso).toDateString() !== new Date().toDateString() ? { day: '2-digit', month: '2-digit' } : {}) });
+function agendaSupTxt() {
+  const D = SUP.dados; if (!D) return '';
+  const h = String(D.horas).replace('.', ',');
+  return `leitura automática a cada ${h} h${D.inicio ? ` a partir das ${D.inicio}` : ''}${D.rodada ? ` · última ${haQuanto(D.rodada)}` : ''}${D.proxima ? ` · ${D.proximaMotivo === 'nova tentativa' ? 'nova tentativa' : 'próxima'} às ${horaCurta(D.proxima)}` : ''}`;
+}
+const falhaSupHtml = () => { const f = SUP.dados && SUP.dados.falha; return f ? `<p class="inst-alerta">${IC('alerta')} A última leitura automática falhou (${horaCurta(f.quando)}, tentativa ${f.tentativa} de ${f.de}): ${esc(f.erro)}.</p>` : ''; };
 async function renderSuprimentosResumo() {
   const el = $('#mod-receb');
   el.innerHTML = abasReceb('suprimentos') + '<div class="panel">Carregando...</div>';
@@ -257,8 +265,9 @@ async function renderSuprimentosResumo() {
   el.innerHTML = abasReceb('suprimentos') + `
     <div class="panel">
       <div class="head-row"><h2>${TX('suprimentos.titulo')}</h2><div class="filters" style="margin:0">
-        <small class="muted">${SUP.dados && SUP.dados.rodada ? `leitura automática a cada ${SUP.dados.horas} h · última ${haQuanto(SUP.dados.rodada)}` : ''}</small>
+        <small class="muted">${agendaSupTxt()}</small>
         <button class="btn ghost small" id="srLer">${IC('caixa')}Ler todas agora</button></div></div>
+      ${falhaSupHtml()}
       <div class="stats">
         ${statHtml(`${lidas.length}<small>/${imps.length}</small>`, 'impressoras com leitura', 'check', 'ok')}
         ${statHtml(comAl.length, `com algum item em ${LIMITE_SUP}% ou menos`, 'caixa', comAl.length ? 'warn' : '')}

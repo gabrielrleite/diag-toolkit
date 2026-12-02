@@ -25,7 +25,8 @@ function campoCfg(it) {
   let campo;
   if (it.tipo === 'bool') campo = `<label class="cfg-bool"><input type="checkbox" id="${id}" ${v ? 'checked' : ''}><span>${esc(it.rotulo)}</span></label>`;
   else {
-    const inp = it.tipo === 'int' || it.tipo === 'num'
+    const inp = it.tipo === 'hora' ? `<input id="${id}" type="time" value="${esc(v)}">`
+      : it.tipo === 'int' || it.tipo === 'num'
       ? `<input id="${id}" type="number" inputmode="decimal" min="${it.min}" max="${it.max}" step="${it.tipo === 'num' ? 'any' : 1}" value="${esc(String(v))}">`
       : `<input id="${id}" type="${it.tipo === 'url' ? 'url' : 'text'}" value="${esc(it.tipo === 'lista' ? v.join(', ') : String(v))}" maxlength="500"${it.tipo === 'url' ? ' class="cfg-url" placeholder="https://…"' : ''}>`;
     campo = `<label class="cfg-rot" for="${id}">${esc(it.rotulo)}</label><div class="cfg-in">${inp}${it.un ? `<span class="cfg-un">${esc(it.un)}</span>` : ''}</div>`;
