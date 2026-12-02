@@ -13,7 +13,7 @@ const AUD_ACAO_TXT = {
   local_cadastrado: 'Local cadastrado', local_alterado: 'Local alterado', local_removido: 'Local removido', local_posicao: 'Posição do local', local_cadastrado_pelo_selb: 'Local cadastrado pelo SELB', locais_unificados: 'Locais unificados', locais_categorias: 'Categorias de locais', locais_categorizados: 'Locais categorizados', locais_padroes: 'Endereço padrão',
   selb_cadastrado: 'SELB cadastrado/alterado', selb_cadastro_removido: 'SELB removido', codigos_modelo: 'Códigos por modelo',
   estoque_item_criado: 'Item de estoque criado', estoque_item_alterado: 'Item de estoque alterado', estoque_item_removido: 'Item de estoque removido',
-  suprimento_trocado: 'Troca de tinta/toner', suprimentos_teste: 'Teste de leitura', suprimentos_rodada_falhou: 'Leitura automática falhou', monitor_intensivo: 'Monitoramento intensivo iniciado', monitor_intensivo_fim: 'Monitoramento intensivo encerrado',
+  impressora_caiu: 'Impressora caiu', impressora_voltou: 'Impressora voltou', suprimento_trocado: 'Troca de tinta/toner', suprimentos_teste: 'Teste de leitura', suprimentos_rodada_falhou: 'Leitura automática falhou', monitor_intensivo: 'Monitoramento intensivo iniciado', monitor_intensivo_fim: 'Monitoramento intensivo encerrado',
   alerta_queda: 'Alerta: impressora caiu', alerta_retorno: 'Alerta: impressora voltou', alerta_suprimento: 'Alerta: suprimento baixo', alerta_troca_antecipada: 'Alerta: troca antecipada',
   treino_config: 'Treinamento do OCR', treino_apagado: 'Exemplo de treino apagado', treino_exportado: 'Treino exportado', treino_regra_esquecida: 'Regra do OCR esquecida',
 };
@@ -61,7 +61,7 @@ async function buscarAuditoria(mais = false) {
   $('#audN').textContent = `${AUD.total} registro(s)`;
   box.innerHTML = !AUD.regs.length ? vazioHtml('escudo', 'Nenhum registro no período', 'Mude o período ou os filtros.') : `<div class="tablewrap"><table class="aud-tab"><thead><tr><th class="nosort">Quando</th><th class="nosort">Usuário</th><th class="nosort">Ação</th><th class="nosort">Detalhes</th><th class="nosort">IP</th></tr></thead><tbody>
     ${AUD.regs.map(r => `<tr${/falhou|recusad/.test(r.acao) ? ' class="aud-ruim"' : ''}><td class="t">${new Date(r.quando).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'medium' })}</td>
-      <td>${r.usuario ? `<b>${esc(r.usuario)}</b>` : '<span class="muted">—</span>'}</td><td>${esc(acaoTxt(r.acao))}<br><small class="muted mono">${esc(r.acao)}</small></td>
+      <td>${r.usuario ? `<b>${esc(r.usuario)}</b>` : r.sistema ? '<span class="badge" title="Evento automático do servidor">sistema</span>' : '<span class="muted">—</span>'}</td><td>${esc(acaoTxt(r.acao))}<br><small class="muted mono">${esc(r.acao)}</small></td>
       <td class="aud-det">${detalhesAud(r)}</td><td class="mono"><small>${esc(r.ip || '')}</small></td></tr>`).join('')}</tbody></table></div>
     ${AUD.regs.length < AUD.total ? `<div class="dlg-actions"><button class="btn ghost" id="audMais">Mostrar mais (${AUD.total - AUD.regs.length} restantes)</button></div>` : ''}`;
   if ($('#audMais')) $('#audMais').onclick = () => buscarAuditoria(true);
