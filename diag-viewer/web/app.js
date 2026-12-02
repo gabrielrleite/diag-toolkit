@@ -714,12 +714,25 @@ function salvarToken(t, lembrar = true) {
   try { if (lembrar && srv.token) localStorage.setItem('diagReadToken', srv.token); else localStorage.removeItem('diagReadToken'); } catch { /* sem storage */ }
   if (typeof offTokenSalvo === 'function') offTokenSalvo();
 }
-// campo do token com "lembrar neste aparelho" (marcado por padrão)
-const campoTokenHtml = (id, recusado) => `<div class="filters"><input id="${id}" type="password" placeholder="token de leitura" style="min-width:240px" autocomplete="current-password">
+// servidor com usuários (login e senha) em vez do token único: guardado para já desenhar certo ao abrir
+try { srv.usuarios = localStorage.getItem('diagModoUsuarios') === '1'; } catch { srv.usuarios = false; }
+// campo do token (ou usuário e senha, com usuários) com "lembrar neste aparelho" (marcado por padrão)
+const campoTokenHtml = (id, recusado) => srv.usuarios ? `<div class="filters login-campos"><input id="${id}Login" placeholder="usuário" autocomplete="username" autocapitalize="none" spellcheck="false">
+  <input id="${id}" type="password" placeholder="senha" autocomplete="current-password">
+  <label class="chk"><input type="checkbox" id="${id}Lembrar" checked> lembrar neste aparelho</label>
+  <button class="btn small" id="${id}Ok">Entrar</button><span class="badge bad" id="${id}Msg" hidden></span></div>` : `<div class="filters"><input id="${id}" type="password" placeholder="token de leitura" style="min-width:240px" autocomplete="current-password">
   <label class="chk"><input type="checkbox" id="${id}Lembrar" checked> lembrar neste aparelho</label>
   <button class="btn small" id="${id}Ok">Entrar</button>${recusado ? '<span class="badge bad">token recusado</span>' : ''}</div>`;
 function ligarCampoToken(id, depois) {
-  const go = () => { salvarToken($('#' + id).value, $('#' + id + 'Lembrar').checked); depois(); };
+  const go = async () => {
+    if (srv.usuarios && $('#' + id + 'Login')) {
+      const r = await entrarComSenha($('#' + id + 'Login').value, $('#' + id).value, $('#' + id + 'Lembrar').checked);
+      const m = $('#' + id + 'Msg');
+      if (r.erro) { if (m) { m.hidden = false; m.textContent = r.erro; } return; }
+      return depois();
+    }
+    salvarToken($('#' + id).value, $('#' + id + 'Lembrar').checked); depois();
+  };
   $('#' + id + 'Ok').addEventListener('click', go);
   $('#' + id).addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
 }
@@ -767,7 +780,15 @@ async function viaApp(url, opts) {
   });
 }
 // com offline.js carregado, as impressoras funcionam sem o servidor (cópia guardada + fila de alterações)
-async function api(path, opts = {}) { return typeof apiOffline === 'function' ? apiOffline(path, opts) : apiRede(path, opts); }
+async function api(path, opts = {}) {
+  const r = await (typeof apiOffline === 'function' ? apiOffline(path, opts) : apiRede(path, opts));
+  // sessão vencida ou sem login (servidor com usuários): pede usuário e senha por cima da tela
+  if (r && r.status === 401 && typeof pedirLogin === 'function' && !/^api\/(sessao|info)/.test(path)) {
+    const j = await r.clone().json().catch(() => ({}));
+    if (j.login) pedirLogin();
+  }
+  return r;
+}
 
 async function loadServerList() {
   const box = $('#server');

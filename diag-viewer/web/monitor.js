@@ -17,7 +17,9 @@ const SUP = { dados: null };
 // ---------------------------------------------------------------- suprimentos: barras nas cores reais
 const SUP_NOME = { preto: 'Preto', azul: 'Azul', magenta: 'Magenta', amarelo: 'Amarelo', caixa: 'Caixa' };
 const SUP_ALERTA = ['baixo', 'vazio'];
-const LIMITE_SUP = 25;
+// limites de alerta (Configurações); atualizados a cada leitura dos suprimentos
+let LIMITE_SUP = 25, LIMITE_VAZIO = 5;
+const pegarLimites = d => { if (d && d.limites) { LIMITE_SUP = d.limites.baixo; LIMITE_VAZIO = d.limites.vazio; } };
 // caixa de manutenção: o nível é a vida útil (100% = nova, 0% = trocar)
 function valorSup(i) {
   if (i.pct != null) return i.item === 'caixa' ? `${i.pct}% de vida útil` : `${i.pct}%`;
@@ -74,7 +76,7 @@ const supDe = selb => SUP.dados && SUP.dados.selbs[RecebOCR.chaveSelb(selb)];
 const alertasSup = s => s && s.ok ? s.itens.filter(i => i.item !== 'outro' && SUP_ALERTA.includes(i.estado)) : [];
 async function lerSuprimentosAgora(selb = '') {
   const r = await api('api/suprimentos/ler', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ selb }) }).catch(() => null);
-  if (r && r.ok) SUP.dados = await r.json();
+  if (r && r.ok) { SUP.dados = await r.json(); pegarLimites(SUP.dados); }
 }
 
 const haQuanto = iso => {
@@ -118,7 +120,7 @@ async function atualizarMonitor(verificarAgora = false) {
   MON.dados = await r.json();
   MON.porIp = new Map(MON.dados.impressoras.map(i => [i.ip, i]));
   const rs = await api('api/suprimentos').catch(() => null);
-  if (rs && rs.ok) SUP.dados = await rs.json();
+  if (rs && rs.ok) { SUP.dados = await rs.json(); pegarLimites(SUP.dados); }
   desenharMonitor();
 }
 async function pausar(alvo, horas) {
@@ -230,6 +232,14 @@ function cartaoSup(i) {
     ${s ? `<small class="muted sr-lido">lido ${haQuanto(s.lidoEm)}</small>` : ''}
   </article>`;
 }
+// "a cada 6 h a partir das 12:00 · última há 2 h · próxima às 18:00" (+ falha da última rodada, se houver)
+const horaCurta = iso => new Date(iso).toLocaleString('pt-BR', { hour: '2-digit', minute: '2-digit', ...(new Date(iso).toDateString() !== new Date().toDateString() ? { day: '2-digit', month: '2-digit' } : {}) });
+function agendaSupTxt() {
+  const D = SUP.dados; if (!D) return '';
+  const h = String(D.horas).replace('.', ',');
+  return `leitura automática a cada ${h} h${D.inicio ? ` a partir das ${D.inicio}` : ''}${D.rodada ? ` · última ${haQuanto(D.rodada)}` : ''}${D.proxima ? ` · ${D.proximaMotivo === 'nova tentativa' ? 'nova tentativa' : 'próxima'} às ${horaCurta(D.proxima)}` : ''}`;
+}
+const falhaSupHtml = () => { const f = SUP.dados && SUP.dados.falha; return f ? `<p class="inst-alerta">${IC('alerta')} A última leitura automática falhou (${horaCurta(f.quando)}, tentativa ${f.tentativa} de ${f.de}): ${esc(f.erro)}.</p>` : ''; };
 async function renderSuprimentosResumo() {
   const el = $('#mod-receb');
   el.innerHTML = abasReceb('suprimentos') + '<div class="panel">Carregando...</div>';
@@ -255,12 +265,13 @@ async function renderSuprimentosResumo() {
   el.innerHTML = abasReceb('suprimentos') + `
     <div class="panel">
       <div class="head-row"><h2>${TX('suprimentos.titulo')}</h2><div class="filters" style="margin:0">
-        <small class="muted">${SUP.dados && SUP.dados.rodada ? `leitura automática a cada ${SUP.dados.horas} h · última ${haQuanto(SUP.dados.rodada)}` : ''}</small>
+        <small class="muted">${agendaSupTxt()}</small>
         <button class="btn ghost small" id="srLer">${IC('caixa')}Ler todas agora</button></div></div>
+      ${falhaSupHtml()}
       <div class="stats">
         ${statHtml(`${lidas.length}<small>/${imps.length}</small>`, 'impressoras com leitura', 'check', 'ok')}
         ${statHtml(comAl.length, `com algum item em ${LIMITE_SUP}% ou menos`, 'caixa', comAl.length ? 'warn' : '')}
-        ${statHtml(trocar.length, 'com item para trocar (5% ou menos)', 'alerta', trocar.length ? 'bad' : '')}
+        ${statHtml(trocar.length, `com item para trocar (${LIMITE_VAZIO}% ou menos)`, 'alerta', trocar.length ? 'bad' : '')}
         ${statHtml(semLeitura.length, 'sem leitura', 'relogio', '')}
       </div>
       ${compras.length ? `<h3 class="sr-h3">${TX('suprimentos.compras')}</h3>
@@ -268,7 +279,7 @@ async function renderSuprimentosResumo() {
       ${compras.map(g => `<tr><td class="mono"><b>${esc(g.cod || '—')}</b>${g.cod ? '' : ` <small class="muted">sem código — preencha em <a href="#receb/codigos">Códigos por modelo</a></small>`}</td>
         <td><span class="sr-item"><span class="it-bola it-${g.item}">${g.item === 'caixa' ? IC('caixa') : ''}</span><span>${esc(SUP_NOME[g.item])}<br><small class="muted">${esc(g.modelo)}</small></span></span></td>
         <td>${g.selbs.map(x => `<a href="#receb/impressoras~${encodeURIComponent(x)}">${esc(x)}</a>`).join(', ')}</td>
-        <td class="t"><b>${g.selbs.length}</b>${g.trocar ? ` <span class="badge bad" title="com 5% ou menos">${g.trocar} trocar</span>` : ''}</td>
+        <td class="t"><b>${g.selbs.length}</b>${g.trocar ? ` <span class="badge bad" title="com ${LIMITE_VAZIO}% ou menos">${g.trocar} trocar</span>` : ''}</td>
         <td class="t">${(() => { const e = g.cod && estoqueDoCodigo(g.cod); return !e ? `<a class="muted" href="#receb/estoque" title="Não está no estoque">—</a>` : `<a href="#receb/estoque" class="badge ${e.qtd >= g.selbs.length ? 'ok' : e.qtd ? 'warn' : 'bad'}" title="${esc(e.guardado || '')}">${e.qtd}</a>`; })()}</td></tr>`).join('')}
       </tbody></table></div>` : ''}
     </div>
@@ -466,9 +477,9 @@ async function renderImpressoras(arg = '') {
     </div>
     <div class="panel" data-recolher="imp-alertas">
       <div class="head-row"><h2>${TX('impressoras.alertas')}</h2><div class="filters" style="margin:0">
-        ${AL.webhook ? '<span class="badge ok">envio por webhook ativo</span>' : '<span class="badge" title="Defina ALERTA_WEBHOOK na stack para receber os alertas no Teams, Google Chat, Discord ou ntfy">sem envio externo</span>'}
+        ${AL.webhook ? '<span class="badge ok">envio por webhook ativo</span>' : '<a class="badge" href="#config" title="Configure o webhook em Configurações › Envio dos alertas para receber no Teams, Google Chat, Discord ou ntfy">sem envio externo — configurar</a>'}
         ${AL.webhook ? `<button class="btn ghost small" id="impAlertaTeste">${IC('raio')}Enviar alerta de teste</button>` : ''}</div></div>
-      <p class="muted">Gerado quando tinta/toner ou a vida útil da caixa de manutenção chega a ${LIMITE_SUP}% (e de novo ao chegar a 5%), e quando uma impressora cai ou volta.</p>
+      <p class="muted">Gerado quando tinta/toner ou a vida útil da caixa de manutenção chega a ${LIMITE_SUP}% (e de novo ao chegar a ${LIMITE_VAZIO}%), e quando uma impressora cai ou volta.</p>
       ${!AL.alertas.length ? vazioHtml('check', 'Nenhum alerta nos últimos 30 dias', '') : `
       <div class="tablewrap"><table class="clickable"><thead><tr><th class="nosort">Quando</th><th class="nosort">Alerta</th><th class="nosort">Enviado</th></tr></thead><tbody>
       ${AL.alertas.slice(0, 200).map(a => `<tr data-imp="${esc(String(a.selb || '').split(', ')[0])}"><td class="t">${dataHora(a.quando)}</td><td>${esc(a.texto)}</td>

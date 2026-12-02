@@ -44,19 +44,152 @@ const DATA = process.env.DATA_DIR || path.join(__dirname, 'data');
 const WEB = path.join(__dirname, 'web');
 const UPLOAD_TOKEN = process.env.UPLOAD_TOKEN || '';
 const READ_TOKEN = process.env.READ_TOKEN || '';
-const MAX_BYTES = (+process.env.MAX_MB || 500) * 1048576;
 const OCR_URL = (process.env.OCR_URL || '').replace(/\/$/, ''); // serviço diag-ocr (ex.: http://ocr:8000)
-const MONITOR_MIN = Math.max(1, +process.env.MONITOR_MIN || 5); // intervalo do ping das impressoras (minutos)
-// alertas (queda/retorno de impressora, suprimento abaixo de 25%) enviados por POST JSON a este endereço:
-// Teams/Google Chat/Slack (campo "text"), Discord ("content") ou ntfy. Vazio = só na tela.
-const ALERTA_WEBHOOK = (process.env.ALERTA_WEBHOOK || '').trim();
 const DIR = path.join(DATA, 'coletas');
 const ID_RE = /^\d{8}T\d{6}Z-[0-9a-f]{6}$/;
 const AID_RE = /^[0-9a-f]{12}$/;
-const ANX_MAX = (+process.env.ANEXO_MAX_MB || 25) * 1048576;
 const ANX_TYPES = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif', 'application/pdf': '.pdf' };
 
 fs.mkdirSync(DIR, { recursive: true });
+
+// ------------------------------------------------------------------ configurações (interface > variável da stack > padrão)
+// Gravadas em DATA_DIR/config.json pela página Configurações; valem na hora (sem reiniciar). A variável de ambiente da
+// stack continua valendo enquanto o valor não for alterado pela interface ("Restaurar" volta a ela).
+const CONFIG_FILE = path.join(DATA, 'config.json');
+const CFG_DEF = [
+  // impressoras
+  { k: 'monitorMin', env: 'MONITOR_MIN', tipo: 'int', min: 1, max: 240, padrao: 5, grupo: 'impressoras', un: 'min', rotulo: 'Verificar se as impressoras estão online a cada', ajuda: 'Ping de 28 bytes por impressora; se falhar, confirma pelas portas de impressão.' },
+  { k: 'monitorDias', env: 'MONITOR_DIAS', tipo: 'int', min: 1, max: 365, padrao: 30, grupo: 'impressoras', un: 'dias', rotulo: 'Guardar o histórico de online/fora do ar por' },
+  { k: 'suprHoras', env: 'SUPRIMENTOS_HORAS', tipo: 'num', min: 0.25, max: 72, padrao: 6, grupo: 'impressoras', un: 'h', rotulo: 'Ler tinta, toner e caixa (SNMP) a cada', ajuda: 'Use decimais para menos de 1 hora (0,5 = 30 min). Para algumas impressoras com mais frequência, use o Monitoramento intensivo.' },
+  { k: 'suprInicio', env: 'SUPRIMENTOS_INICIO', tipo: 'hora', padrao: '', grupo: 'impressoras', rotulo: 'Começar as leituras de tinta/toner às', ajuda: 'Ex.: 12:00 com intervalo de 6 h = 12h, 18h, 0h e 6h, todo dia. Vazio = conta a partir da última leitura.' },
+  { k: 'suprRetentarMin', tipo: 'int', min: 1, max: 240, padrao: 15, grupo: 'impressoras', un: 'min', rotulo: 'Se a leitura falhar por problema do servidor, tentar de novo em', ajuda: 'Falha = erro interno, disco, ou nenhuma impressora respondeu (rede do servidor). Impressora desligada não conta.' },
+  { k: 'suprTentativas', tipo: 'int', min: 0, max: 10, padrao: 3, grupo: 'impressoras', un: 'vezes', rotulo: '… no máximo', ajuda: 'Depois, volta ao horário normal. 0 = não repete.' },
+  { k: 'fuso', env: 'TZ', tipo: 'fuso', max: 60, padrao: 'America/Sao_Paulo', grupo: 'impressoras', rotulo: 'Fuso horário dos horários', ajuda: 'Ex.: America/Sao_Paulo, America/Manaus, America/Recife.' },
+  { k: 'suprDias', env: 'SUPRIMENTOS_DIAS', tipo: 'int', min: 30, max: 1825, padrao: 365, grupo: 'impressoras', un: 'dias', rotulo: 'Guardar o histórico dos níveis por' },
+  { k: 'snmpComunidade', env: 'SNMP_COMUNIDADE', tipo: 'texto', max: 64, padrao: 'public', grupo: 'impressoras', rotulo: 'Comunidade SNMP padrão', ajuda: 'Vale para os SELBs sem comunidade própria no cadastro.' },
+  { k: 'snmpPorta', env: 'SNMP_PORTA', tipo: 'int', min: 1, max: 65535, padrao: 161, grupo: 'impressoras', rotulo: 'Porta SNMP' },
+  // limites
+  { k: 'limiteBaixo', tipo: 'int', min: 1, max: 90, padrao: 25, grupo: 'limites', un: '%', rotulo: 'Suprimento baixo (alerta) em', ajuda: 'Tinta, toner e vida útil da caixa de manutenção.' },
+  { k: 'limiteVazio', tipo: 'int', min: 0, max: 50, padrao: 5, grupo: 'limites', un: '%', rotulo: 'Trocar (vazio) em', ajuda: 'Precisa ser menor que o de suprimento baixo.' },
+  { k: 'trocaAlertaPct', env: 'TROCA_ALERTA_PCT', tipo: 'int', min: 0, max: 99, padrao: 10, grupo: 'limites', un: '%', rotulo: 'Troca antecipada: tinta/toner trocado com mais de', ajuda: '0 desliga o alerta de troca antecipada.' },
+  { k: 'trocaSalto', tipo: 'int', min: 5, max: 100, padrao: 25, grupo: 'limites', un: 'pontos', rotulo: 'Detectar troca quando o nível sobe pelo menos' },
+  { k: 'trocaMin', tipo: 'int', min: 10, max: 100, padrao: 50, grupo: 'limites', un: '%', rotulo: '… e vai a pelo menos' },
+  // alertas
+  { k: 'alertaWebhook', env: 'ALERTA_WEBHOOK', tipo: 'url', max: 500, padrao: '', grupo: 'alertas', rotulo: 'Webhook dos alertas', ajuda: 'Teams (Workflows), Google Chat, Discord, Slack ou ntfy.sh. Vazio = alertas só na tela.' },
+  { k: 'alertaQueda', tipo: 'bool', padrao: true, grupo: 'alertas', rotulo: 'Enviar quando uma impressora cai ou volta' },
+  { k: 'alertaSuprimento', tipo: 'bool', padrao: true, grupo: 'alertas', rotulo: 'Enviar suprimento baixo / para trocar' },
+  { k: 'alertaTroca', tipo: 'bool', padrao: true, grupo: 'alertas', rotulo: 'Enviar troca antecipada' },
+  // monitoramento intensivo
+  { k: 'intMinutos', tipo: 'lista', min: 1, max: 1440, padrao: [5, 10, 15, 30, 60], grupo: 'intensivo', un: 'min', rotulo: 'Intervalos oferecidos', ajuda: 'Separados por vírgula (ex.: 5, 10, 15, 30, 60).' },
+  { k: 'intMaxDias', tipo: 'int', min: 1, max: 365, padrao: 31, grupo: 'intensivo', un: 'dias', rotulo: 'Prazo máximo' },
+  // mapa e endereços
+  { k: 'geocodificar', env: 'GEOCODIFICAR', tipo: 'bool', padrao: true, grupo: 'mapa', rotulo: 'Procurar a posição dos locais pelo endereço (OpenStreetMap)' },
+  { k: 'geocoderUrl', env: 'GEOCODER_URL', tipo: 'url', max: 300, padrao: 'https://nominatim.openstreetmap.org/search', grupo: 'mapa', rotulo: 'Serviço de busca de endereços (Nominatim)' },
+  { k: 'cepUrl', env: 'CEP_URL', tipo: 'url', max: 300, padrao: 'https://viacep.com.br/ws/{cep}/json/', grupo: 'mapa', marcas: ['{cep}'], rotulo: 'Serviço de CEP', ajuda: 'Use {cep} no lugar do número.' },
+  { k: 'mapaRuasUrl', env: 'MAPA_RUAS_URL', tipo: 'url', max: 300, padrao: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', grupo: 'mapa', marcas: ['{z}', '{x}', '{y}'], rotulo: 'Imagens das ruas do mapa', ajuda: 'Use {z}, {x} e {y}.' },
+  // envios
+  { k: 'maxMb', env: 'MAX_MB', tipo: 'int', min: 1, max: 4096, padrao: 500, grupo: 'envios', un: 'MB', rotulo: 'Tamanho máximo de uma coleta enviada pelos PCs' },
+  { k: 'anexoMaxMb', env: 'ANEXO_MAX_MB', tipo: 'int', min: 1, max: 500, padrao: 25, grupo: 'envios', un: 'MB', rotulo: 'Tamanho máximo de cada anexo ou foto' },
+];
+let cfgSalvo = {};
+try { cfgSalvo = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')) || {}; } catch { /* primeira vez */ }
+// valor da stack (variável de ambiente) já convertido; undefined = não definida
+function cfgEnv(d) {
+  const v = d.env ? process.env[d.env] : undefined;
+  if (v === undefined || v === '') return undefined;
+  try { return cfgValidar(d, d.tipo === 'bool' ? v !== '0' && v !== 'false' : v); } catch { return undefined; }
+}
+// converte e confere um valor; erro com mensagem para a tela
+function cfgValidar(d, v) {
+  if (d.tipo === 'bool') return v === true || v === 'true' || v === 1 || v === '1';
+  if (d.tipo === 'int' || d.tipo === 'num') {
+    const n = typeof v === 'string' ? +v.replace(',', '.') : +v;
+    if (!Number.isFinite(n) || (d.tipo === 'int' && !Number.isInteger(n))) throw new Error(`${d.rotulo}: número inválido.`);
+    if (n < d.min || n > d.max) throw new Error(`${d.rotulo}: use de ${String(d.min).replace('.', ',')} a ${d.max}${d.un ? ' ' + d.un : ''}.`);
+    return n;
+  }
+  if (d.tipo === 'lista') {
+    const l = [...new Set((Array.isArray(v) ? v : String(v).split(/[,;\s]+/)).filter(x => x !== '').map(Number))].sort((a, b) => a - b);
+    if (!l.length || l.length > 12 || l.some(n => !Number.isInteger(n) || n < d.min || n > d.max)) throw new Error(`${d.rotulo}: de 1 a 12 números inteiros, de ${d.min} a ${d.max}.`);
+    return l;
+  }
+  if (d.tipo === 'hora') {
+    const h = String(v ?? '').trim();
+    if (h && !/^([01]\d|2[0-3]):[0-5]\d$/.test(h)) throw new Error(`${d.rotulo}: use HH:MM (ex.: 12:00).`);
+    return h;
+  }
+  const t = String(v ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, d.max);
+  if (d.tipo === 'fuso') { try { new Intl.DateTimeFormat('pt-BR', { timeZone: t }); } catch { throw new Error(`${d.rotulo}: fuso desconhecido (ex.: America/Sao_Paulo).`); } }
+  if (d.tipo === 'url' && t) {
+    let u; try { u = new URL(t.replace(/\{[a-z]+\}/g, '0')); } catch { throw new Error(`${d.rotulo}: endereço inválido.`); }
+    if (!/^https?:$/.test(u.protocol)) throw new Error(`${d.rotulo}: use http:// ou https://.`);
+    for (const m of d.marcas || []) if (!t.includes(m)) throw new Error(`${d.rotulo}: falta ${m} no endereço.`);
+  }
+  if (d.tipo === 'texto' && !t) throw new Error(`${d.rotulo}: não pode ficar vazio.`);
+  return t;
+}
+function cfgValor(d) {
+  if (Object.prototype.hasOwnProperty.call(cfgSalvo, d.k)) { try { return cfgValidar(d, cfgSalvo[d.k]); } catch { /* inválido no arquivo: ignora */ } }
+  const e = cfgEnv(d);
+  return e !== undefined ? e : d.padrao;
+}
+const CFG = {};
+// variáveis usadas pelo resto do servidor (atualizadas a cada mudança)
+let MAX_BYTES, ANX_MAX, MONITOR_MIN, MONITOR_DIAS, ALERTA_WEBHOOK, SUPR_HORAS, SUPR_DIAS, SNMP_COMUNIDADE, SNMP_PORTA, TROCA_ALERTA_PCT, TROCA_SALTO, TROCA_MIN,
+  INT_MINUTOS, INT_MAX_DIAS, GEOCODIFICAR, GEOCODER_URL, CEP_URL, MAPA_RUAS_URL;
+function aplicarConfig() {
+  for (const d of CFG_DEF) CFG[d.k] = cfgValor(d);
+  if (CFG.limiteVazio >= CFG.limiteBaixo) CFG.limiteVazio = Math.max(0, CFG.limiteBaixo - 1);
+  MAX_BYTES = CFG.maxMb * 1048576; ANX_MAX = CFG.anexoMaxMb * 1048576;
+  MONITOR_MIN = CFG.monitorMin; MONITOR_DIAS = CFG.monitorDias; ALERTA_WEBHOOK = CFG.alertaWebhook;
+  SUPR_HORAS = CFG.suprHoras; SUPR_DIAS = CFG.suprDias; SNMP_COMUNIDADE = CFG.snmpComunidade; SNMP_PORTA = CFG.snmpPorta;
+  TROCA_ALERTA_PCT = CFG.trocaAlertaPct; TROCA_SALTO = CFG.trocaSalto; TROCA_MIN = CFG.trocaMin;
+  INT_MINUTOS = CFG.intMinutos; INT_MAX_DIAS = CFG.intMaxDias;
+  GEOCODIFICAR = CFG.geocodificar; GEOCODER_URL = CFG.geocoderUrl; CEP_URL = CFG.cepUrl; MAPA_RUAS_URL = CFG.mapaRuasUrl;
+  require('./snmp').definirLimites(CFG.limiteBaixo, CFG.limiteVazio);
+}
+aplicarConfig();
+// tarefas periódicas com intervalo configurável: o próximo disparo usa o valor atual; reagendar() aplica na hora
+const ciclos = {};
+function ciclo(nome, msFn, fn) {
+  const c = ciclos[nome] = ciclos[nome] || {};
+  clearTimeout(c.t); Object.assign(c, { msFn, fn });
+  c.t = setTimeout(async () => { try { await fn(); } catch (e) { console.error(nome + ':', e.message); } ciclo(nome, msFn, fn); }, Math.max(5000, msFn()));
+  c.t.unref();
+}
+const reagendar = nome => { const c = ciclos[nome]; if (c) ciclo(nome, c.msFn, c.fn); };
+const temCfg = k => Object.prototype.hasOwnProperty.call(cfgSalvo, k);
+function configPayload() {
+  return {
+    itens: CFG_DEF.map(d => { const st = cfgEnv(d); return { k: d.k, tipo: d.tipo, min: d.min, max: d.max, un: d.un || '', grupo: d.grupo, rotulo: d.rotulo, ajuda: d.ajuda || '',
+      padrao: d.padrao, valor: CFG[d.k], env: d.env || '', stack: st === undefined ? null : st, origem: temCfg(d.k) ? 'interface' : st !== undefined ? 'stack' : 'padrao' }; }),
+    sistema: { porta: PORT, dados: DATA, envioAtivo: !!UPLOAD_TOKEN, leituraProtegida: !!READ_TOKEN, ocr: OCR_URL || '', apk: APP_APK_URL },
+  };
+}
+// GET: valores, padrões e origem; PUT {valores: {chave: valor}, restaurar: [chave]}
+async function configRoute(req, res, url) {
+  if (!canRead(req, url)) { req.resume(); return json(res, 401, { erro: 'Token de leitura necessário.' }); }
+  if (req.method === 'GET') { req.resume(); return json(res, 200, configPayload()); }
+  if (req.method !== 'PUT') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
+  let b; try { b = await readJsonBody(req, 20000); } catch { return json(res, 400, { erro: 'Dados inválidos.' }); }
+  const novo = { ...cfgSalvo }, mudou = [];
+  try {
+    for (const k of Array.isArray(b.restaurar) ? b.restaurar : []) if (CFG_DEF.some(d => d.k === k) && temCfg(k)) { delete novo[k]; mudou.push(k); }
+    for (const [k, v] of Object.entries(b.valores && typeof b.valores === 'object' ? b.valores : {})) {
+      const d = CFG_DEF.find(x => x.k === k);
+      if (!d) continue;
+      novo[k] = cfgValidar(d, v); mudou.push(k);
+    }
+    // conferências entre campos (com o valor efetivo de cada um)
+    const ef = k => Object.prototype.hasOwnProperty.call(novo, k) ? novo[k] : (cfgEnv(CFG_DEF.find(d => d.k === k)) ?? CFG_DEF.find(d => d.k === k).padrao);
+    if (ef('limiteVazio') >= ef('limiteBaixo')) throw new Error('"Trocar (vazio)" precisa ser menor que "Suprimento baixo".');
+  } catch (e) { return json(res, 400, { erro: e.message }); }
+  await writeJsonAtomic(CONFIG_FILE, novo);
+  cfgSalvo = novo; aplicarConfig();
+  reagendar('monitor'); reagendarSup();
+  await audit({ acao: 'configuracoes', mudou: [...new Set(mudou)], ip: ipOf(req) });
+  return json(res, 200, configPayload());
+}
 
 const SEC = {
   // wasm-unsafe-eval: o OCR (Tesseract) roda em WebAssembly no navegador
@@ -85,11 +218,151 @@ function hdr(req, name, max = 200) {
   try { v = decodeURIComponent(v); } catch { /* mantem bruto */ }
   return v.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, max);
 }
+// quem fez: o usuário da sessão do pedido (AsyncLocalStorage) entra em cada linha da auditoria
+const { AsyncLocalStorage } = require('async_hooks');
+const quem = new AsyncLocalStorage();
+const AUDIT_FILE = path.join(DATA, 'audit.log');
 async function audit(ev) {
-  const line = JSON.stringify({ quando: new Date().toISOString(), ...ev }) + '\n';
-  await fsp.appendFile(path.join(DATA, 'audit.log'), line).catch(e => console.error('audit:', e.message));
+  const u = quem.getStore();
+  const line = JSON.stringify({ quando: new Date().toISOString(), ...(u && u.login ? { usuario: u.login } : {}), ...ev }) + '\n';
+  await withLock('audit', () => fsp.appendFile(AUDIT_FILE, line)).catch(e => console.error('audit:', e.message));
 }
-function canRead(req, url) { return !READ_TOKEN || safeEq(tokenOf(req, url), READ_TOKEN); }
+// ---- arquivo: o que passa do prazo vai para DATA_DIR/arquivo/<tipo>/<tipo>-AAAA-MM.jsonl.gz (não é apagado)
+const arquivo = require('./arquivo');
+const ARQ = arquivo.criar(DATA, (k, fn) => withLock(k, fn));
+const arquivar = (tipo, lista, data) => lista && lista.length ? ARQ.itens(tipo, lista, data).catch(e => console.error('arquivo ' + tipo + ':', e.message)) : null;
+// auditoria: audit.log fica só com o mês corrente; os meses anteriores vão para o arquivo
+async function rotacionarAuditoria() {
+  await withLock('audit', async () => {
+    const t = await fsp.readFile(AUDIT_FILE, 'utf8').catch(() => '');
+    if (!t) return;
+    const mesAtual = new Date().toISOString().slice(0, 7), fica = [], por = new Map();
+    for (const l of t.split('\n')) {
+      if (!l) continue;
+      const m = (l.match(/"quando":\s*"(\d{4}-\d{2})/) || [])[1];
+      if (m && m < mesAtual) por.set(m, (por.get(m) || '') + l + '\n'); else fica.push(l);
+    }
+    if (!por.size) return;
+    for (const [m, txt2] of por) await ARQ.linhasTexto('auditoria', m, txt2);
+    const tmp = AUDIT_FILE + '.tmp';
+    await fsp.writeFile(tmp, fica.length ? fica.join('\n') + '\n' : '');
+    await fsp.rename(tmp, AUDIT_FILE);
+    console.log('auditoria: meses arquivados:', [...por.keys()].join(', '));
+  });
+}
+// GET /api/auditoria?de=&ate=&usuario=&acao=&q=&pular=[&formato=csv]: registros do período (mês corrente no
+// audit.log, meses anteriores no arquivo), do mais novo ao mais antigo, 300 por vez; + usuários e ações do período
+async function auditoriaRoute(req, res, url) {
+  req.resume();
+  if (req.method !== 'GET') return json(res, 405, { erro: 'Método não permitido.' });
+  const dia = k => { const v = String(url.searchParams.get(k) || ''); return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : ''; };
+  const de = dia('de') || new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10), ate = dia('ate') || new Date().toISOString().slice(0, 10);
+  const t0 = new Date(de + 'T00:00:00').getTime(), t1 = new Date(ate + 'T23:59:59.999').getTime();
+  const usuario = txt(url.searchParams.get('usuario'), 40).trim(), acao = txt(url.searchParams.get('acao'), 60).trim(), q = normRec(txt(url.searchParams.get('q'), 100));
+  const pular = Math.max(0, +url.searchParams.get('pular') || 0), csv = url.searchParams.get('formato') === 'csv';
+  let regs = [];
+  // meses arquivados do período
+  const mesAtual = new Date().toISOString().slice(0, 7);
+  for (let d = new Date(de.slice(0, 7) + '-01T00:00:00Z'); d.toISOString().slice(0, 7) <= ate.slice(0, 7) && d.toISOString().slice(0, 7) < mesAtual; d.setUTCMonth(d.getUTCMonth() + 1))
+    regs.push(...await ARQ.registros('auditoria', d.toISOString().slice(0, 7)));
+  for (const l of (await fsp.readFile(AUDIT_FILE, 'utf8').catch(() => '')).split('\n')) { if (!l) continue; try { regs.push(JSON.parse(l)); } catch { /* linha incompleta */ } }
+  regs = regs.filter(r => { const t = Date.parse(r.quando); return t >= t0 && t <= t1; });
+  const usuarios = [...new Set(regs.map(r => r.usuario).filter(Boolean))].sort();
+  const acoes = Object.entries(regs.reduce((a, r) => (a[r.acao] = (a[r.acao] || 0) + 1, a), {})).sort((a, b) => b[1] - a[1]);
+  const filtrados = regs.filter(r => (!usuario || (usuario === '-' ? !r.usuario : r.usuario === usuario)) && (!acao || r.acao === acao || (acao.endsWith('*') && String(r.acao).startsWith(acao.slice(0, -1))))
+    && (!q || normRec(JSON.stringify(r)).includes(q))).sort((a, b) => String(b.quando).localeCompare(String(a.quando)));
+  if (csv) {
+    res.writeHead(200, { ...SEC, 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="auditoria-${de}-a-${ate}.csv"`, 'Cache-Control': 'no-store' });
+    return res.end(arquivo.csvDe(filtrados.slice(0, 200000)));
+  }
+  return json(res, 200, { de, ate, total: filtrados.length, registros: filtrados.slice(pular, pular + 300), usuarios, acoes });
+}
+// GET /api/arquivo: lista; /api/arquivo/:tipo/:nome baixa o .jsonl.gz (ou ?formato=csv)
+async function arquivoRoute(req, res, url, tipo, nome) {
+  req.resume();
+  if (req.method !== 'GET') return json(res, 405, { erro: 'Método não permitido.' });
+  if (!tipo) return json(res, 200, { tipos: arquivo.TIPOS, arquivos: await ARQ.lista() });
+  const f = await ARQ.arquivo(tipo, nome);
+  if (!f) return json(res, 404, { erro: 'Arquivo não encontrado.' });
+  await audit({ acao: 'arquivo_baixado', tipo, nome, formato: url.searchParams.get('formato') === 'csv' ? 'csv' : 'gz', ip: ipOf(req) });
+  if (url.searchParams.get('formato') === 'csv') {
+    const regs = await ARQ.registros(tipo, nome.match(/-(\d{4}-\d{2})\./)[1]);
+    res.writeHead(200, { ...SEC, 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${nome.replace('.jsonl.gz', '.csv')}"`, 'Cache-Control': 'no-store' });
+    return res.end(arquivo.csvDe(regs));
+  }
+  const st = await fsp.stat(f);
+  res.writeHead(200, { ...SEC, 'Content-Type': 'application/gzip', 'Content-Length': st.size, 'Content-Disposition': `attachment; filename="${nome}"`, 'Cache-Control': 'no-store' });
+  return fs.createReadStream(f).pipe(res);
+}
+setTimeout(() => rotacionarAuditoria().catch(e => console.error('auditoria:', e.message)), 30000).unref();
+setInterval(() => rotacionarAuditoria().catch(e => console.error('auditoria:', e.message)), 6 * 3600000).unref();
+// ---- acesso: com usuários cadastrados, pela sessão (login); senão, pelo READ_TOKEN da stack (ou aberto)
+const contas = require('./usuarios');
+const USU = contas.criar(DATA, (f, d) => writeJsonAtomic(f, d));
+function autenticar(req, url) {
+  const tok = tokenOf(req, url);
+  if (USU.temUsuarios()) { const u = USU.daSessao(tok); return u ? { ok: true, modo: 'usuarios', usuario: u } : { ok: false, modo: 'usuarios' }; }
+  return { ok: !READ_TOKEN || safeEq(tok, READ_TOKEN), modo: READ_TOKEN ? 'token' : 'aberto' };
+}
+function podeRegra(acesso, regra) {
+  if (!acesso.ok) return false;
+  const u = acesso.usuario;
+  if (!u || u.admin || !regra || !regra.mods.length) return true;
+  return regra.mods.some(m => (u.perm[m] || 0) >= regra.nivel);
+}
+const nomeMod = id => (contas.MODULOS.find(m => m[0] === id) || [id, id])[1];
+// as rotas continuam chamando canRead: o porteiro (no início do pedido) já conferiu login e permissão
+function canRead(req, url) { return req.acesso ? req.acesso.ok : autenticar(req, url).ok; }
+const ehAdmin = req => !!(req.acesso && req.acesso.ok && (!req.acesso.usuario || req.acesso.usuario.admin));
+
+// POST /api/sessao {login, senha, lembrar} entra; DELETE sai
+async function sessaoRoute(req, res, url) {
+  if (req.method === 'DELETE') { req.resume(); const t = tokenOf(req, url); if (t) await USU.sair(t); return json(res, 200, { ok: true }); }
+  if (req.method !== 'POST') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
+  let b; try { b = await readJsonBody(req, 5000); } catch { return json(res, 400, { erro: 'Dados inválidos.' }); }
+  if (!USU.temUsuarios()) return json(res, 400, { erro: 'Ainda não há usuários: o acesso é pelo token.' });
+  const r = await USU.entrar(b.login, b.senha, b.lembrar !== false, ipOf(req), req.headers['user-agent']);
+  await audit({ acao: r.erro ? 'login_falhou' : 'login', login: String(b.login || '').slice(0, 40).toLowerCase(), ip: ipOf(req) });
+  return r.erro ? json(res, r.codigo || 400, { erro: r.erro }) : json(res, 200, r);
+}
+// GET /api/eu: quem está usando e o que pode; POST /api/eu/senha {atual, nova}
+async function euRoute(req, res, url, sub) {
+  const a = req.acesso;
+  if (sub === 'senha') {
+    if (req.method !== 'POST' || !a.usuario) { req.resume(); return json(res, 400, { erro: 'Só para quem entrou com usuário.' }); }
+    let b; try { b = await readJsonBody(req, 5000); } catch { return json(res, 400, { erro: 'Dados inválidos.' }); }
+    const r = await USU.trocarSenha(a.usuario.id, b.atual, b.nova, tokenOf(req, url));
+    if (!r.erro) await audit({ acao: 'senha_trocada', ip: ipOf(req) });
+    return r.erro ? json(res, r.codigo || 400, { erro: r.erro }) : json(res, 200, r);
+  }
+  req.resume();
+  return json(res, 200, { modo: a.modo, usuario: a.usuario || null, modulos: contas.MODULOS });
+}
+// /api/usuarios (administradores): lista, cria; /api/usuarios/:id altera ou exclui. Sem usuários ainda: quem tem
+// acesso cria o primeiro, que é sempre administrador (e já entra com ele)
+async function usuariosRoute(req, res, url, id) {
+  if (!ehAdmin(req)) { req.resume(); return json(res, 403, { erro: 'Só administradores gerenciam usuários.' }); }
+  if (req.method === 'GET' && !id) { req.resume(); return json(res, 200, { usuarios: USU.lista().map(u => ({ ...u, sessoes: USU.sessoesDe(u.id) })), modulos: contas.MODULOS }); }
+  if (id && !/^[0-9a-f]{12}$/.test(id)) { req.resume(); return json(res, 400, { erro: 'id inválido' }); }
+  if (req.method === 'DELETE' && id) {
+    req.resume();
+    if (req.acesso.usuario && req.acesso.usuario.id === id) return json(res, 400, { erro: 'Você não pode excluir o próprio usuário.' });
+    const r = await USU.excluir(id);
+    if (!r.erro) await audit({ acao: 'usuario_excluido', login: r.login, ip: ipOf(req) });
+    return r.erro ? json(res, r.codigo || 400, { erro: r.erro }) : json(res, 200, r);
+  }
+  if (!((req.method === 'POST' && !id) || (req.method === 'PUT' && id))) { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
+  let b; try { b = await readJsonBody(req, 10000); } catch { return json(res, 400, { erro: 'Dados inválidos.' }); }
+  const primeiro = !USU.temUsuarios();
+  if (primeiro) Object.assign(b, { admin: true, ativo: true });
+  if (req.acesso.usuario && req.acesso.usuario.id === id && (b.admin === false || b.ativo === false)) return json(res, 400, { erro: 'Você não pode tirar o próprio acesso geral nem se desativar.' });
+  const r = await USU.salvarUsuario(id || null, b);
+  if (r.erro) return json(res, r.codigo || 400, { erro: r.erro });
+  await audit({ acao: id ? 'usuario_alterado' : 'usuario_criado', login: r.usuario.login, admin: r.usuario.admin, perm: r.usuario.perm, senhaNova: !!b.senha, ip: ipOf(req) });
+  // primeiro usuário: já entra com ele (o token antigo deixa de valer)
+  if (primeiro) { const s = await USU.entrar(r.usuario.login, b.senha, true, ipOf(req), req.headers['user-agent']); return json(res, 201, { ...r, token: s.token }); }
+  return json(res, id ? 200 : 201, r);
+}
 
 async function listMeta() {
   const names = (await fsp.readdir(DIR)).filter(n => n.endsWith('.json') && ID_RE.test(n.slice(0, -5)));
@@ -576,7 +849,7 @@ async function locaisRoute(req, res, url, id) {
     // procura a posição de todos os locais com endereço e sem posição (em segundo plano, 1 por segundo)
     if (req.method !== 'POST') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
     req.resume();
-    if (!GEOCODIFICAR) return json(res, 400, { erro: 'Busca de posição desligada no servidor (GEOCODIFICAR=0).' });
+    if (!GEOCODIFICAR) return json(res, 400, { erro: 'Busca de posição desligada (Configurações › Mapa e endereços).' });
     const db = await lerLocais(), ids = db.locais.filter(l => temEndereco(l, db.padroes) && l.lat == null).map(l => l.id);
     ids.forEach(agendarGeo);
     return json(res, 200, { agendados: ids.length });
@@ -721,8 +994,6 @@ async function garantirLocais(nomes) {
 // ---- posição dos locais no mapa (latitude/longitude)
 // Pelo endereço: OpenStreetMap (Nominatim), uma consulta por segundo, sem chave (GEOCODIFICAR=0 desliga;
 // GEOCODER_URL troca o serviço). Ou marcada à mão no mapa / pelo GPS do celular (essas não são trocadas sozinhas).
-const GEOCODIFICAR = process.env.GEOCODIFICAR !== '0';
-const GEOCODER_URL = process.env.GEOCODER_URL || 'https://nominatim.openstreetmap.org/search';
 // sem cidade no local, vale a cidade do endereço padrão (pad)
 const temEndereco = (L, pad) => !!(L && (L.logradouro || L.cep) && (L.cidade || L.cep || (pad && pad.cidade)));
 const comPadroes = (L, pad) => pad ? { ...L, cidade: L.cidade || pad.cidade || '', uf: L.uf || (L.cidade && L.cidade !== pad.cidade ? '' : pad.uf) || '' } : L;
@@ -787,7 +1058,6 @@ async function enderecoDaPosicao(lat, lon) {
   return j && j.address ? partesEndereco(j.address) : {};
 }
 // CEP -> endereço (ViaCEP, base dos Correios); guardado em memória
-const CEP_URL = process.env.CEP_URL || 'https://viacep.com.br/ws/{cep}/json/';
 const cepCache = new Map();
 async function buscarCep(cep) {
   const d = String(cep || '').replace(/\D/g, '');
@@ -844,7 +1114,7 @@ async function buscarLugar(q, area, todo) {
 async function buscaLugarRoute(req, res, url) {
   req.resume();
   if (!canRead(req, url)) return json(res, 401, { erro: 'Token de leitura necessário.' });
-  if (!GEOCODIFICAR) return json(res, 400, { erro: 'Busca no mapa desligada no servidor (GEOCODIFICAR=0).' });
+  if (!GEOCODIFICAR) return json(res, 400, { erro: 'Busca no mapa desligada (Configurações › Mapa e endereços).' });
   const limpa = (k, n) => txt(url.searchParams.get(k), n).replace(/[\r\n\t]+/g, ' ').trim();
   const q = limpa('q', 160);
   if (q.length < 3) return json(res, 400, { erro: 'Digite ao menos 3 letras.' });
@@ -887,7 +1157,7 @@ async function posicaoLocalRoute(req, res, url, id) {
   if (b.buscar) {
     const db0 = await lerLocais(), L = db0.locais.find(l => l.id === id);
     if (!L) return json(res, 404, { erro: 'Local não encontrado.' });
-    if (!GEOCODIFICAR) return json(res, 400, { erro: 'Busca de posição desligada no servidor (GEOCODIFICAR=0).' });
+    if (!GEOCODIFICAR) return json(res, 400, { erro: 'Busca de posição desligada (Configurações › Mapa e endereços).' });
     if (!temEndereco(L, db0.padroes)) return json(res, 400, { erro: 'Preencha o endereço (rua e cidade, ou CEP) para buscar a posição.' });
     let r; try { r = await geocodificar(L, db0.padroes); } catch (e) { return json(res, 502, { erro: 'O serviço de mapas não respondeu (' + e.message + ').' }); }
     if (!r) return json(res, 404, { erro: 'Endereço não encontrado no mapa. Marque a posição à mão (arraste o marcador) ou use a localização do celular no local.' });
@@ -1000,7 +1270,8 @@ async function estoqueRoute(req, res, url, id, acao) {
       const quando = /^\d{4}-\d{2}-\d{2}T/.test(b.quando || '') && Date.parse(b.quando) <= Date.now() + 60000 ? b.quando.slice(0, 30) : agora;
       const m = { id: /^[0-9a-f]{10}$/.test(b.idMov || '') ? b.idMov : crypto.randomBytes(5).toString('hex'), item: it.id, codigo: it.codigo, t: quando, tipo,
         qtd: tipo === 'contagem' ? it.qtd - antes : qtd, saldo: it.qtd, selb: txt(b.selb, 40).toUpperCase().trim(), obs: txt(b.obs, 300).trim(), ip };
-      e.movs.push(m); e.movs = e.movs.slice(-20000);
+      e.movs.push(m);
+      if (e.movs.length > 20000) { await arquivar('estoque', e.movs.slice(0, e.movs.length - 20000), x => x.t); e.movs = e.movs.slice(-20000); }
       await writeJsonAtomic(ESTOQUE_FILE, e);
       return { code: 200, obj: it, audit: { acao: 'estoque_' + tipo, codigo: it.codigo, qtd: m.qtd, saldo: it.qtd, selb: m.selb } };
     }
@@ -1282,7 +1553,6 @@ const MONITOR_FILE = path.join(RDIR, 'monitor.json');
 const MON_DIR = path.join(RDIR, 'monitor');
 fs.mkdirSync(MON_DIR, { recursive: true });
 const QUEDAS_FILE = path.join(MON_DIR, 'quedas.json');
-const MONITOR_DIAS = Math.max(1, +process.env.MONITOR_DIAS || 30);
 const IP_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 const ipOk = ip => IP_RE.test(ip || '') && ip.split('.').every(n => +n <= 255);
 // estados[ip] = { online, desde, verificadoEm, ms, via }; pausa = { geral: {ate, em} | null, selbs: { SELB: {ate, em, motivo} } }
@@ -1347,16 +1617,20 @@ async function registrarQuedas(mudancas) {
       if (!m.online && !aberta) q.push({ id: crypto.randomBytes(4).toString('hex'), ip: m.ip, selb: m.selb, inicio: m.quando, fim: null, min: null });
       if (m.online && aberta) { aberta.fim = m.quando; aberta.min = Math.max(0, Math.round((Date.parse(m.quando) - Date.parse(aberta.inicio)) / 60000)); }
     }
-    const limite = Date.now() - 400 * 86400000; // guarda ~1 ano de quedas
-    await writeJsonAtomic(QUEDAS_FILE, q.filter(x => !x.fim || Date.parse(x.fim) > limite));
+    const limite = Date.now() - 400 * 86400000; // ~1 ano de quedas na tela; as mais antigas vão para o arquivo
+    const velhas = q.filter(x => x.fim && Date.parse(x.fim) <= limite);
+    await arquivar('quedas', velhas, x => x.inicio);
+    await writeJsonAtomic(QUEDAS_FILE, q.filter(x => !velhas.includes(x)));
   });
 }
 
 // ---- alertas: registro (monitor/alertas.json, últimos 2000) e envio opcional por webhook
 const ALERTAS_FILE = path.join(MON_DIR, 'alertas.json');
 async function lerAlertas() { try { return JSON.parse(await fsp.readFile(ALERTAS_FILE, 'utf8')); } catch { return []; } }
+const TIPO_CFG = { queda: 'alertaQueda', retorno: 'alertaQueda', suprimento: 'alertaSuprimento', troca_antecipada: 'alertaTroca' };
 async function enviarWebhook(texto, dados) {
   if (!ALERTA_WEBHOOK) return { enviado: false };
+  if (dados && TIPO_CFG[dados.evento] && !CFG[TIPO_CFG[dados.evento]]) return { enviado: false, desligado: true }; // tipo desligado nas Configurações
   try {
     const ntfy = /ntfy/i.test(ALERTA_WEBHOOK);
     const r = await fetch(ALERTA_WEBHOOK, {
@@ -1373,6 +1647,7 @@ async function registrarAlerta(a) {
   al.enviado = envio.enviado;
   await withLock('monitor-alertas', async () => {
     const lista = await lerAlertas(); lista.push(al);
+    await arquivar('alertas', lista.slice(0, Math.max(0, lista.length - 2000)), x => x.quando); // os mais antigos vão para o arquivo
     await writeJsonAtomic(ALERTAS_FILE, lista.slice(-2000));
   });
   await audit({ acao: 'alerta_' + al.tipo, selb: al.selb, item: al.item, pct: al.pct, enviado: al.enviado });
@@ -1489,7 +1764,7 @@ async function limparHistoricoMonitor() {
   const limite = new Date(Date.now() - MONITOR_DIAS * 86400000).toISOString().slice(0, 10);
   for (const n of await fsp.readdir(MON_DIR).catch(() => [])) {
     const m = n.match(/^ping-(\d{4}-\d{2}-\d{2})\.jsonl$/);
-    if (m && m[1] < limite) await fsp.rm(path.join(MON_DIR, n), { force: true });
+    if (m && m[1] < limite) await ARQ.arquivoInteiro('ping', m[1].slice(0, 7), path.join(MON_DIR, n)); // vai para o arquivo (não apaga)
   }
 }
 
@@ -1530,7 +1805,7 @@ async function monitorRoute(req, res, url, acao) {
   } else if (acao === 'alerta-teste') {
     if (req.method !== 'POST') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
     req.resume();
-    if (!ALERTA_WEBHOOK) return json(res, 400, { erro: 'ALERTA_WEBHOOK não configurado no servidor.' });
+    if (!ALERTA_WEBHOOK) return json(res, 400, { erro: 'Webhook dos alertas não configurado (Configurações › Alertas).' });
     return json(res, 200, await enviarWebhook('🔔 Teste de alerta da Central diag: o envio está funcionando.', { evento: 'teste' }));
   } else if (acao === 'quedas') {
     const dias = Math.max(1, Math.min(400, +url.searchParams.get('dias') || 30));
@@ -1552,7 +1827,7 @@ async function monitorRoute(req, res, url, acao) {
     pausa: monitor.pausa.geral, impressoras });
 }
 setTimeout(() => rodadaMonitor().catch(e => console.error('monitor:', e.message)), 15000).unref();
-setInterval(() => rodadaMonitor().catch(e => console.error('monitor:', e.message)), MONITOR_MIN * 60000).unref();
+ciclo('monitor', () => MONITOR_MIN * 60000, rodadaMonitor);
 setTimeout(() => limparHistoricoMonitor().catch(() => {}), 60000).unref();
 setInterval(() => limparHistoricoMonitor().catch(() => {}), 86400000).unref();
 
@@ -1561,11 +1836,7 @@ setInterval(() => limparHistoricoMonitor().catch(() => {}), 86400000).unref();
 // de cada SELB com IP (pula as fora do ar e as pausadas). Consulta de ~100 bytes; resposta de poucas centenas.
 // Último resultado em recebimentos/monitor/suprimentos.json; histórico em suprimentos-AAAA-MM.jsonl.
 const snmp = require('./snmp');
-const SUPR_HORAS = Math.max(1, +process.env.SUPRIMENTOS_HORAS || 6);
-const SUPR_DIAS = Math.max(30, +process.env.SUPRIMENTOS_DIAS || 365);
 const SUPR_FILE = path.join(MON_DIR, 'suprimentos.json');
-const SNMP_COMUNIDADE = process.env.SNMP_COMUNIDADE || 'public';
-const SNMP_PORTA = +process.env.SNMP_PORTA || 161;
 let supr = { rodada: null, selbs: {} }, suprRodando = null;
 try { supr = { ...supr, ...JSON.parse(fs.readFileSync(SUPR_FILE, 'utf8')) }; } catch { /* primeira vez */ }
 // quando a leitura falha, uma sonda pequena separa as causas: SNMP desligado, comunidade errada ou rede
@@ -1609,7 +1880,7 @@ async function rodadaSuprimentos({ selb = '', forcar = false } = {}) {
   if (suprRodando) return suprRodando;
   suprRodando = (async () => {
     limparPausasVencidas();
-    if (monitor.pausa.geral && !forcar) return;
+    if (monitor.pausa.geral && !forcar) return { pausado: true };
     let cads = (await lerSelbsCad()).selbs.filter(c => ipOk(c.ip));
     if (selb) cads = cads.filter(c => chaveSelbRec(c.selb) === chaveSelbRec(selb));
     // automática: pula pausadas e fora do ar; manual ("Ler suprimentos"): tenta todas as não pausadas
@@ -1622,25 +1893,28 @@ async function rodadaSuprimentos({ selb = '', forcar = false } = {}) {
       }
     };
     await Promise.all(Array.from({ length: Math.min(8, cads.length) }, trabalhar));
-    await gravarHistSup(linhas);
+    let erro = null; // problema do servidor (disco cheio, permissão...): conta como falha da rodada
+    await Promise.resolve(gravarHistSup(linhas)).catch(e => { erro = 'gravar o histórico: ' + e.message; });
     if (!selb) supr.rodada = new Date().toISOString();
     // SELB que saiu do cadastro (ou ficou sem IP) sai da lista
     const validos = new Set((await lerSelbsCad()).selbs.filter(c => ipOk(c.ip)).map(c => chaveSelbRec(c.selb)));
     for (const k of Object.keys(supr.selbs)) if (!validos.has(k)) delete supr.selbs[k];
-    await writeJsonAtomic(SUPR_FILE, supr).catch(e => console.error('suprimentos:', e.message));
+    await writeJsonAtomic(SUPR_FILE, supr).catch(e => { console.error('suprimentos:', e.message); erro = erro || 'gravar as leituras: ' + e.message; });
+    return { tentadas: cads.length, lidas: linhas.length, erro };
   })().finally(() => { suprRodando = null; });
   return suprRodando;
 }
 // ---- monitoramento intensivo: impressoras escolhidas lidas a cada 5-60 min até um prazo (ou até parar).
 // Cada leitura entra no histórico, nos alertas e nas trocas como as da rodada normal. monitor/intensivo.json
 const INT_FILE = path.join(MON_DIR, 'intensivo.json');
-const INT_MINUTOS = [5, 10, 15, 30, 60], INT_MAX_DIAS = 31;
 let intensivo = { ativos: [], encerrados: [] };
 try { intensivo = { ...intensivo, ...JSON.parse(fs.readFileSync(INT_FILE, 'utf8')) }; } catch { /* primeira vez */ }
 const salvarIntensivo = () => writeJsonAtomic(INT_FILE, intensivo).catch(e => console.error('intensivo:', e.message));
 function encerrarIntensivo(a, motivo) {
   intensivo.ativos = intensivo.ativos.filter(x => x !== a);
-  intensivo.encerrados = [{ ...a, fim: new Date().toISOString(), motivo }, ...intensivo.encerrados].slice(0, 100);
+  intensivo.encerrados = [{ ...a, fim: new Date().toISOString(), motivo }, ...intensivo.encerrados];
+  arquivar('intensivo', intensivo.encerrados.slice(100), x => x.fim);
+  intensivo.encerrados = intensivo.encerrados.slice(0, 100);
   audit({ acao: 'monitor_intensivo_fim', selb: a.selb, motivo, leituras: a.leituras || 0 }).catch(() => {});
 }
 let intRodando = false;
@@ -1738,7 +2012,7 @@ async function limparHistoricoSuprimentos() {
   const limite = new Date(Date.now() - SUPR_DIAS * 86400000).toISOString().slice(0, 7);
   for (const n of await fsp.readdir(MON_DIR).catch(() => [])) {
     const m = n.match(/^suprimentos-(\d{4}-\d{2})\.jsonl$/);
-    if (m && m[1] < limite) await fsp.rm(path.join(MON_DIR, n), { force: true });
+    if (m && m[1] < limite) await ARQ.arquivoInteiro('suprimentos', m[1], path.join(MON_DIR, n)); // vai para o arquivo (não apaga)
   }
 }
 // ---- códigos de tinta/toner/caixa por modelo: a maioria das impressoras não informa o código por SNMP.
@@ -1785,11 +2059,10 @@ const codsDoModelo = (cat, m) => m && cat.get(m.chave) ? Object.fromEntries(Obje
 // ---- trocas de tinta/toner/caixa: o nível de um item sobe de repente entre duas leituras
 // (ex.: 4% -> 100%). Fica em monitor/trocas.json (não expira com o histórico de níveis).
 const TROCAS_FILE = path.join(MON_DIR, 'trocas.json');
-const TROCA_SALTO = 25, TROCA_MIN = 50; // subiu pelo menos 25 pontos e foi a 50% ou mais
+// troca: subiu pelo menos TROCA_SALTO pontos e foi a TROCA_MIN% ou mais (padrão 25 e 50; configuráveis)
 async function lerTrocas() { try { return JSON.parse(await fsp.readFile(TROCAS_FILE, 'utf8')); } catch { return null; } }
 const ehTroca = (de, para) => de != null && para != null && para - de >= TROCA_SALTO && para >= TROCA_MIN;
 // troca antecipada: tinta/toner (não a caixa) trocado com mais de TROCA_ALERTA_PCT% ainda (0 desliga o alerta)
-const TROCA_ALERTA_PCT = Math.max(0, Math.min(99, +(process.env.TROCA_ALERTA_PCT ?? 10) || 0));
 const ehAntecipada = t => TROCA_ALERTA_PCT > 0 && t.item !== 'caixa' && t.de > TROCA_ALERTA_PCT;
 async function registrarTrocas(c, ant, r) {
   if (!ant || !ant.ok || !ant.itens) return;
@@ -1806,7 +2079,7 @@ async function registrarTrocas(c, ant, r) {
   const regs = novas.map(n => ({ id: crypto.randomBytes(5).toString('hex'), t: r.lidoEm, selb: c.selb, item: n.item, de: n.de, para: n.para,
     codigo: n.codigo || cods[n.item] || '', local: loc, modelo: [c.marca, c.modelo].filter(Boolean).join(' ') || r.modelo || '', origem: 'leitura' }));
   for (const t of regs) if (ehAntecipada(t)) t.antecipada = true;
-  await withLock('trocas', async () => { const l = (await lerTrocas()) || []; l.push(...regs); await writeJsonAtomic(TROCAS_FILE, l.slice(-50000)); });
+  await withLock('trocas', async () => { const l = (await lerTrocas()) || []; l.push(...regs); await arquivar('trocas', l.slice(0, Math.max(0, l.length - 50000)), x => x.t); await writeJsonAtomic(TROCAS_FILE, l.slice(-50000)); });
   for (const t of regs) await audit({ acao: 'suprimento_trocado', selb: t.selb, item: t.item, de: t.de, para: t.para, codigo: t.codigo });
   for (const t of regs.filter(x => x.antecipada)) {
     const nome = { preto: 'Toner/tinta preto', azul: 'Tinta/toner azul (ciano)', magenta: 'Tinta/toner magenta', amarelo: 'Tinta/toner amarelo' }[t.item] || t.item;
@@ -1940,10 +2213,60 @@ async function suprimentosRoute(req, res, url, acao) {
   // cada leitura leva os códigos do modelo (para quando a impressora não informa)
   const cat = await catalogoCodigos(), cads = new Map((await lerSelbsCad()).selbs.map(c => [chaveSelbRec(c.selb), c]));
   const selbs = Object.fromEntries(Object.entries(supr.selbs).map(([k, r]) => [k, { ...r, modeloCod: codsDoModelo(cat, modeloDoSelb(cads.get(k), r)) }]));
-  json(res, 200, { horas: SUPR_HORAS, rodada: supr.rodada, lendo: !!suprRodando, selbs });
+  // situação (baixo/vazio) pelos limites atuais (podem ter mudado depois da leitura)
+  for (const r of Object.values(selbs)) if (r.ok && r.itens) r.itens = r.itens.map(i => i.pct != null ? { ...i, estado: snmp.estadoPct(i.pct) } : i);
+  json(res, 200, { horas: SUPR_HORAS, rodada: supr.rodada, lendo: !!suprRodando, inicio: CFG.suprInicio, proxima: SUP_AG.proxima, proximaMotivo: SUP_AG.motivo, falha: SUP_AG.falha, limites: { baixo: CFG.limiteBaixo, vazio: CFG.limiteVazio }, selbs });
 }
-setTimeout(() => rodadaSuprimentos().catch(e => console.error('suprimentos:', e.message)), 120000).unref(); // 2 min após subir
-setInterval(() => rodadaSuprimentos().catch(e => console.error('suprimentos:', e.message)), SUPR_HORAS * 3600000).unref();
+// ---- agenda da leitura automática: a cada SUPR_HORAS; com horário inicial (ex.: 12:00), nos horários 12:00 + n × intervalo
+// do dia (no fuso configurado); sem ele, contando da última rodada. Rodada que falha por problema do SERVIDOR (erro
+// interno, disco, ou nenhuma impressora respondeu — rede do servidor) é repetida em suprRetentarMin, até suprTentativas vezes.
+const SUP_AG = { t: null, tentativa: 0, proxima: null, motivo: '', falha: null };
+// diferença entre o relógio do fuso e o UTC, em ms, no instante ms
+function deslocFuso(ms, tz) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    .formatToParts(ms).filter(x => x.type !== 'literal').map(x => [x.type, +x.value]));
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
+}
+// próximo horário "inicio + k × passo" depois de agora (a sequência recomeça no horário inicial de cada dia)
+function proximaAncorada(agora, inicio, passo, tz) {
+  const [hh, mm] = inicio.split(':').map(Number), off = deslocFuso(agora, tz), parede = new Date(agora + off);
+  const base = Date.UTC(parede.getUTCFullYear(), parede.getUTCMonth(), parede.getUTCDate(), hh, mm) - off;
+  const doDia = Math.max(1, Math.ceil(86400000 / passo)); // quantas cabem num dia a partir do horário inicial
+  for (let dia = -1; dia <= 1; dia++) for (let k = 0; k < doDia; k++) {
+    const t = base + dia * 86400000 + k * passo;
+    if (t > agora + 1000 && t < base + (dia + 1) * 86400000) return t;
+  }
+  return base + 86400000;
+}
+function proximaSupNormal() {
+  const passo = SUPR_HORAS * 3600000;
+  if (CFG.suprInicio) return Math.max(5000, proximaAncorada(Date.now(), CFG.suprInicio, passo, CFG.fuso) - Date.now());
+  return Math.max(60000, (supr.rodada ? Date.parse(supr.rodada) : Date.now()) + passo - Date.now());
+}
+function agendarSup(ms, motivo) {
+  clearTimeout(SUP_AG.t);
+  SUP_AG.proxima = new Date(Date.now() + ms).toISOString(); SUP_AG.motivo = motivo;
+  SUP_AG.t = setTimeout(rodarSupAgendada, ms); SUP_AG.t.unref();
+}
+async function rodarSupAgendada() {
+  let falha = null, r = null;
+  try { r = await rodadaSuprimentos(); } catch (e) { falha = 'erro no servidor: ' + e.message; }
+  if (!falha && r && r.erro) falha = 'erro no servidor ao ' + r.erro;
+  if (!falha && r && r.tentadas >= 2 && r.lidas === 0) falha = `nenhuma das ${r.tentadas} impressoras respondeu — provável problema de rede do servidor`;
+  if (falha) {
+    SUP_AG.falha = { erro: falha, quando: new Date().toISOString(), tentativa: SUP_AG.tentativa + 1, de: CFG.suprTentativas + 1 };
+    console.error('suprimentos: rodada falhou:', falha);
+    await audit({ acao: 'suprimentos_rodada_falhou', erro: falha, tentativa: SUP_AG.tentativa + 1 });
+    if (SUP_AG.tentativa < CFG.suprTentativas) { SUP_AG.tentativa++; return agendarSup(CFG.suprRetentarMin * 60000, 'nova tentativa'); }
+  } else SUP_AG.falha = null;
+  SUP_AG.tentativa = 0;
+  agendarSup(proximaSupNormal(), 'normal');
+}
+// mudou intervalo/horário: recalcula (se não estiver no meio das novas tentativas)
+const reagendarSup = () => { if (!SUP_AG.tentativa) agendarSup(proximaSupNormal(), 'normal'); };
+// ao subir: leitura em 2 min se a última está velha (ou nunca houve); senão, no próximo horário
+agendarSup(!supr.rodada || Date.now() - Date.parse(supr.rodada) > SUPR_HORAS * 3600000 ? 120000 : proximaSupNormal(), 'normal');
+setTimeout(() => limparHistoricoSuprimentos().catch(() => {}), 90000).unref();
 setInterval(() => limparHistoricoSuprimentos().catch(() => {}), 86400000).unref();
 
 // ------------------------------------------------------------------ OCR no servidor (repasse ao diag-ocr)
@@ -2604,7 +2927,6 @@ async function serveStatic(req, res, url) {
 // ------------------------------------------------------------------ ruas do mapa (OpenStreetMap)
 // O navegador pede as imagens do mapa a este servidor, que busca no OpenStreetMap identificando-se (política de
 // uso: User-Agent próprio, cache, poucas conexões) e guarda em DATA_DIR/mapa-ruas por 30 dias.
-const MAPA_RUAS_URL = process.env.MAPA_RUAS_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const RUAS_DIR = path.join(DATA, 'mapa-ruas');
 const RUAS_VALIDADE = 30 * 86400000;
 const ruasBaixando = new Map();
@@ -2702,6 +3024,7 @@ const server = http.createServer(async (req, res) => {
   let url;
   try { url = new URL(req.url, 'http://x'); } catch { res.writeHead(400, SEC); return res.end(); }
   const p = url.pathname;
+  quem.enterWith({}); // cada pedido começa sem usuário (conexões reaproveitadas não herdam o anterior)
   // app Android: a interface roda dentro do app (origem https://appassets.androidplatform.net) e chama a API
   // daqui; só essa origem é liberada (CORS), com o pré-voo dos métodos e cabeçalhos usados
   if (req.headers.origin === APP_ORIGEM) {
@@ -2726,8 +3049,28 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(302, { ...SEC, Location: APP_APK_URL }); return res.end();
     }
     if (p === '/api/info' && req.method === 'GET') {
-      return json(res, 200, { envioAtivo: !!UPLOAD_TOKEN, leituraProtegida: !!READ_TOKEN, limiteMB: MAX_BYTES / 1048576, ocrServidor: !!OCR_URL });
+      return json(res, 200, { envioAtivo: !!UPLOAD_TOKEN, leituraProtegida: !!READ_TOKEN || USU.temUsuarios(), usuarios: USU.temUsuarios(), limiteMB: MAX_BYTES / 1048576, ocrServidor: !!OCR_URL });
     }
+    if (p === '/api/sessao') return await sessaoRoute(req, res, url);
+    // porteiro da API: login (ou token) e permissão do módulo da rota. Ficam de fora o envio das coletas pelos PCs
+    // (UPLOAD_TOKEN) e o link de assinatura do Agente diag (código próprio)
+    if (p.startsWith('/api/') && !(p === '/api/coletas' && req.method === 'POST') && !p.startsWith('/api/assinatura/')) {
+      req.acesso = autenticar(req, url);
+      if (!req.acesso.ok) { req.resume(); return json(res, 401, req.acesso.modo === 'usuarios' ? { erro: 'Entre com seu usuário e senha.', login: true } : { erro: 'Token de leitura necessário.' }); }
+      if (req.acesso.usuario) quem.getStore().login = req.acesso.usuario.login;
+      const regra = contas.regraDaRota(p, req.method);
+      if (!podeRegra(req.acesso, regra)) {
+        req.resume();
+        return json(res, 403, { erro: `Sem permissão para ${regra.nivel >= 2 ? 'alterar' : 'ver'} ${regra.mods.map(nomeMod).join(' / ')}. Peça a um administrador.`, semPermissao: true });
+      }
+    }
+    if (p === '/api/auditoria') return await auditoriaRoute(req, res, url);
+    const aq = p.match(/^\/api\/arquivo(?:\/([a-z]+)\/([a-z0-9.-]+))?$/);
+    if (aq) return await arquivoRoute(req, res, url, aq[1], aq[2]);
+    const ue = p.match(/^\/api\/eu(?:\/(senha))?$/);
+    if (ue) return await euRoute(req, res, url, ue[1]);
+    const us = p.match(/^\/api\/usuarios(?:\/([^/]+))?$/);
+    if (us) return await usuariosRoute(req, res, url, us[1]);
     if (p === '/api/coletas' && req.method === 'POST') return await upload(req, res, url);
     if (p === '/api/coletas' && req.method === 'GET') {
       if (!canRead(req, url)) return json(res, 401, { erro: 'Token de leitura necessário.' });
@@ -2758,6 +3101,7 @@ const server = http.createServer(async (req, res) => {
     const cp = p.match(/^\/api\/endereco\/cep\/([0-9-]{8,9})$/);
     if (cp) return await cepRoute(req, res, url, cp[1]);
     if (p === '/api/endereco/busca') return await buscaLugarRoute(req, res, url);
+    if (p === '/api/config') return await configRoute(req, res, url);
     const lg = p.match(/^\/api\/receb-locais\/([0-9a-f]{10})\/posicao$/);
     if (lg) return await posicaoLocalRoute(req, res, url, lg[1]);
     const lc = p.match(/^\/api\/receb-locais(?:\/([^/]+))?$/);
