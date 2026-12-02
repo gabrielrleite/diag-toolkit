@@ -33,7 +33,7 @@ const para = t => esc(t || '').replace(/\n/g, '<br>');
 const dataBR = iso => { if (!iso) return '—'; const d = parseDate(iso.length === 10 ? iso + ' 00:00:00' : iso) || new Date(iso); return isNaN(d) ? esc(iso) : fmt(d).slice(0, 10); };
 
 // ================================================================== navegação
-const MODS = ['inicio', 'coletas', 'laudos', 'equip', 'receb', 'config'];
+const MODS = ['inicio', 'coletas', 'laudos', 'equip', 'receb', 'config', 'auditoria'];
 function showModule(mod) {
   if (!MODS.includes(mod)) mod = 'inicio';
   for (const m of MODS) $('#mod-' + m).hidden = m !== mod;
@@ -70,6 +70,7 @@ async function route() {
   if (mod === 'equip') { showModule('equip'); return renderEquip(arg || ''); }
   if (mod === 'receb') { await carregarTextosReceb(); showModule('receb'); return renderReceb(h.split('/').slice(1).join('/') || ''); }
   if (mod === 'coletas') return showModule('coletas');
+  if (mod === 'auditoria') { showModule('auditoria'); return renderAuditoria(); }
   if (mod === 'config') { await carregarTextosReceb(); showModule('config'); return arg === 'usuarios' ? renderUsuarios() : renderConfig(); }
   showModule('inicio');
   renderInicio();

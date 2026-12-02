@@ -29,6 +29,7 @@ const NAV = [
   ] },
   { g: '', itens: [
     { k: 'config', t: () => 'Configurações', ic: 'engrenagem', href: '#config', sub: 'Intervalos, limites, alertas, textos, OCR, códigos e mais' },
+    { k: 'auditoria', t: () => 'Auditoria', ic: 'escudo', href: '#auditoria', sub: 'Quem fez o quê, e o arquivo com os dados antigos' },
     { k: 'downloads', t: () => 'Downloads', ic: 'download', href: 'download/', ext: true },
   ] },
 ];
@@ -36,7 +37,7 @@ const NAV_ITENS = NAV.flatMap(x => x.itens || [x]);
 const valor = v => typeof v === 'function' ? v() : v;
 // módulo (permissão) de cada item do menu; sem módulo = todos veem
 const NAV_MOD = { impressoras: 'impressoras', suprimentos: 'impressoras', trocas: 'impressoras', intensivo: 'impressoras', estoque: 'estoque',
-  entregas: 'entregas', nova: 'entregas', importar: 'entregas', locais: 'cadastros', selbs: 'cadastros', coletas: 'coletas', laudos: 'laudos', equip: 'laudos', config: 'config' };
+  entregas: 'entregas', nova: 'entregas', importar: 'entregas', locais: 'cadastros', selbs: 'cadastros', coletas: 'coletas', laudos: 'laudos', equip: 'laudos', config: 'config', auditoria: 'auditoria' };
 const navVisivel = i => typeof podeVer !== 'function' || (i.k === 'config' ? podeVer('config') || ehAdminUI() : podeVer(NAV_MOD[i.k]));
 // barra do celular: os 4 mais usados + Mais (abre o menu completo)
 const NAV_CEL = ['inicio', 'impressoras', 'entregas', 'locais'];
@@ -47,7 +48,7 @@ function navChave(hash = location.hash) {
   const [mod, ...resto] = h.split('/'), arg = resto.join('/'), sub = arg.split('~')[0];
   if (!mod || mod === 'inicio') return 'inicio';
   if (['laudos', 'laudo', 'modelos', 'modelo'].includes(mod)) return 'laudos';
-  if (['coletas', 'equip', 'config'].includes(mod)) return mod;
+  if (['coletas', 'equip', 'config', 'auditoria'].includes(mod)) return mod;
   if (mod !== 'receb') return 'inicio';
   return { '': 'entregas', manual: 'nova', importar: 'importar', 'relatorio-trocas': 'trocas', textos: 'config', treino: 'config', codigos: 'config' }[sub]
     ?? (NAV_ITENS.some(i => i.k === sub) ? sub : 'entregas'); // id de folha -> Entregas

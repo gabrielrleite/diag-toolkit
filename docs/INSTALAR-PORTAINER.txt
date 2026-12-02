@@ -107,6 +107,12 @@ USUÁRIOS (login e senha por pessoa):
   Esqueceu a senha do único administrador: apague o arquivo usuarios.json
   na pasta de dados do servidor (volta ao modo com token).
 
+AUDITORIA E ARQUIVO:
+  Menu Auditoria: quem fez o quê (filtros e planilha CSV). Históricos que
+  passam do prazo não são apagados: vão para a pasta "arquivo" dentro da
+  pasta de dados (um arquivo compactado por tipo e mês), e podem ser
+  baixados em CSV na mesma página. Inclua essa pasta no backup.
+
 CONFIGURAÇÕES PELA INTERFACE:
   Intervalos (ping, leitura de tinta/toner), histórico, SNMP, limites dos
   alertas, webhook, monitoramento intensivo, mapa e tamanhos de envio podem

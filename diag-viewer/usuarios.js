@@ -17,6 +17,7 @@ const MODULOS = [
   ['coletas', 'Remoção de hardware', 'Coletas dos PCs e downloads dos scripts'],
   ['laudos', 'Laudos e equipamentos', 'Laudos, modelos de laudo e equipamentos'],
   ['config', 'Configurações', 'Sistema (intervalos, alertas...), textos e códigos por modelo'],
+  ['auditoria', 'Auditoria e arquivo', 'Quem fez o quê, e dados antigos arquivados (ping, níveis, alertas, trocas...)'],
 ];
 const MOD_IDS = MODULOS.map(m => m[0]);
 const LOGIN_RE = /^[a-z0-9][a-z0-9._-]{1,39}$/;
@@ -147,6 +148,7 @@ function regraDaRota(p, metodo) {
   }
   if (p === '/api/receb-textos') return ver ? { mods: [], nivel: 0 } : r('config'); // textos da interface: todos leem
   if (p === '/api/config') return r('config');
+  if (p === '/api/auditoria' || /^\/api\/arquivo(\/|$)/.test(p)) return r('auditoria');
   return null; // sem regra: só precisa estar logado
 }
 

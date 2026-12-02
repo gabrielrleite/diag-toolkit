@@ -1183,3 +1183,10 @@ body.com-login .shell, body.com-login .barra-cel { visibility: hidden; }
 .sem-perm { border-left: 4px solid var(--warn); }
 body.sem-impressoras #impStatus, body.sem-impressoras #suprStatus { display: none !important; }
 @media (max-width: 600px) { .us-mods { padding-left: 0; } .us-mod { flex-direction: column; align-items: stretch; } }
+/* auditoria */
+.aud-filtros input[type=search] { min-width: 220px; }
+.aud-tab td { vertical-align: top; }
+.aud-det { font-size: 12.5px; max-width: 520px; }
+.aud-kv { display: inline-block; margin: 0 10px 2px 0; word-break: break-word; }
+.aud-kv b { color: var(--muted); font-weight: 600; }
+.aud-ruim td:first-child { box-shadow: inset 3px 0 0 var(--bad, #dc2626); }

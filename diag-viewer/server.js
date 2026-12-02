@@ -221,11 +221,81 @@ function hdr(req, name, max = 200) {
 // quem fez: o usuário da sessão do pedido (AsyncLocalStorage) entra em cada linha da auditoria
 const { AsyncLocalStorage } = require('async_hooks');
 const quem = new AsyncLocalStorage();
+const AUDIT_FILE = path.join(DATA, 'audit.log');
 async function audit(ev) {
   const u = quem.getStore();
   const line = JSON.stringify({ quando: new Date().toISOString(), ...(u && u.login ? { usuario: u.login } : {}), ...ev }) + '\n';
-  await fsp.appendFile(path.join(DATA, 'audit.log'), line).catch(e => console.error('audit:', e.message));
+  await withLock('audit', () => fsp.appendFile(AUDIT_FILE, line)).catch(e => console.error('audit:', e.message));
 }
+// ---- arquivo: o que passa do prazo vai para DATA_DIR/arquivo/<tipo>/<tipo>-AAAA-MM.jsonl.gz (não é apagado)
+const arquivo = require('./arquivo');
+const ARQ = arquivo.criar(DATA, (k, fn) => withLock(k, fn));
+const arquivar = (tipo, lista, data) => lista && lista.length ? ARQ.itens(tipo, lista, data).catch(e => console.error('arquivo ' + tipo + ':', e.message)) : null;
+// auditoria: audit.log fica só com o mês corrente; os meses anteriores vão para o arquivo
+async function rotacionarAuditoria() {
+  await withLock('audit', async () => {
+    const t = await fsp.readFile(AUDIT_FILE, 'utf8').catch(() => '');
+    if (!t) return;
+    const mesAtual = new Date().toISOString().slice(0, 7), fica = [], por = new Map();
+    for (const l of t.split('\n')) {
+      if (!l) continue;
+      const m = (l.match(/"quando":\s*"(\d{4}-\d{2})/) || [])[1];
+      if (m && m < mesAtual) por.set(m, (por.get(m) || '') + l + '\n'); else fica.push(l);
+    }
+    if (!por.size) return;
+    for (const [m, txt2] of por) await ARQ.linhasTexto('auditoria', m, txt2);
+    const tmp = AUDIT_FILE + '.tmp';
+    await fsp.writeFile(tmp, fica.length ? fica.join('\n') + '\n' : '');
+    await fsp.rename(tmp, AUDIT_FILE);
+    console.log('auditoria: meses arquivados:', [...por.keys()].join(', '));
+  });
+}
+// GET /api/auditoria?de=&ate=&usuario=&acao=&q=&pular=[&formato=csv]: registros do período (mês corrente no
+// audit.log, meses anteriores no arquivo), do mais novo ao mais antigo, 300 por vez; + usuários e ações do período
+async function auditoriaRoute(req, res, url) {
+  req.resume();
+  if (req.method !== 'GET') return json(res, 405, { erro: 'Método não permitido.' });
+  const dia = k => { const v = String(url.searchParams.get(k) || ''); return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : ''; };
+  const de = dia('de') || new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10), ate = dia('ate') || new Date().toISOString().slice(0, 10);
+  const t0 = new Date(de + 'T00:00:00').getTime(), t1 = new Date(ate + 'T23:59:59.999').getTime();
+  const usuario = txt(url.searchParams.get('usuario'), 40).trim(), acao = txt(url.searchParams.get('acao'), 60).trim(), q = normRec(txt(url.searchParams.get('q'), 100));
+  const pular = Math.max(0, +url.searchParams.get('pular') || 0), csv = url.searchParams.get('formato') === 'csv';
+  let regs = [];
+  // meses arquivados do período
+  const mesAtual = new Date().toISOString().slice(0, 7);
+  for (let d = new Date(de.slice(0, 7) + '-01T00:00:00Z'); d.toISOString().slice(0, 7) <= ate.slice(0, 7) && d.toISOString().slice(0, 7) < mesAtual; d.setUTCMonth(d.getUTCMonth() + 1))
+    regs.push(...await ARQ.registros('auditoria', d.toISOString().slice(0, 7)));
+  for (const l of (await fsp.readFile(AUDIT_FILE, 'utf8').catch(() => '')).split('\n')) { if (!l) continue; try { regs.push(JSON.parse(l)); } catch { /* linha incompleta */ } }
+  regs = regs.filter(r => { const t = Date.parse(r.quando); return t >= t0 && t <= t1; });
+  const usuarios = [...new Set(regs.map(r => r.usuario).filter(Boolean))].sort();
+  const acoes = Object.entries(regs.reduce((a, r) => (a[r.acao] = (a[r.acao] || 0) + 1, a), {})).sort((a, b) => b[1] - a[1]);
+  const filtrados = regs.filter(r => (!usuario || (usuario === '-' ? !r.usuario : r.usuario === usuario)) && (!acao || r.acao === acao || (acao.endsWith('*') && String(r.acao).startsWith(acao.slice(0, -1))))
+    && (!q || normRec(JSON.stringify(r)).includes(q))).sort((a, b) => String(b.quando).localeCompare(String(a.quando)));
+  if (csv) {
+    res.writeHead(200, { ...SEC, 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="auditoria-${de}-a-${ate}.csv"`, 'Cache-Control': 'no-store' });
+    return res.end(arquivo.csvDe(filtrados.slice(0, 200000)));
+  }
+  return json(res, 200, { de, ate, total: filtrados.length, registros: filtrados.slice(pular, pular + 300), usuarios, acoes });
+}
+// GET /api/arquivo: lista; /api/arquivo/:tipo/:nome baixa o .jsonl.gz (ou ?formato=csv)
+async function arquivoRoute(req, res, url, tipo, nome) {
+  req.resume();
+  if (req.method !== 'GET') return json(res, 405, { erro: 'Método não permitido.' });
+  if (!tipo) return json(res, 200, { tipos: arquivo.TIPOS, arquivos: await ARQ.lista() });
+  const f = await ARQ.arquivo(tipo, nome);
+  if (!f) return json(res, 404, { erro: 'Arquivo não encontrado.' });
+  await audit({ acao: 'arquivo_baixado', tipo, nome, formato: url.searchParams.get('formato') === 'csv' ? 'csv' : 'gz', ip: ipOf(req) });
+  if (url.searchParams.get('formato') === 'csv') {
+    const regs = await ARQ.registros(tipo, nome.match(/-(\d{4}-\d{2})\./)[1]);
+    res.writeHead(200, { ...SEC, 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${nome.replace('.jsonl.gz', '.csv')}"`, 'Cache-Control': 'no-store' });
+    return res.end(arquivo.csvDe(regs));
+  }
+  const st = await fsp.stat(f);
+  res.writeHead(200, { ...SEC, 'Content-Type': 'application/gzip', 'Content-Length': st.size, 'Content-Disposition': `attachment; filename="${nome}"`, 'Cache-Control': 'no-store' });
+  return fs.createReadStream(f).pipe(res);
+}
+setTimeout(() => rotacionarAuditoria().catch(e => console.error('auditoria:', e.message)), 30000).unref();
+setInterval(() => rotacionarAuditoria().catch(e => console.error('auditoria:', e.message)), 6 * 3600000).unref();
 // ---- acesso: com usuários cadastrados, pela sessão (login); senão, pelo READ_TOKEN da stack (ou aberto)
 const contas = require('./usuarios');
 const USU = contas.criar(DATA, (f, d) => writeJsonAtomic(f, d));
@@ -1200,7 +1270,8 @@ async function estoqueRoute(req, res, url, id, acao) {
       const quando = /^\d{4}-\d{2}-\d{2}T/.test(b.quando || '') && Date.parse(b.quando) <= Date.now() + 60000 ? b.quando.slice(0, 30) : agora;
       const m = { id: /^[0-9a-f]{10}$/.test(b.idMov || '') ? b.idMov : crypto.randomBytes(5).toString('hex'), item: it.id, codigo: it.codigo, t: quando, tipo,
         qtd: tipo === 'contagem' ? it.qtd - antes : qtd, saldo: it.qtd, selb: txt(b.selb, 40).toUpperCase().trim(), obs: txt(b.obs, 300).trim(), ip };
-      e.movs.push(m); e.movs = e.movs.slice(-20000);
+      e.movs.push(m);
+      if (e.movs.length > 20000) { await arquivar('estoque', e.movs.slice(0, e.movs.length - 20000), x => x.t); e.movs = e.movs.slice(-20000); }
       await writeJsonAtomic(ESTOQUE_FILE, e);
       return { code: 200, obj: it, audit: { acao: 'estoque_' + tipo, codigo: it.codigo, qtd: m.qtd, saldo: it.qtd, selb: m.selb } };
     }
@@ -1546,8 +1617,10 @@ async function registrarQuedas(mudancas) {
       if (!m.online && !aberta) q.push({ id: crypto.randomBytes(4).toString('hex'), ip: m.ip, selb: m.selb, inicio: m.quando, fim: null, min: null });
       if (m.online && aberta) { aberta.fim = m.quando; aberta.min = Math.max(0, Math.round((Date.parse(m.quando) - Date.parse(aberta.inicio)) / 60000)); }
     }
-    const limite = Date.now() - 400 * 86400000; // guarda ~1 ano de quedas
-    await writeJsonAtomic(QUEDAS_FILE, q.filter(x => !x.fim || Date.parse(x.fim) > limite));
+    const limite = Date.now() - 400 * 86400000; // ~1 ano de quedas na tela; as mais antigas vão para o arquivo
+    const velhas = q.filter(x => x.fim && Date.parse(x.fim) <= limite);
+    await arquivar('quedas', velhas, x => x.inicio);
+    await writeJsonAtomic(QUEDAS_FILE, q.filter(x => !velhas.includes(x)));
   });
 }
 
@@ -1574,6 +1647,7 @@ async function registrarAlerta(a) {
   al.enviado = envio.enviado;
   await withLock('monitor-alertas', async () => {
     const lista = await lerAlertas(); lista.push(al);
+    await arquivar('alertas', lista.slice(0, Math.max(0, lista.length - 2000)), x => x.quando); // os mais antigos vão para o arquivo
     await writeJsonAtomic(ALERTAS_FILE, lista.slice(-2000));
   });
   await audit({ acao: 'alerta_' + al.tipo, selb: al.selb, item: al.item, pct: al.pct, enviado: al.enviado });
@@ -1690,7 +1764,7 @@ async function limparHistoricoMonitor() {
   const limite = new Date(Date.now() - MONITOR_DIAS * 86400000).toISOString().slice(0, 10);
   for (const n of await fsp.readdir(MON_DIR).catch(() => [])) {
     const m = n.match(/^ping-(\d{4}-\d{2}-\d{2})\.jsonl$/);
-    if (m && m[1] < limite) await fsp.rm(path.join(MON_DIR, n), { force: true });
+    if (m && m[1] < limite) await ARQ.arquivoInteiro('ping', m[1].slice(0, 7), path.join(MON_DIR, n)); // vai para o arquivo (não apaga)
   }
 }
 
@@ -1838,7 +1912,9 @@ try { intensivo = { ...intensivo, ...JSON.parse(fs.readFileSync(INT_FILE, 'utf8'
 const salvarIntensivo = () => writeJsonAtomic(INT_FILE, intensivo).catch(e => console.error('intensivo:', e.message));
 function encerrarIntensivo(a, motivo) {
   intensivo.ativos = intensivo.ativos.filter(x => x !== a);
-  intensivo.encerrados = [{ ...a, fim: new Date().toISOString(), motivo }, ...intensivo.encerrados].slice(0, 100);
+  intensivo.encerrados = [{ ...a, fim: new Date().toISOString(), motivo }, ...intensivo.encerrados];
+  arquivar('intensivo', intensivo.encerrados.slice(100), x => x.fim);
+  intensivo.encerrados = intensivo.encerrados.slice(0, 100);
   audit({ acao: 'monitor_intensivo_fim', selb: a.selb, motivo, leituras: a.leituras || 0 }).catch(() => {});
 }
 let intRodando = false;
@@ -1936,7 +2012,7 @@ async function limparHistoricoSuprimentos() {
   const limite = new Date(Date.now() - SUPR_DIAS * 86400000).toISOString().slice(0, 7);
   for (const n of await fsp.readdir(MON_DIR).catch(() => [])) {
     const m = n.match(/^suprimentos-(\d{4}-\d{2})\.jsonl$/);
-    if (m && m[1] < limite) await fsp.rm(path.join(MON_DIR, n), { force: true });
+    if (m && m[1] < limite) await ARQ.arquivoInteiro('suprimentos', m[1], path.join(MON_DIR, n)); // vai para o arquivo (não apaga)
   }
 }
 // ---- códigos de tinta/toner/caixa por modelo: a maioria das impressoras não informa o código por SNMP.
@@ -2003,7 +2079,7 @@ async function registrarTrocas(c, ant, r) {
   const regs = novas.map(n => ({ id: crypto.randomBytes(5).toString('hex'), t: r.lidoEm, selb: c.selb, item: n.item, de: n.de, para: n.para,
     codigo: n.codigo || cods[n.item] || '', local: loc, modelo: [c.marca, c.modelo].filter(Boolean).join(' ') || r.modelo || '', origem: 'leitura' }));
   for (const t of regs) if (ehAntecipada(t)) t.antecipada = true;
-  await withLock('trocas', async () => { const l = (await lerTrocas()) || []; l.push(...regs); await writeJsonAtomic(TROCAS_FILE, l.slice(-50000)); });
+  await withLock('trocas', async () => { const l = (await lerTrocas()) || []; l.push(...regs); await arquivar('trocas', l.slice(0, Math.max(0, l.length - 50000)), x => x.t); await writeJsonAtomic(TROCAS_FILE, l.slice(-50000)); });
   for (const t of regs) await audit({ acao: 'suprimento_trocado', selb: t.selb, item: t.item, de: t.de, para: t.para, codigo: t.codigo });
   for (const t of regs.filter(x => x.antecipada)) {
     const nome = { preto: 'Toner/tinta preto', azul: 'Tinta/toner azul (ciano)', magenta: 'Tinta/toner magenta', amarelo: 'Tinta/toner amarelo' }[t.item] || t.item;
@@ -2190,6 +2266,7 @@ async function rodarSupAgendada() {
 const reagendarSup = () => { if (!SUP_AG.tentativa) agendarSup(proximaSupNormal(), 'normal'); };
 // ao subir: leitura em 2 min se a última está velha (ou nunca houve); senão, no próximo horário
 agendarSup(!supr.rodada || Date.now() - Date.parse(supr.rodada) > SUPR_HORAS * 3600000 ? 120000 : proximaSupNormal(), 'normal');
+setTimeout(() => limparHistoricoSuprimentos().catch(() => {}), 90000).unref();
 setInterval(() => limparHistoricoSuprimentos().catch(() => {}), 86400000).unref();
 
 // ------------------------------------------------------------------ OCR no servidor (repasse ao diag-ocr)
@@ -2987,6 +3064,9 @@ const server = http.createServer(async (req, res) => {
         return json(res, 403, { erro: `Sem permissão para ${regra.nivel >= 2 ? 'alterar' : 'ver'} ${regra.mods.map(nomeMod).join(' / ')}. Peça a um administrador.`, semPermissao: true });
       }
     }
+    if (p === '/api/auditoria') return await auditoriaRoute(req, res, url);
+    const aq = p.match(/^\/api\/arquivo(?:\/([a-z]+)\/([a-z0-9.-]+))?$/);
+    if (aq) return await arquivoRoute(req, res, url, aq[1], aq[2]);
     const ue = p.match(/^\/api\/eu(?:\/(senha))?$/);
     if (ue) return await euRoute(req, res, url, ue[1]);
     const us = p.match(/^\/api\/usuarios(?:\/([^/]+))?$/);

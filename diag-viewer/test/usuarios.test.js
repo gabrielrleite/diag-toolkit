@@ -33,7 +33,8 @@ const { criar, regraDaRota } = require('../usuarios.js');
   assert.match((await U.excluir(adm.id)).erro, /único administrador/);
   // login, sessão, permissões
   const tec = (await U.salvarUsuario(null, { login: 'tec', nome: 'Téc', senha: 'tecnico1', perm: { impressoras: 2, cadastros: 1, x: 2 } })).usuario;
-  assert.deepStrictEqual(tec.perm, { impressoras: 2, estoque: 0, entregas: 0, cadastros: 1, coletas: 0, laudos: 0, config: 0 });
+  assert.deepStrictEqual(tec.perm, { impressoras: 2, estoque: 0, entregas: 0, cadastros: 1, coletas: 0, laudos: 0, config: 0, auditoria: 0 });
+  assert.deepStrictEqual(regraDaRota('/api/auditoria', 'GET'), { mods: ['auditoria'], nivel: 1 });
   assert.strictEqual((await U.entrar('tec', 'errada', true, '1.1.1.1')).codigo, 401);
   const s = await U.entrar('TEC', 'tecnico1', false, '1.1.1.1');
   assert.ok(s.token && s.token.length === 64);
