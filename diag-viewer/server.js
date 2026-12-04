@@ -1326,6 +1326,70 @@ async function etiquetasNumRoute(req, res, url, num, acao, sid) {
   return json(res, out.code, out.erro ? { erro: out.erro } : out.obj);
 }
 
+// ------------------------------------------------------------------ ficha dos equipamentos (cadastro manual, sem script)
+// Cadastrado pelo celular (normalmente escaneando a etiqueta numerada): patrimônio, tipo, marca/modelo, série, local,
+// setor, configuração e uma foto da plaqueta. A chave é o patrimônio (sem patrimônio: ETQ-000123, da etiqueta).
+const EQUIP_FILE = path.join(DATA, 'equipamentos.json');
+const EQUIP_FOTOS = path.join(DATA, 'equip-fotos');
+const EQUIP_TIPOS = ['desktop', 'notebook', 'allinone', 'monitor', 'impressora', 'nobreak', 'estabilizador', 'rede', 'projetor', 'tablet', 'outro'];
+const EQUIP_SITUACOES = ['uso', 'reserva', 'manutencao', 'baixa'];
+const EQUIP_CAMPOS = { marca: 60, modelo: 80, serie: 60, nomePc: 40, local: 40, localNome: 160, setor: 80, responsavel: 80, processador: 80, memoria: 40, armazenamento: 60, sistema: 60, obs: 1000 };
+async function lerEquipamentos() { try { const e = JSON.parse(await fsp.readFile(EQUIP_FILE, 'utf8')); return { itens: e.itens || {} }; } catch { return { itens: {} }; } }
+const chavePatr = v => txt(v, 40).replace(/[\r\n\t/\\]+/g, ' ').replace(/\s+/g, ' ').trim();
+const arqFotoEquip = patr => path.join(EQUIP_FOTOS, crypto.createHash('sha1').update(patr).digest('hex') + '.jpg');
+async function equipamentosRoute(req, res, url, patr, acao) {
+  const ip = ipOf(req), por = req.acesso && req.acesso.usuario ? req.acesso.usuario.login : '';
+  if (patr) { try { patr = chavePatr(decodeURIComponent(patr)); } catch { patr = ''; } if (!patr) { req.resume(); return json(res, 400, { erro: 'Patrimônio inválido.' }); } }
+  if (req.method === 'GET') {
+    req.resume();
+    if (acao === 'foto') {
+      const buf = await fsp.readFile(arqFotoEquip(patr)).catch(() => null);
+      if (!buf) return json(res, 404, { erro: 'Sem foto.' });
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=60' }); return res.end(buf);
+    }
+    const e = await lerEquipamentos();
+    if (!patr) return json(res, 200, Object.values(e.itens));
+    return e.itens[patr] ? json(res, 200, e.itens[patr]) : json(res, 404, { erro: 'Equipamento sem ficha.' });
+  }
+  let b = {};
+  if (req.method !== 'DELETE') { try { b = await readJsonBody(req, acao === 'foto' ? 4 * 1048576 : 20000); } catch { return json(res, 400, { erro: 'Dados inválidos (foto grande demais?).' }); } } else req.resume();
+  if (!patr) return json(res, 405, { erro: 'Método não permitido.' });
+  const out = await withLock('equipamentos', async () => {
+    const e = await lerEquipamentos(), agora = new Date().toISOString(), atual = e.itens[patr];
+    if (acao === 'foto') {
+      if (!atual) return { code: 404, erro: 'Salve a ficha antes da foto.' };
+      if (req.method === 'DELETE') { await fsp.rm(arqFotoEquip(patr), { force: true }); atual.foto = false; }
+      else {
+        const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(String(b.foto || ''));
+        const buf = m && Buffer.from(m[1], 'base64');
+        if (!buf || buf.length < 100 || buf[0] !== 0xff || buf[1] !== 0xd8) return { code: 400, erro: 'Foto inválida (envie JPG).' };
+        await fsp.mkdir(EQUIP_FOTOS, { recursive: true }); await fsp.writeFile(arqFotoEquip(patr), buf); atual.foto = true;
+      }
+      atual.atualizadoEm = agora; atual.atualizadoPor = por;
+      await writeJsonAtomic(EQUIP_FILE, e);
+      return { code: 200, obj: atual, audit: { acao: req.method === 'DELETE' ? 'equip_foto_removida' : 'equip_foto', patrimonio: patr } };
+    }
+    if (req.method === 'PUT') {
+      const f = { patrimonio: patr, tipo: EQUIP_TIPOS.includes(b.tipo) ? b.tipo : 'outro', situacao: EQUIP_SITUACOES.includes(b.situacao) ? b.situacao : 'uso' };
+      for (const [k, max] of Object.entries(EQUIP_CAMPOS)) f[k] = txt(b[k], max).replace(k === 'obs' ? /\r/g : /[\r\n\t]+/g, k === 'obs' ? '' : ' ').trim();
+      f.nomePc = f.nomePc.toUpperCase();
+      const novo = !atual;
+      e.itens[patr] = { ...f, foto: !!(atual && atual.foto), criadoEm: atual ? atual.criadoEm : agora, criadoPor: atual ? atual.criadoPor : por, atualizadoEm: agora, atualizadoPor: por };
+      await writeJsonAtomic(EQUIP_FILE, e);
+      return { code: novo ? 201 : 200, obj: e.itens[patr], audit: { acao: novo ? 'equip_cadastrado' : 'equip_alterado', patrimonio: patr, tipo: f.tipo, modelo: [f.marca, f.modelo].filter(Boolean).join(' ') } };
+    }
+    if (req.method === 'DELETE') {
+      if (!atual) return { code: 404, erro: 'Equipamento sem ficha.' };
+      delete e.itens[patr]; await fsp.rm(arqFotoEquip(patr), { force: true });
+      await writeJsonAtomic(EQUIP_FILE, e);
+      return { code: 200, obj: { ok: true }, audit: { acao: 'equip_ficha_apagada', patrimonio: patr } };
+    }
+    return { code: 405, erro: 'Método não permitido.' };
+  });
+  if (out.audit) await audit({ ...out.audit, ip });
+  return json(res, out.code, out.erro ? { erro: out.erro } : out.obj);
+}
+
 const ESTOQUE_FILE = path.join(RDIR, 'estoque.json');
 const ITENS_ESTOQUE = ['preto', 'azul', 'magenta', 'amarelo', 'caixa', 'outro'];
 async function lerEstoque() { try { const e = JSON.parse(await fsp.readFile(ESTOQUE_FILE, 'utf8')); return { itens: e.itens || [], movs: e.movs || [] }; } catch { return { itens: [], movs: [] }; } }
@@ -3417,6 +3481,8 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/receb-entrega-campos') return await camposEntregaRoute(req, res, url);
     const en = p.match(/^\/api\/etiquetas-num(?:\/(lote)|\/(\d{1,6})(?:\/(servicos)(?:\/([0-9a-f]{10}))?)?)?$/);
     if (en) return await etiquetasNumRoute(req, res, url, en[2], en[1] || en[3], en[4]);
+    const eqf = p.match(/^\/api\/equipamentos(?:\/([^/]{1,120})(?:\/(foto))?)?$/);
+    if (eqf) return await equipamentosRoute(req, res, url, eqf[1], eqf[2]);
     const es = p.match(/^\/api\/estoque(?:\/([0-9a-f]{10}))?(?:\/(mov))?$/);
     if (es) return await estoqueRoute(req, res, url, es[1], es[2]);
     const oc = p.match(/^\/api\/ocr(?:\/(saude))?$/);

@@ -1407,3 +1407,39 @@ kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--line-2); 
 .etqn-data { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12.5px; }
 .etqn-txt { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 600px) { .etqn-hist li { grid-template-columns: auto 1fr auto; } .etqn-hist .etqn-data { grid-column: 1 / -1; } }
+
+/* ficha do equipamento (cadastro manual pelo celular) */
+.etqn-ficha, .eq-ficha { margin-top: 12px; }
+.eqf-resumo { display: flex; gap: 14px; align-items: flex-start; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+.eqf-foto { flex: none; width: 120px; height: 120px; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); background: var(--panel); display: block; }
+.eqf-foto img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.eqf-dados { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.eqf-tit { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.eqf-tit .btn { margin-left: auto; }
+.eqf-dados dl { margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px 14px; }
+.eqf-dados dt { font-size: 11.5px; color: var(--muted); }
+.eqf-dados dd { margin: 0; overflow-wrap: anywhere; }
+.eqf-vazia { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px dashed var(--line-2); border-radius: 10px; }
+.eqf-form { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px dashed var(--line-2); border-radius: 10px; margin-top: 4px; }
+.eqf-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+.eqf-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.eqf-form label[hidden] { display: none; }
+.eqf-form label.eqf-check { flex-direction: row; align-items: center; gap: 8px; align-self: end; padding-bottom: 8px; font-weight: 500; color: var(--text); }
+.eqf-form input[readonly] { opacity: .75; }
+.eqf-form textarea { resize: vertical; }
+.eqf-config summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); padding: 4px 0; }
+.eqf-config[open] summary { margin-bottom: 8px; }
+#eqCad { margin-bottom: 14px; }
+.eqf-zoom { max-width: min(96vw, 900px); }
+.eqf-zoom img { max-width: 100%; max-height: 75vh; display: block; margin: 0 auto 10px; border-radius: 8px; }
+@media (max-width: 600px) {
+  .eqf-resumo { flex-direction: column; }
+  .eqf-foto { width: 100%; height: 180px; }
+  .eqf-grade { grid-template-columns: 1fr 1fr; }
+  .eqf-grade > label:first-child, .eqf-form label.eqf-foto-in { grid-column: 1 / -1; }
+  .eqf-form input, .eqf-form select, .eqf-form textarea { font-size: 16px; } /* sem zoom ao focar no iPhone */
+}
+.eqf-grade > * { min-width: 0; }
+.eqf-form input:not([type=checkbox]):not([type=file]), .eqf-form select, .eqf-form textarea { width: 100%; box-sizing: border-box; min-width: 0; }
+.eqf-form input[type=file] { max-width: 100%; }
+.etqn-ficha-nova .eqf-form { margin-top: 10px; }

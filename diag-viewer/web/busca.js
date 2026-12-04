@@ -35,13 +35,14 @@ async function dadosBusca() {
   if (BUSCA.dados && Date.now() - BUSCA.em < 60000) return BUSCA.dados;
   const pv = k => typeof podeVer !== 'function' || podeVer(k);
   const pega = p => api(p).then(r => r.ok ? r.json() : null).catch(() => null);
-  const [selbs, mon, locais, laudos, coletas, etqNum] = await Promise.all([
+  const [selbs, mon, locais, laudos, coletas, etqNum, fichas] = await Promise.all([
     pv(['cadastros', 'impressoras', 'entregas', 'estoque']) ? pega('api/receb-selbs') : null,
     pv(['impressoras', 'estoque', 'cadastros', 'entregas']) ? pega('api/monitor') : null,
     pv(['cadastros', 'impressoras', 'entregas', 'estoque']) ? pega('api/receb-locais') : null,
     pv(['laudos.laudos', 'laudos.equip']) ? pega('api/laudos') : null,
     pv('coletas.coletas') ? pega('api/coletas') : null,
-    pv('cadastros.etiquetas') ? pega('api/etiquetas-num') : null]);
+    pv('cadastros.etiquetas') ? pega('api/etiquetas-num') : null,
+    pv(['laudos.equip', 'laudos.laudos', 'cadastros.etiquetas']) ? pega('api/equipamentos') : null]);
   const out = [];
   // impressoras/equipamentos por SELB: cadastro + monitor (IP, status, local)
   const porSelb = new Map();
@@ -75,10 +76,17 @@ async function dadosBusca() {
     if (!equips.has(k)) equips.set(k, { k, patrimonio: k.startsWith('P:') ? k.slice(2) : '', nomes: new Set() });
     if (c.computador) equips.get(k).nomes.add(c.computador);
   }
+  // fichas (cadastro manual): modelo, série, local e setor também acham o equipamento
+  for (const f of fichas || []) {
+    const k = 'P:' + f.patrimonio;
+    if (!equips.has(k)) equips.set(k, { k, patrimonio: f.patrimonio, nomes: new Set() });
+    equips.get(k).ficha = f; if (f.nomePc) equips.get(k).nomes.add(f.nomePc);
+  }
   for (const e of equips.values()) {
-    const nomes = [...e.nomes];
-    out.push({ tipo: 'equip', ic: 'monitor', id: e.k, titulo: e.patrimonio ? 'Patrimônio ' + e.patrimonio : nomes[0] || e.k.slice(2), sub: nomes.join(', '),
-      texto: [e.patrimonio, ...nomes].join(' '), chave: e.patrimonio || nomes[0] || '', href: verEq ? '#equip/' + encodeURIComponent(e.k) : '', qr: e.patrimonio ? ['e', e.patrimonio] : null,
+    const nomes = [...e.nomes], f = e.ficha;
+    const desc = f ? [[EQ_TIPOS[f.tipo], f.marca, f.modelo].filter(Boolean).join(' '), [f.localNome, f.setor].filter(Boolean).join(' · ')].filter(Boolean).join(' · ') : '';
+    out.push({ tipo: 'equip', ic: 'monitor', id: e.k, titulo: e.patrimonio ? 'Patrimônio ' + e.patrimonio : nomes[0] || e.k.slice(2), sub: [desc, nomes.join(', ')].filter(Boolean).join(' · '),
+      texto: [e.patrimonio, ...nomes, f && [f.marca, f.modelo, f.serie, f.localNome, f.setor, f.responsavel, EQ_TIPOS[f.tipo]].join(' ')].join(' '), chave: e.patrimonio || nomes[0] || '', href: verEq ? '#equip/' + encodeURIComponent(e.k) : '', qr: e.patrimonio ? ['e', e.patrimonio] : null,
       et: { principal: e.patrimonio, pc: nomes.join(', ') } });
   }
   // etiquetas numeradas: pelo número (com ou sem zeros) e pelo que estão vinculadas; o item vinculado também acha pelo número
