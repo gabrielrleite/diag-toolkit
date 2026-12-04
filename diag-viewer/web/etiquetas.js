@@ -192,6 +192,7 @@ async function renderEtiquetas(arg) {
 // ---------------------------------------------------------------- ficha da etiqueta numerada (#etiqueta/123)
 const ETQ_SERV_TXT = { reparo: 'Reparo', servico: 'Serviço', manutencao: 'Manutenção', obs: 'Observação', vinculo: 'Vínculo' };
 const ETQ_VINC_TXT = { i: 'Impressora / SELB', l: 'Local', e: 'Patrimônio', livre: 'Descrição livre' };
+const ETQ_VINC_OPC = () => ({ ...(typeof podeFicha === 'function' && podeFicha() ? { ficha: 'Cadastrar equipamento' } : {}), e: 'Patrimônio já cadastrado', i: 'Impressora / SELB', l: 'Local', livre: 'Descrição livre' });
 // página do item vinculado (conforme a permissão)
 function hrefVinculo(v) {
   if (!v) return '';
@@ -211,6 +212,8 @@ async function renderEtiquetaNum(n) {
   if (!t) { const j = r ? await r.json().catch(() => ({})) : {}; el.innerHTML = `<div class="panel"><h2>Etiqueta nº ${fmtNumEtq(n)}</h2><p class="err">${esc(j.erro || 'Não foi possível abrir (sem conexão?).')}</p><a class="btn ghost" href="#etiquetas">Etiquetas QR</a></div>`; return; }
   const alt = typeof podeVer !== 'function' || podeVer('cadastros.etiquetas', 2);
   const v = t.vinculo, href = hrefVinculo(v);
+  // vinculada a um patrimônio com ficha: o histórico é o do equipamento (atendimentos completos)
+  const fichaV = v && v.tipo === 'e' && typeof lerFicha === 'function' ? await lerFicha(v.id) : null;
   const todos = (BUSCA.todos || []);
   const opc = { i: todos.filter(x => x.tipo === 'selb').map(x => [x.id, x.et.modelo || '', x.titulo]), l: todos.filter(x => x.tipo === 'local').map(x => [x.id, x.titulo, x.titulo]),
     e: todos.filter(x => x.tipo === 'equip' && x.et.principal).map(x => [x.et.principal, x.et.pc || '', x.titulo]) };
@@ -222,14 +225,16 @@ async function renderEtiquetaNum(n) {
           <small class="muted">vinculada em ${new Date(t.vinculadoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}${t.vinculadoPor ? ' por ' + esc(t.vinculadoPor) : ''}</small>
           ${alt ? '<span class="etqn-vinc-acoes"><button type="button" class="btn ghost small" id="etqnTrocar">Trocar vínculo</button><button type="button" class="btn ghost small perigo" id="etqnDesv">Desvincular</button></span>' : ''}`
         : `<span class="badge warn">não vinculada</span> <span class="muted">Escolha abaixo a que esta etiqueta pertence.</span>`}</div>
+      ${v && v.tipo === 'e' ? '<div id="etqnFicha" class="etqn-ficha"></div>' : ''}
       ${alt ? `<form class="etqn-form" id="etqnForm" ${v ? 'hidden' : ''}>
-        <div class="seg2" role="radiogroup">${Object.entries(ETQ_VINC_TXT).map(([k, txt]) => `<label class="seg-op"><input type="radio" name="etqnTipo" value="${k}" ${(v ? v.tipo : 'e') === k ? 'checked' : ''}><span>${txt}</span></label>`).join('')}</div>
-        <div class="dlg-row"><label id="etqnIdBox"><span id="etqnIdLbl">Patrimônio</span> <input id="etqnId" list="etqnLista" autocomplete="off" value="${esc(v && v.tipo !== 'livre' ? (v.tipo === 'l' ? v.texto : v.id) : '')}"><datalist id="etqnLista"></datalist></label>
+        <div class="seg2" role="radiogroup">${Object.entries(ETQ_VINC_OPC()).map(([k, txt], i) => `<label class="seg-op"><input type="radio" name="etqnTipo" value="${k}" ${(v ? v.tipo === k : i === 0) ? 'checked' : ''}><span>${txt}</span></label>`).join('')}</div>
+        <div class="dlg-row" id="etqnLinha"><label id="etqnIdBox"><span id="etqnIdLbl">Patrimônio</span> <input id="etqnId" list="etqnLista" autocomplete="off" value="${esc(v && v.tipo !== 'livre' ? (v.tipo === 'l' ? v.texto : v.id) : '')}"><datalist id="etqnLista"></datalist></label>
           <label>Descrição <input id="etqnTexto" maxlength="200" placeholder="ex.: Notebook Dell da recepção" value="${esc(v && v.tipo === 'livre' ? v.texto : '')}"></label></div>
         <p class="err" id="etqnErro" hidden></p>
-        <div class="dlg-actions">${v ? '<button type="button" class="btn ghost" id="etqnCancelar" formnovalidate>Cancelar</button>' : ''}<button type="submit" class="btn">Vincular</button></div></form>` : ''}
+        <div class="dlg-actions" id="etqnAcoes">${v ? '<button type="button" class="btn ghost" id="etqnCancelar" formnovalidate>Cancelar</button>' : ''}<button type="submit" class="btn">Vincular</button></div></form>
+        <div id="etqnFichaNova" class="etqn-ficha-nova" hidden></div>` : ''}
     </div>
-    <div class="panel"><div class="head-row"><h2>${IC('relogio')}Histórico de reparos e serviços</h2><span class="muted">${t.servicos.filter(s => s.tipo !== 'vinculo').length} registro(s)</span></div>
+    ${fichaV ? '<div class="panel" id="etqnAtd"></div>' : `<div class="panel"><div class="head-row"><h2>${IC('relogio')}Histórico de reparos e serviços</h2><span class="muted">${t.servicos.filter(s => s.tipo !== 'vinculo').length} registro(s)</span></div>
       ${alt ? `<form class="etqn-serv" id="etqnServ">
         <select id="etqnSTipo" aria-label="Tipo">${['reparo', 'servico', 'manutencao', 'obs'].map(k => `<option value="${k}">${ETQ_SERV_TXT[k]}</option>`).join('')}</select>
         <input type="date" id="etqnSData" value="${hoje}" max="${hoje}" aria-label="Data">
@@ -238,21 +243,34 @@ async function renderEtiquetaNum(n) {
       ${t.servicos.length ? `<ul class="etqn-hist">${t.servicos.slice().reverse().map(s => `<li class="${s.tipo === 'vinculo' ? 'etqn-sis' : ''}"><span class="etqn-data">${new Date(s.t).toLocaleDateString('pt-BR')}</span>
           <span class="badge${s.tipo === 'reparo' ? ' warn' : s.tipo === 'vinculo' ? '' : ' ok'}">${ETQ_SERV_TXT[s.tipo] || s.tipo}</span><span class="etqn-txt">${esc(s.texto)}${s.por ? ` <small class="muted">· ${esc(s.por)}</small>` : ''}</span>
           ${alt && s.tipo !== 'vinculo' ? `<button type="button" class="btn ghost small" data-serv-del="${esc(s.id)}" title="Apagar este registro" aria-label="Apagar">${IC('fechar')}</button>` : ''}</li>`).join('')}</ul>`
-        : '<p class="muted">Nenhum registro ainda.</p>'}</div>`;
+        : '<p class="muted">Nenhum registro ainda.</p>'}</div>`}`;
   const recarregar = () => renderEtiquetaNum(n);
   const enviar = async (url, opts) => { const rr = await api(url, { headers: { 'Content-Type': 'application/json' }, ...opts }).catch(() => null); const j = rr ? await rr.json().catch(() => ({})) : {}; if (!rr || !rr.ok) { alert(j.erro || 'Sem conexão com o servidor.'); return null; } return j; };
+  if ($('#etqnFicha')) blocoFicha($('#etqnFicha'), v.id, { ficha: fichaV, aoSalvar: recarregar });
+  if (fichaV) blocoAtendimentos($('#etqnAtd'), fichaV, { outros: t.servicos.map(sv => ({ s: { ...sv, sistema: sv.tipo === 'vinculo' }, extra: ' <small class="muted">· registrado na etiqueta</small>' })) });
   if (!alt) return;
   const form = $('#etqnForm'), tipo = () => form.querySelector('input[name="etqnTipo"]:checked').value;
   const ajustar = () => {
     const tp = tipo(); $('#etqnIdBox').hidden = tp === 'livre';
+    // cadastrar equipamento: a ficha completa no lugar do campo; salvar a ficha já vincula a etiqueta
+    const ficha = tp === 'ficha', box = $('#etqnFichaNova');
+    $('#etqnLinha').hidden = $('#etqnAcoes').hidden = ficha; box.hidden = !ficha || form.hidden;
+    if (ficha && !box.firstChild) {
+      box.innerHTML = fichaFormHtml({}, { semPatr: 'ETQ-' + fmtNumEtq(n), cancelar: !!v });
+      ligarFichaForm(box.querySelector('form'), { semPatr: 'ETQ-' + fmtNumEtq(n), onCancelar: () => { form.hidden = true; box.hidden = true; } }).then(async f => {
+        if (f && await enviar('api/etiquetas-num/' + n, { method: 'PUT', body: JSON.stringify({ vinculo: { tipo: 'e', id: f.patrimonio, texto: tituloFicha(f) } }) })) { BUSCA.em = 0; recarregar(); }
+      });
+      setTimeout(() => { const p = box.querySelector('[name=patrimonio]'); if (p && matchMedia('(pointer: fine)').matches) p.focus(); });
+    }
+    if (ficha) return;
     $('#etqnIdLbl').textContent = { i: 'SELB', l: 'Local', e: 'Patrimônio' }[tp] || '';
     $('#etqnTexto').placeholder = tp === 'livre' ? 'ex.: Notebook Dell da recepção' : 'opcional: observação do item';
     $('#etqnLista').innerHTML = (opc[tp] || []).map(([id, , rot]) => `<option value="${esc(tp === 'l' ? rot : id)}">${esc(rot)}</option>`).join('');
   };
   form.querySelectorAll('input[name="etqnTipo"]').forEach(x => x.onchange = () => { $('#etqnId').value = ''; ajustar(); });
   ajustar();
-  if ($('#etqnTrocar')) $('#etqnTrocar').onclick = () => { form.hidden = false; $('#etqnId').focus(); };
-  if ($('#etqnCancelar')) $('#etqnCancelar').onclick = () => { form.hidden = true; };
+  if ($('#etqnTrocar')) $('#etqnTrocar').onclick = () => { form.hidden = false; ajustar(); if (tipo() !== 'ficha') $('#etqnId').focus(); };
+  if ($('#etqnCancelar')) $('#etqnCancelar').onclick = () => { form.hidden = true; $('#etqnFichaNova').hidden = true; };
   if ($('#etqnDesv')) $('#etqnDesv').onclick = async () => { if (confirm('Tirar o vínculo desta etiqueta? O histórico continua.') && await enviar('api/etiquetas-num/' + n, { method: 'PUT', body: JSON.stringify({ vinculo: null }) })) recarregar(); };
   form.onsubmit = async e => {
     e.preventDefault();
@@ -264,7 +282,7 @@ async function renderEtiquetaNum(n) {
     else { if (!val) return erro('Informe o patrimônio.'); const E = opc.e.find(x => x[0] === val); vinculo = { tipo: 'e', id: val, texto: texto || (E ? E[1] : '') }; }
     if (await enviar('api/etiquetas-num/' + n, { method: 'PUT', body: JSON.stringify({ vinculo }) })) { BUSCA.em = 0; recarregar(); }
   };
-  $('#etqnServ').onsubmit = async e => {
+  if ($('#etqnServ')) $('#etqnServ').onsubmit = async e => {
     e.preventDefault();
     const corpo = { tipo: $('#etqnSTipo').value, texto: $('#etqnSTexto').value.trim(), quando: $('#etqnSData').value + 'T12:00:00' };
     if (corpo.texto && await enviar('api/etiquetas-num/' + n + '/servicos', { method: 'POST', body: JSON.stringify(corpo) })) recarregar();

@@ -35,7 +35,7 @@ const MODULOS = [
   ['laudos', 'Laudos e equipamentos', 'Laudos, modelos de laudo e equipamentos', [
     ['laudos', 'Laudos', 'laudos numerados e assinatura digital'],
     ['modelos', 'Modelos de laudo', 'campos, textos e numeração'],
-    ['equip', 'Equipamentos', 'histórico por patrimônio']]],
+    ['equip', 'Equipamentos', 'ficha (cadastro pelo celular) e histórico por patrimônio']]],
   ['config', 'Configurações', 'Sistema (intervalos, alertas...), textos e códigos por modelo', [
     ['sistema', 'Sistema', 'intervalos, limites, alertas, mapa e envios'],
     ['textos', 'Textos', 'nomes das abas, ajudas e campos da entrega manual'],
@@ -248,6 +248,7 @@ function regraDaRota(p, metodo) {
   if (p === '/api/receb-textos') return ver ? { mods: [], nivel: 0 } : r('config.textos'); // textos da interface: todos leem
   if (p === '/api/config') return r('config.sistema');
   if (/^\/api\/etiquetas-num(\/|$)/.test(p)) return r('cadastros.etiquetas');
+  if (/^\/api\/equipamentos(\/|$)/.test(p)) return ver ? r(['laudos.equip', 'laudos.laudos', 'cadastros.etiquetas']) : r('laudos.equip');
   // downloads personalizados: baixar = página Downloads; criar/editar = Configurações; a lista também serve à janela do visitante
   if (p === '/api/downloads' && ver) return r(['coletas.downloads', 'config.downloads', 'usuarios.visitante']);
   if (/^\/api\/downloads(\/|$)/.test(p)) return ver ? r(['coletas.downloads', 'config.downloads']) : r('config.downloads');

@@ -1407,3 +1407,78 @@ kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--line-2); 
 .etqn-data { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12.5px; }
 .etqn-txt { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 600px) { .etqn-hist li { grid-template-columns: auto 1fr auto; } .etqn-hist .etqn-data { grid-column: 1 / -1; } }
+
+/* ficha do equipamento (cadastro manual pelo celular) */
+.etqn-ficha, .eq-ficha { margin-top: 12px; }
+.eqf-resumo { display: flex; gap: 14px; align-items: flex-start; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+.eqf-foto { flex: none; width: 120px; height: 120px; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); background: var(--panel); display: block; }
+.eqf-foto img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.eqf-dados { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.eqf-tit { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.eqf-tit .btn { margin-left: auto; }
+.eqf-dados dl { margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px 14px; }
+.eqf-dados dt { font-size: 11.5px; color: var(--muted); }
+.eqf-dados dd { margin: 0; overflow-wrap: anywhere; }
+.eqf-vazia { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px dashed var(--line-2); border-radius: 10px; }
+.eqf-form { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px dashed var(--line-2); border-radius: 10px; margin-top: 4px; }
+.eqf-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+.eqf-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.eqf-form label[hidden] { display: none; }
+.eqf-form label.eqf-check { flex-direction: row; align-items: center; gap: 8px; align-self: end; padding-bottom: 8px; font-weight: 500; color: var(--text); }
+.eqf-form input[readonly] { opacity: .75; }
+.eqf-form textarea { resize: vertical; }
+.eqf-config summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); padding: 4px 0; }
+.eqf-config[open] summary { margin-bottom: 8px; }
+#eqCad { margin-bottom: 14px; }
+.eqf-zoom { max-width: min(96vw, 900px); }
+.eqf-zoom img { max-width: 100%; max-height: 75vh; display: block; margin: 0 auto 10px; border-radius: 8px; }
+@media (max-width: 600px) {
+  .eqf-resumo { flex-direction: column; }
+  .eqf-foto { width: 100%; height: 180px; }
+  .eqf-grade { grid-template-columns: 1fr 1fr; }
+  .eqf-grade > label:first-child, .eqf-form label.eqf-foto-in { grid-column: 1 / -1; }
+  .eqf-form input, .eqf-form select, .eqf-form textarea { font-size: 16px; } /* sem zoom ao focar no iPhone */
+}
+.eqf-grade > * { min-width: 0; }
+.eqf-form input:not([type=checkbox]):not([type=file]), .eqf-form select, .eqf-form textarea { width: 100%; box-sizing: border-box; min-width: 0; }
+.eqf-form input[type=file] { max-width: 100%; }
+.etqn-ficha-nova .eqf-form { margin-top: 10px; }
+/* ficha completa e atendimentos */
+.eqf-sec { border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; background: var(--panel-2); }
+.eqf-sec[hidden] { display: none; }
+.eqf-sec > summary { cursor: pointer; font-weight: 700; font-size: 13.5px; padding: 10px 0; list-style-position: inside; }
+.eqf-sec[open] > summary { border-bottom: 1px solid var(--line); margin-bottom: 10px; }
+.eqf-sec[open] { padding-bottom: 12px; }
+.eqf-larga { grid-column: 1 / -1; }
+.eqf-grupo h4 { margin: 4px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.eqf-obs-txt { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.eqf-atd { border: 1px solid var(--accent); border-radius: 10px; padding: 10px 12px 12px; margin: 0; }
+.eqf-atd legend { font-weight: 700; padding: 0 6px; }
+.atd-campos { display: flex; flex-direction: column; gap: 12px; }
+.atd-det { display: flex; flex-direction: column; gap: 12px; }
+.atd-det[hidden] { display: none; }
+.atd-tipos { display: flex; flex-wrap: wrap; gap: 6px; }
+.atd-tipo, .atd-chip { cursor: pointer; flex-direction: row !important; }
+.atd-tipo input, .atd-chip input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.atd-tipo span { display: inline-block; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--line-2); font-size: 13px; font-weight: 600; color: var(--text); }
+.atd-tipo input:checked + span { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.atd-tipo input:focus-visible + span, .atd-chip input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.atd-rot { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.atd-feitos { display: flex; flex-direction: column; gap: 8px; }
+.atd-grupo small { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: 4px; }
+.atd-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.atd-chip span { display: inline-block; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--line); font-size: 12.5px; font-weight: 500; color: var(--text); background: var(--panel); }
+.atd-chip input:checked + span { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, transparent); font-weight: 600; }
+.atd-chip input:checked + span::before { content: '✓ '; }
+.atd-lista { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 2px; }
+.atd-feito { font-size: 11.5px; padding: 2px 7px; border-radius: 6px; background: var(--panel-2); border: 1px solid var(--line); }
+.atd-pecas { display: block; font-size: 12.5px; margin: 2px 0; }
+.atd-hist .etqn-txt small { display: block; margin-top: 2px; }
+.atd-form { margin-bottom: 12px; }
+@media (max-width: 600px) {
+  .atd-hist li { grid-template-columns: auto 1fr auto; row-gap: 6px; }
+  .atd-hist li > .etqn-data { grid-row: 1; grid-column: 1; }
+  .atd-hist li > .badge { grid-row: 1; grid-column: 2; justify-self: start; }
+  .atd-hist li > :last-child { grid-row: 1; grid-column: 3; }
+  .atd-hist li > .etqn-txt { grid-row: 2; grid-column: 1 / -1; }
+}
