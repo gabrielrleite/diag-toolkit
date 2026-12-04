@@ -123,7 +123,7 @@ function escolherCategoria(n) {
     d.innerHTML = `<form method="dialog"><h2>Definir categoria</h2><p>${n} local(is) selecionado(s).</p>
       <div class="lc-esc">${CAD.categorias.map((c, i) => `<label class="chk"><input type="radio" name="catEsc" value="${esc(c.id)}" ${!i ? 'checked' : ''}> ${catBadge(c)}</label>`).join('')}
         <label class="chk"><input type="radio" name="catEsc" value="" ${!CAD.categorias.length ? 'checked' : ''}> <span class="muted">sem categoria</span></label></div>
-      <div class="dlg-actions"><button class="btn ghost" value="x">Cancelar</button><button class="btn" value="ok">Aplicar</button></div></form>`;
+      <div class="dlg-actions"><button class="btn ghost" value="x" formnovalidate>Cancelar</button><button class="btn" value="ok">Aplicar</button></div></form>`;
     document.body.appendChild(d);
     d.addEventListener('close', () => { const v = d.querySelector('input[name="catEsc"]:checked').value; d.remove(); resolve(d.returnValue === 'ok' ? v : null); });
     d.showModal();
@@ -154,7 +154,7 @@ function pedirValor({ titulo, texto, valor = '', sugestoes = [], rotulo = 'Valor
     d.innerHTML = `<form method="dialog"><h2>${esc(titulo)}</h2>${texto ? `<p>${texto}</p>` : ''}
       <label>${esc(rotulo)}<input id="pvIn" value="${esc(valor)}" list="pvDl" autocomplete="off"></label>
       <datalist id="pvDl">${sugestoes.map(v => `<option value="${esc(v)}">`).join('')}</datalist>
-      <div class="dlg-actions"><button class="btn ghost" value="x">Cancelar</button><button class="btn" value="ok" id="pvOk">Aplicar</button></div></form>`;
+      <div class="dlg-actions"><button class="btn ghost" value="x" formnovalidate>Cancelar</button><button class="btn" value="ok" id="pvOk">Aplicar</button></div></form>`;
     document.body.appendChild(d);
     d.addEventListener('close', () => {
       const v = d.querySelector('#pvIn').value.trim();
@@ -446,7 +446,7 @@ function escolherPrincipal(nomes, sugestoes) {
       <div class="lc-esc">${nomes.map(n => `<label class="chk"><input type="radio" name="lcP" value="${esc(n)}" ${n === pre ? 'checked' : ''}> ${esc(n)}</label>`).join('')}
         <label class="chk"><input type="radio" name="lcP" value=""> outro local: <input id="lcPOutro" list="lcPDl" placeholder="nome do local principal" autocomplete="off"></label></div>
       <datalist id="lcPDl">${sugestoes.filter(v => !nomes.some(n => nrm(n) === nrm(v))).map(v => `<option value="${esc(v)}">`).join('')}</datalist>
-      <div class="dlg-actions"><button class="btn ghost" value="x">Cancelar</button><button class="btn" value="ok">Unificar</button></div></form>`;
+      <div class="dlg-actions"><button class="btn ghost" value="x" formnovalidate>Cancelar</button><button class="btn" value="ok">Unificar</button></div></form>`;
     document.body.appendChild(d);
     d.querySelector('#lcPOutro').addEventListener('focus', () => { d.querySelector('input[name="lcP"][value=""]').checked = true; });
     d.addEventListener('close', () => {

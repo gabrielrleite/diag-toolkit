@@ -54,7 +54,7 @@ async function route() {
   if (typeof atualizarEu === 'function') await atualizarEu();
   NAV.semPermissao = '';
   if (typeof avisoSoLeitura === 'function') avisoSoLeitura(modDaRota());
-  if (typeof podeVer === 'function' && !podeVer(modDaRota())) {
+  if (typeof podeVer === 'function' && !podeVer(modDaRota(), nivelDaRota())) {
     const it = NAV_ITENS.find(i => i.k === navChave()); NAV.semPermissao = it ? valor(it.t) : 'esta página';
     history.replaceState(null, '', '#inicio'); showModule('inicio'); return renderInicio();
   }
