@@ -148,6 +148,8 @@ function regraDaRota(p, metodo) {
   }
   if (p === '/api/receb-textos') return ver ? { mods: [], nivel: 0 } : r('config'); // textos da interface: todos leem
   if (p === '/api/config') return r('config');
+  // downloads personalizados: baixar = Remoção de hardware (página Downloads); criar/editar = Configurações
+  if (/^\/api\/downloads(\/|$)/.test(p)) return ver ? r(['coletas', 'config']) : r('config');
   if (p === '/api/auditoria' || /^\/api\/arquivo(\/|$)/.test(p)) return r('auditoria');
   return null; // sem regra: só precisa estar logado
 }

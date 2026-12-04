@@ -145,6 +145,8 @@ function renderConfig() {
       ${card('#receb/treino', 'cerebro', txtAba('treino', 'Treinamento') + ' do OCR', 'exemplos de folhas para melhorar a leitura')}
       ${card('#receb/codigos', 'tag', 'Códigos por modelo', 'código do cartucho de cada modelo e cor')}
       ${card('#receb/locais', 'local', 'Categorias e endereço padrão', 'na página Locais: botões Categorias e Endereço padrão')}</div></div>
+    <div class="panel"><div class="head-row"><h2>Downloads</h2></div><div class="atalhos">
+      ${card('#config/downloads', 'download', 'Downloads personalizados', 'pacotes .zip para os PCs (ex.: instalador do Office) e trechos editáveis dos .bat')}</div></div>
     <div class="panel"><div class="head-row"><h2>Laudos</h2></div><div class="atalhos">
       ${card('#modelos', 'doc', 'Modelos de laudo', 'campos, textos e numeração dos laudos')}</div></div>
     <div class="panel"><div class="head-row"><h2>Este aparelho</h2></div><div class="atalhos" id="cfgAparelho">

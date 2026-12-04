@@ -4,6 +4,34 @@
   const box = document.getElementById('tokBox'), inp = document.getElementById('tok'), msg = document.getElementById('msg');
   const err = t => { msg.textContent = t; msg.hidden = !t; };
 
+  // token: o da Central (sessão do usuário ou token de leitura), também o "lembrado" no aparelho
+  if (!tok) { try { tok = localStorage.getItem('diagReadToken') || ''; } catch (e) { /* sem storage */ } }
+  const esc = t => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const tam = b => b < 1048576 ? Math.round(b / 1024) + ' KB' : (b / 1048576).toFixed(1) + ' MB';
+  // downloads personalizados (Configurações › Downloads personalizados)
+  async function extras() {
+    try {
+      const r = await fetch('../api/downloads', { headers: tok ? { 'X-Token': tok } : {}, cache: 'no-store' });
+      if (!r.ok) return;
+      const lista = (await r.json()).downloads.filter(d => d.ativo);
+      if (!lista.length) return;
+      const box = document.getElementById('dlExtras');
+      box.innerHTML = lista.map(d => `<section class="dl-card"><span class="dl-ic"><svg class="ic" aria-hidden="true"><use href="../icones.svg#i-download"/></svg></span>
+        <h3>${esc(d.nome)}</h3><p class="muted" style="margin:0">${esc(d.descricao || '')}</p><p class="muted" style="margin:0"><small>${d.arquivos} arquivo(s) · ${tam(d.bytes)}</small></p>
+        <a class="btn" href="../api/downloads/${esc(d.id)}/baixar" data-extra="${esc(d.id)}" data-nome="${esc(d.nome)}">Baixar</a></section>`).join('');
+      box.hidden = false; document.getElementById('dlExtrasTit').hidden = false;
+      box.querySelectorAll('[data-extra]').forEach(a => a.addEventListener('click', async e => {
+        e.preventDefault(); err('');
+        const rr = await fetch(a.href, { headers: tok ? { 'X-Token': tok } : {}, cache: 'no-store' }).catch(() => null);
+        if (!rr || !rr.ok) { err(rr && rr.status === 403 ? 'Sem permissão para baixar este pacote.' : 'Não foi possível baixar (entre na Central e volte aqui).'); return; }
+        const obj = URL.createObjectURL(await rr.blob()), l = document.createElement('a');
+        l.href = obj; l.download = a.dataset.nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') + '.zip';
+        document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(obj), 5000);
+      }));
+    } catch (e) { /* sem servidor: só os pacotes fixos */ }
+  }
+  extras();
+
   async function baixar(tipo) {
     err('');
     const url = '../api/coleta/pacote.zip' + (tipo === 'diagnostico' ? '?tipo=diagnostico' : '');
