@@ -57,6 +57,7 @@ function desenharConfigSistema(box, j) {
         <dt>OCR no servidor (OCR_URL)</dt><dd>${S.ocr ? esc(S.ocr) : '<span class="muted">não usado (OCR no navegador)</span>'}</dd>
         <dt>App Android (APP_APK_URL)</dt><dd class="mono">${esc(S.apk)}</dd>
       </dl></div>`;
+  if (typeof tornarRecolhivel === 'function') tornarRecolhivel(box, 'config');
   // salvar um grupo: só os campos alterados
   box.querySelectorAll('[data-cfg-salvar]').forEach(b => b.onclick = async () => {
     const painel = b.closest('.cfg-grupo'), msg = painel.querySelector('.cfg-msg'), valores = {};

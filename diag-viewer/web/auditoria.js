@@ -26,7 +26,8 @@ const diaIso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '
 async function renderAuditoria() {
   const el = $('#mod-auditoria');
   if (!AUD.de) { AUD.de = diaIso(new Date(Date.now() - 6 * 86400000)); AUD.ate = diaIso(new Date()); }
-  el.innerHTML = `<div class="panel">
+  const pv = k => typeof podeVer !== 'function' || podeVer(k), verAud = pv('auditoria.auditoria'), verArq = pv('auditoria.arquivo');
+  el.innerHTML = `<div class="panel"${verAud ? '' : ' hidden'}>
       <div class="head-row"><h2>${IC('escudo')}Quem fez o quê</h2><div class="filters" style="margin:0"><button class="btn ghost small" id="audCsv">${IC('download')}Planilha (CSV)</button></div></div>
       <div class="filters aud-filtros">
         <label>De <input type="date" id="audDe" value="${esc(AUD.de)}"></label><label>Até <input type="date" id="audAte" value="${esc(AUD.ate)}"></label>
@@ -36,7 +37,7 @@ async function renderAuditoria() {
         <span class="muted" id="audN"></span></div>
       <div id="audTab"><p class="muted">Carregando…</p></div>
     </div>
-    <div class="panel"><div class="head-row"><h2>${IC('pasta')}Arquivo</h2></div>
+    <div class="panel"${verArq ? '' : ' hidden'}><div class="head-row"><h2>${IC('pasta')}Arquivo</h2></div>
       <p class="muted">Dados que passaram do prazo de guarda não são apagados: vão para o arquivo do servidor (<code>arquivo/</code> na pasta de dados), um arquivo por tipo e mês. A auditoria fica aqui no mês corrente e vai para o arquivo nos meses seguintes (a busca acima já inclui os meses arquivados).</p>
       <div id="audArq"><p class="muted">Carregando…</p></div></div>`;
   const ler = () => { AUD.de = $('#audDe').value; AUD.ate = $('#audAte').value; AUD.usuario = $('#audUsu').value; AUD.acao = $('#audAcao').value; AUD.q = $('#audQ').value.trim(); };
@@ -44,7 +45,8 @@ async function renderAuditoria() {
   ['audDe', 'audAte', 'audUsu', 'audAcao'].forEach(id => $('#' + id).addEventListener('change', () => { ler(); buscarAuditoria(); }));
   $('#audQ').addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { ler(); buscarAuditoria(); }, 350); });
   $('#audCsv').onclick = () => baixarApi('api/auditoria?' + qsAud() + '&formato=csv', `auditoria-${AUD.de}-a-${AUD.ate}.csv`);
-  buscarAuditoria(); listarArquivo();
+  if (typeof tornarRecolhivel === 'function') tornarRecolhivel(el, 'auditoria');
+  if (verAud) buscarAuditoria(); if (verArq) listarArquivo();
 }
 const qsAud = () => new URLSearchParams({ de: AUD.de, ate: AUD.ate, ...(AUD.usuario ? { usuario: AUD.usuario } : {}), ...(AUD.acao ? { acao: AUD.acao } : {}), ...(AUD.q ? { q: AUD.q } : {}) }).toString();
 async function buscarAuditoria(mais = false) {
