@@ -38,6 +38,20 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="centraldiag" android:host="q" />
             </intent-filter>
+            <!-- o próprio link do QR (http://servidor/q/...): leitores de QR e Android antigos oferecem abrir no app.
+                 O servidor muda de instalação para instalação, então vale para qualquer host, só nesses caminhos. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:host="*" />
+                <data android:pathPattern="/q/i/.*" />
+                <data android:pathPattern="/q/l/.*" />
+                <data android:pathPattern="/q/e/.*" />
+                <data android:pathPattern="/q/n/.*" />
+            </intent-filter>
         </activity>
     </application>
 </manifest>

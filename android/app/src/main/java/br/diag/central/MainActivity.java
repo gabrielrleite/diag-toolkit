@@ -121,8 +121,10 @@ public class MainActivity extends Activity {
             });
         }
         setContentView(caixa);
-        if (salvo != null) web.restoreState(salvo);
-        else { String h = hashDoQr(getIntent()); web.loadUrl(h == null ? INICIO : INICIO + "#" + h); }
+        String hq = hashDoQr(getIntent());
+        setIntent(new Intent()); // o QR é usado uma vez (não reabre o item ao recriar a tela)
+        if (salvo != null && hq == null) web.restoreState(salvo);
+        else web.loadUrl(hq == null ? INICIO : INICIO + "#" + hq);
         // atualização já baixada de outra vez e silenciosa: aplica ao abrir, antes de começar a usar
         if (salvo == null && apkNovo().isFile() && prefs.getInt("apkCodigo", 0) > versaoCodigo() && atualizaSozinho()) instalarAtualizacao();
         else if (prefs.getInt("apkCodigo", 0) <= versaoCodigo()) apkNovo().delete();
@@ -154,7 +156,7 @@ public class MainActivity extends Activity {
         super.onNewIntent(i);
         // etiqueta QR lida com o app já aberto: vai direto ao item
         String h = hashDoQr(i);
-        if (h != null) { web.evaluateJavascript("location.hash = " + JSONObject.quote(h), null); return; }
+        if (h != null) { abrirHash(h); return; }
         if (!ACAO_INSTALAR.equals(i.getAction())) return;
         int st = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
         if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) {
@@ -166,12 +168,21 @@ public class MainActivity extends Activity {
         }
     }
 
-    // centraldiag://q/tipo/id (vem da página /q/tipo/id do servidor) -> "qr/tipo/id" (a Central escolhe a página)
+    // mesmo item de novo (hash igual) não dispara hashchange: chama a rota direto
+    void abrirHash(String h) {
+        String q = JSONObject.quote(h);
+        web.evaluateJavascript("(function(h){ if (location.hash === '#' + h && typeof route === 'function') route(); else location.hash = h; })(" + q + ")", null);
+    }
+
+    // centraldiag://q/tipo/id (redirecionamento do servidor) ou o próprio link http(s)://servidor/q/tipo/id
+    // -> "qr/tipo/id" (a Central escolhe a página conforme a permissão)
     static String hashDoQr(Intent i) {
         if (i == null || !Intent.ACTION_VIEW.equals(i.getAction()) || i.getData() == null) return null;
         Uri u = i.getData();
-        if (!"centraldiag".equals(u.getScheme()) || !"q".equals(u.getHost())) return null;
         java.util.List<String> seg = u.getPathSegments();
+        if ("centraldiag".equals(u.getScheme()) && "q".equals(u.getHost())) { /* seg = [tipo, id] */ }
+        else if (("http".equals(u.getScheme()) || "https".equals(u.getScheme())) && seg.size() == 3 && "q".equals(seg.get(0))) seg = seg.subList(1, 3);
+        else return null;
         if (seg.size() != 2 || !seg.get(0).matches("[ilen]") || seg.get(1).isEmpty() || seg.get(1).length() > 80) return null;
         return "qr/" + seg.get(0) + "/" + Uri.encode(seg.get(1));
     }
