@@ -24,6 +24,16 @@ function resolverQr(h) {
   if (m && id && m[1] === 'i') destino = pv('impressoras.status') ? 'receb/impressoras~' + encodeURIComponent(id.toUpperCase()) : pv('cadastros.selbs') ? 'receb/selbs~' + encodeURIComponent(id.toUpperCase()) : 'inicio';
   if (m && id && m[1] === 'l' && pv('cadastros.locais')) destino = 'receb/locais~' + encodeURIComponent(id);
   if (m && id && m[1] === 'e' && pv('laudos.equip')) destino = 'equip/' + encodeURIComponent('P:' + id);
+  // etiqueta numerada com link secreto (lida pelo leitor da Central): abre o link, como a câmera do celular faria
+  if (m && /^\d{1,6}$/.test(id) && m[1] === 'n' && !NAV.qrConferido) {
+    const seguir = () => { NAV.qrConferido = true; try { resolverQr(h); } finally { NAV.qrConferido = false; } };
+    api('api/qr-destino/' + (+id)).then(r => r.ok ? r.json() : null).then(j => {
+      if (!j || !j.url) return seguir();
+      if (typeof APP !== 'undefined' && APP && window.DiagApp) { DiagApp.abrirNoNavegador(j.url); history.back(); }
+      else location.href = j.url;
+    }).catch(seguir);
+    return;
+  }
   if (m && /^\d{1,6}$/.test(id) && m[1] === 'n' && pv('cadastros.etiquetas')) destino = 'etiqueta/' + (+id); // etiqueta numerada
   if (destino === 'inicio' && m) NAV.semPermissao = 'a etiqueta lida';
   history.replaceState(null, '', '#' + destino);
@@ -166,6 +176,12 @@ document.addEventListener('keydown', e => {
   b.innerHTML = `${IC('busca')}<span>Buscar</span><kbd>Ctrl K</kbd>`;
   b.onclick = () => abrirBusca();
   top.querySelector('.pg').after(b);
+  // celular: botão direto para o leitor de etiqueta, ao lado da busca
+  const q = document.createElement('button');
+  q.type = 'button'; q.id = 'btnLerQr'; q.className = 'btn ghost busca-btn ler-qr-btn noprint'; q.title = 'Ler etiqueta QR'; q.setAttribute('aria-label', 'Ler etiqueta QR');
+  q.innerHTML = IC('qr');
+  q.onclick = () => lerEtiqueta(t => { if (!abrirLido(t)) abrirBusca(t); });
+  b.after(q);
 })();
 
 // ---------------------------------------------------------------- leitura da etiqueta
@@ -178,44 +194,94 @@ function abrirLido(t) {
   if (h) { location.hash = h[1]; return true; }
   return false;
 }
-async function decodificar(fonte, w, h) {
-  if ('BarcodeDetector' in window) {
-    try { const r = await new BarcodeDetector({ formats: ['qr_code'] }).detect(fonte); if (r.length) return r[0].rawValue; } catch { /* sem suporte: jsQR */ }
-  }
-  if (typeof jsQR !== 'function') await carregarScript('vendor/jsQR.js');
-  const c = document.createElement('canvas'), esc2 = Math.min(1, 1200 / Math.max(w, h));
-  c.width = Math.round(w * esc2); c.height = Math.round(h * esc2);
-  const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(fonte, 0, 0, c.width, c.height);
+// ---- decodificação: BarcodeDetector (nativo, rápido) quando existe; senão jsQR num recorte do centro e no quadro todo
+const LEITOR = { det: undefined, cv: null };
+async function detectorNativo() {
+  if (LEITOR.det !== undefined) return LEITOR.det;
+  LEITOR.det = null;
+  try { if ('BarcodeDetector' in window && (await BarcodeDetector.getSupportedFormats()).includes('qr_code')) LEITOR.det = new BarcodeDetector({ formats: ['qr_code'] }); } catch { /* sem suporte */ }
+  return LEITOR.det;
+}
+// frac: lado do recorte central (fração do menor lado); max: maior lado depois de reduzir
+function jsqrEm(fonte, w, h, frac, max) {
+  const lado = Math.min(w, h) * frac, sx = frac < 1 ? (w - lado) / 2 : 0, sy = frac < 1 ? (h - lado) / 2 : 0, sw = frac < 1 ? lado : w, sh = frac < 1 ? lado : h;
+  const k = Math.min(1, max / Math.max(sw, sh));
+  const c = LEITOR.cv || (LEITOR.cv = document.createElement('canvas'));
+  c.width = Math.round(sw * k); c.height = Math.round(sh * k);
+  const ctx = c.getContext('2d', { willReadFrequently: true }); ctx.drawImage(fonte, sx, sy, sw, sh, 0, 0, c.width, c.height);
   const r = jsQR(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height, { inversionAttempts: 'attemptBoth' });
   return r ? r.data : '';
 }
-// câmera ao vivo (só em https/localhost) ou foto (funciona em qualquer endereço e no app)
+// tentativas: [[frac, max]...] — ao vivo, só o centro (rápido); na foto, várias escalas
+async function decodificar(fonte, w, h, tentativas = [[1, 1200], [0.6, 1000], [1, 700]]) {
+  const det = await detectorNativo();
+  if (det) { try { const r = await det.detect(fonte); if (r.length) return r[0].rawValue; } catch { /* cai no jsQR */ } if (tentativas.length < 3) return ''; }
+  if (typeof jsQR !== 'function') await carregarScript('vendor/jsQR.js');
+  for (const [f, m] of tentativas) { const t = jsqrEm(fonte, w, h, f, m); if (t) return t; }
+  return '';
+}
+
+// ---- leitor: tela cheia com mira, lanterna e zoom (quando a câmera tem), número digitado e foto como alternativa.
+// Câmera ao vivo: app Android (a página é https dentro do app) e site em https/localhost; no site em http, só foto.
 function lerEtiqueta(achou) {
-  const aoVivo = window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia && !(typeof APP !== 'undefined' && APP);
-  if (!aoVivo) return lerPorFoto(achou);
-  const d = document.createElement('dialog'); d.className = 'dlg dlg-camera';
-  d.innerHTML = `<h2>Aponte para a etiqueta QR</h2><video playsinline muted></video><p class="muted" id="camMsg">Abrindo a câmera…</p>
-    <div class="dlg-actions"><button type="button" class="btn ghost" id="camFoto">Tirar foto</button><button type="button" class="btn ghost" id="camFechar">Fechar</button></div>`;
+  const aoVivo = window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia;
+  const d = document.createElement('dialog'); d.className = 'leitor' + (aoVivo ? '' : ' sem-video');
+  d.innerHTML = `<div class="leitor-topo"><b>Ler etiqueta</b><button type="button" class="leitor-x" data-l="fechar" aria-label="Fechar">${IC('fechar')}</button></div>
+    <div class="leitor-cena">${aoVivo ? '<video playsinline muted autoplay></video>' : ''}<div class="leitor-mira"><i></i><i></i><i></i><i></i></div></div>
+    <div class="leitor-baixo">
+      <p class="leitor-msg" data-l="msg">${aoVivo ? 'Abrindo a câmera…' : 'A câmera ao vivo só funciona no app ou com o site em https. Tire uma foto da etiqueta ou digite o número.'}</p>
+      <div class="leitor-ctl"><input type="range" data-l="zoom" min="1" max="1" step="0.1" value="1" aria-label="Zoom" hidden>
+        <button type="button" class="leitor-bt" data-l="luz" hidden>${IC('lampada')}<span>Lanterna</span></button>
+        <button type="button" class="leitor-bt${aoVivo ? '' : ' forte'}" data-l="foto">${IC('camera')}<span>${aoVivo ? 'Foto' : 'Tirar foto'}</span></button></div>
+      <form class="leitor-num" data-l="num"><input inputmode="numeric" autocomplete="off" placeholder="nº da etiqueta (ex.: 123)" aria-label="Número da etiqueta"><button class="btn" type="submit">Abrir</button></form>
+    </div>`;
   document.body.appendChild(d); d.showModal();
-  const v = d.querySelector('video'); let fluxo = null, parar = false;
+  const $l = k => d.querySelector(`[data-l="${k}"]`), msg = t => { $l('msg').textContent = t; };
+  let fluxo = null, parar = false, faixa = null;
   const fim = () => { parar = true; if (fluxo) fluxo.getTracks().forEach(t => t.stop()); };
+  const pronto = t => { if (parar) return; fim(); try { navigator.vibrate && navigator.vibrate(60); } catch { /* sem vibração */ } d.classList.add('leu'); setTimeout(() => { d.close(); achou(t); }, 180); };
   d.addEventListener('close', () => { fim(); d.remove(); });
-  d.querySelector('#camFechar').onclick = () => d.close();
-  d.querySelector('#camFoto').onclick = () => { d.close(); lerPorFoto(achou); };
-  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } }).then(async s => {
-    fluxo = s; v.srcObject = s; await v.play(); d.querySelector('#camMsg').textContent = 'Procurando o QR…';
-    while (!parar) {
-      if (v.videoWidth) { const t = await decodificar(v, v.videoWidth, v.videoHeight).catch(() => ''); if (t && !parar) { d.close(); achou(t); return; } }
-      await new Promise(r => setTimeout(r, 250));
+  d.addEventListener('cancel', () => fim());
+  $l('fechar').onclick = () => d.close();
+  $l('foto').onclick = () => lerPorFoto(t => pronto(t));
+  $l('num').onsubmit = e => {
+    e.preventDefault(); const v = e.target.querySelector('input').value.trim(); if (!v) return;
+    pronto(/^\d{1,6}$/.test(v) ? '#etiqueta/' + (+v) : v); // número: a etiqueta; outro texto: vira busca
+  };
+  if (!aoVivo) return;
+  navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } }).then(async s => {
+    if (parar) { s.getTracks().forEach(t => t.stop()); return; }
+    fluxo = s; faixa = s.getVideoTracks()[0];
+    const v = d.querySelector('video'); v.srcObject = s;
+    try { await v.play(); } catch { /* autoplay: segue */ }
+    const caps = faixa.getCapabilities ? faixa.getCapabilities() : {};
+    try { if (caps.focusMode && caps.focusMode.includes('continuous')) await faixa.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch { /* sem foco contínuo */ }
+    if (caps.torch) { let on = false; const b = $l('luz'); b.hidden = false; b.onclick = async () => { on = !on; try { await faixa.applyConstraints({ advanced: [{ torch: on }] }); b.classList.toggle('on', on); } catch { b.hidden = true; } }; }
+    if (caps.zoom && caps.zoom.max > caps.zoom.min) {
+      const z = $l('zoom'); z.min = caps.zoom.min; z.max = Math.min(caps.zoom.max, 8); z.step = caps.zoom.step || 0.1; z.value = (faixa.getSettings().zoom || caps.zoom.min); z.hidden = false;
+      z.oninput = () => faixa.applyConstraints({ advanced: [{ zoom: +z.value }] }).catch(() => {});
     }
-  }).catch(() => { d.querySelector('#camMsg').textContent = 'Sem acesso à câmera. Use "Tirar foto".'; });
+    msg('Aponte para o QR da etiqueta, dentro do quadro.');
+    // ao vivo: o centro (onde fica a mira) a cada ~120 ms; de vez em quando, o quadro todo
+    let n = 0;
+    while (!parar) {
+      if (v.videoWidth && !document.hidden) {
+        const t = await decodificar(v, v.videoWidth, v.videoHeight, n++ % 4 === 3 ? [[1, 900]] : [[0.7, 640]]).catch(() => '');
+        if (t) return pronto(t);
+      }
+      await new Promise(r => setTimeout(r, 120));
+    }
+  }).catch(e => {
+    msg(e && e.name === 'NotAllowedError' ? 'Sem permissão para a câmera. Libere nas configurações do navegador/app, ou use a foto ou o número.' : 'Não consegui abrir a câmera. Use a foto ou digite o número.');
+    $l('foto').classList.add('forte');
+  });
 }
 function lerPorFoto(achou) {
   const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; i.setAttribute('capture', 'environment');
   i.onchange = async () => {
     const f = i.files && i.files[0]; if (!f) return;
     const img = new Image(), url = URL.createObjectURL(f);
-    img.onload = async () => { const t = await decodificar(img, img.naturalWidth, img.naturalHeight).catch(() => ''); URL.revokeObjectURL(url); if (t) achou(t); else alert('Não achei um QR na foto. Tente de mais perto, com a etiqueta inteira e sem reflexo.'); };
+    img.onload = async () => { const t = await decodificar(img, img.naturalWidth, img.naturalHeight, [[1, 1600], [0.6, 1200], [0.4, 900], [1, 800]]).catch(() => ''); URL.revokeObjectURL(url); if (t) achou(t); else alert('Não achei um QR na foto. Tente de mais perto (a etiqueta ocupando boa parte da foto), sem reflexo, ou digite o número.'); };
     img.onerror = () => { URL.revokeObjectURL(url); alert('Não consegui abrir a foto.'); };
     img.src = url;
   };

@@ -1268,6 +1268,7 @@ function limparVinculo(v) {
   if (!tipo || (tipo !== 'livre' && !id) || (tipo === 'livre' && !texto)) return null;
   return { tipo, id: tipo === 'i' ? id.toUpperCase() : tipo === 'livre' ? '' : id, texto };
 }
+const linkSecretoEtq = async n => { const t = (await lerEtiquetasNum()).tags[+n]; return (t && t.redireciona) || ''; };
 const resumoEtq = t => ({ n: t.n, lote: t.lote, vinculo: t.vinculo || null, vinculadoEm: t.vinculadoEm || null, servicos: (t.servicos || []).length, ultimo: (t.servicos || []).slice(-1)[0] || null });
 async function etiquetasNumRoute(req, res, url, num, acao, sid) {
   const ip = ipOf(req), por = req.acesso && req.acesso.usuario ? req.acesso.usuario.login : '';
@@ -1276,6 +1277,7 @@ async function etiquetasNumRoute(req, res, url, num, acao, sid) {
     const e = await lerEtiquetasNum();
     if (!num) return json(res, 200, { prox: e.prox, lotes: e.lotes.slice(-200).reverse(), tags: Object.values(e.tags).map(resumoEtq) });
     const t = e.tags[+num];
+    if (t && t.redireciona && !ehAdmin(req)) { const { redireciona, ...resto } = t; return json(res, 200, resto); }
     return t ? json(res, 200, t) : json(res, 404, { erro: `A etiqueta nº ${String(num).padStart(6, '0')} não existe (nenhum lote com esse número foi gerado).` });
   }
   let b = {};
@@ -1293,6 +1295,16 @@ async function etiquetasNumRoute(req, res, url, num, acao, sid) {
     }
     const t = num && e.tags[+num];
     if (!t) return { code: 404, erro: 'Etiqueta não encontrada.' };
+    // opção secreta (só administrador): ao escanear, a etiqueta abre este link (ex.: um vídeo) em vez da Central.
+    // O QR impresso não muda; a página da etiqueta continua em #etiqueta/N. Não entra no histórico, só na auditoria.
+    if (!acao && req.method === 'PUT' && 'redireciona' in b) {
+      if (!ehAdmin(req)) return { code: 403, erro: 'Só administradores.' };
+      const u = b.redireciona === null ? '' : txt(b.redireciona, 500).trim();
+      if (u && !/^https?:\/\/[^\s<>"']+$/i.test(u)) return { code: 400, erro: 'Informe um link começando com http:// ou https://.' };
+      if (u) t.redireciona = u; else delete t.redireciona;
+      await writeJsonAtomic(ETQ_FILE, e);
+      return { code: 200, obj: t, audit: { acao: u ? 'etiqueta_redireciona' : 'etiqueta_redireciona_removido', n: t.n, url: u } };
+    }
     if (!acao && req.method === 'PUT') {
       const v = b.vinculo === null ? null : limparVinculo(b.vinculo);
       if (b.vinculo !== null && !v) return { code: 400, erro: 'Escolha a que a etiqueta pertence (impressora, local, patrimônio ou descrição).' };
@@ -1442,33 +1454,6 @@ async function equipamentosRoute(req, res, url, patr, acao, sid) {
   });
   if (out.audit) await audit({ ...out.audit, ip });
   return json(res, out.code, out.erro ? { erro: out.erro } : out.obj);
-}
-
-// ------------------------------------------------------------------ QR -> app Android (quando instalado)
-// O link do QR continua o mesmo (http://servidor/q/tipo/id). No Chrome do Android, em vez do redirecionamento direto,
-// vai uma página mínima que abre intent://q/tipo/id (esquema centraldiag, pacote br.diag.central): com o app instalado,
-// o Android abre o app nesse item; sem o app, o Chrome segue o browser_fallback_url (a página na Central). Se o
-// Chrome não deixar abrir sozinho, a página segue para a Central em 1,5 s e deixa o botão "Abrir no app".
-const ehChromeAndroid = ua => /Android/i.test(ua || '') && /Chrome\/\d/.test(ua) && !/; wv\)|CentralDiagApp|Firefox|EdgA\//.test(ua);
-function qrAbrirNoApp(res, tipo, id) {
-  const nonce = crypto.randomBytes(12).toString('base64');
-  const caminho = tipo + '/' + encodeURIComponent(id).replace(/['()*!~]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()); // vai dentro de uma string JS
-  const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Central diag</title><meta name="color-scheme" content="light dark"><style>
-body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font:16px system-ui,sans-serif;background:#0f1630;color:#e2e8f0}
-main{max-width:340px;padding:24px;text-align:center}p{color:#94a3b8;margin:8px 0 22px}
-a{display:block;padding:13px;border-radius:10px;text-decoration:none;font-weight:600;margin-top:10px}
-#app{background:#7b93ff;color:#0b1020}#web{border:1px solid #334155;color:#c7d2fe}</style></head>
-<body><main><h1 style="font-size:20px;margin:0">Abrindo a etiqueta…</h1><p>Se o app Central diag estiver instalado, ele abre neste item.</p>
-<a id="app" href="#">Abrir no app</a><a id="web" href="#">Continuar no navegador</a></main>
-<script nonce="${nonce}">(function(){var web=new URL('../../#qr/${caminho}',location.href).href;
-var app='intent://q/${caminho}#Intent;scheme=centraldiag;package=br.diag.central;S.browser_fallback_url='+encodeURIComponent(web)+';end';
-document.getElementById('app').href=app;document.getElementById('web').href=web;
-var saiu=false;document.addEventListener('visibilitychange',function(){if(document.hidden)saiu=true;});
-setTimeout(function(){if(!saiu&&!document.hidden)location.replace(web);},1500);location.href=app;})();</script></body></html>`;
-  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
-    'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'` });
-  res.end(html);
 }
 
 const ESTOQUE_FILE = path.join(RDIR, 'estoque.json');
@@ -3511,8 +3496,8 @@ const server = http.createServer(async (req, res) => {
     if (qr && req.method === 'GET') {
       // a Central escolhe a página conforme a permissão de quem abriu (#qr/tipo/id)
       let id = ''; try { id = decodeURIComponent(qr[2]).trim().slice(0, 60); } catch { /* inválido: vai ao Início */ }
-      // Chrome no Android (câmera/Lens): tenta abrir no app Central diag; sem o app, o próprio Chrome segue para a página
-      if (id && ehChromeAndroid(req.headers['user-agent']) && !url.searchParams.has('web')) return qrAbrirNoApp(res, qr[1], id);
+      const destino = qr[1] === 'n' && /^\d{1,6}$/.test(id) ? await linkSecretoEtq(id) : '';
+      if (destino) { res.writeHead(302, { ...SEC, Location: destino, 'Cache-Control': 'no-store' }); return res.end(); }
       res.writeHead(302, { ...SEC, Location: '../../#' + (id ? 'qr/' + qr[1] + '/' + encodeURIComponent(id) : 'inicio'), 'Cache-Control': 'no-store' }); return res.end();
     }
     if (p === '/app/central-diag.apk') {
@@ -3562,6 +3547,8 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/recebimentos/lote') return await loteRoute(req, res, url);
     if (p === '/api/recebimentos/manual') return await entregaManualRoute(req, res, url);
     if (p === '/api/receb-entrega-campos') return await camposEntregaRoute(req, res, url);
+    const qd = p.match(/^\/api\/qr-destino\/(\d{1,6})$/);
+    if (qd && req.method === 'GET') { req.resume(); return json(res, 200, { url: await linkSecretoEtq(qd[1]) || null }); }
     const en = p.match(/^\/api\/etiquetas-num(?:\/(lote)|\/(\d{1,6})(?:\/(servicos)(?:\/([0-9a-f]{10}))?)?)?$/);
     if (en) return await etiquetasNumRoute(req, res, url, en[2], en[1] || en[3], en[4]);
     const eqf = p.match(/^\/api\/equipamentos(?:\/([^/]{1,120})(?:\/(foto|servicos)(?:\/([0-9a-f]{10}))?)?)?$/);

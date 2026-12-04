@@ -22,6 +22,7 @@ import android.webkit.GeolocationPermissions;
 import android.content.pm.PackageManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.MimeTypeMap;
+import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -77,6 +78,10 @@ public class MainActivity extends Activity {
     private GeolocationPermissions.Callback retornoGps;
     private String origemGps;
     static final int PEDIR_LOCALIZACAO = 8;
+    static final int PEDIR_CAMERA = 9;        // leitor de QR ao vivo (getUserMedia na página)
+    static final int PEDIR_CAMERA_FOTO = 10;  // foto pelo app da câmera: com CAMERA declarada, o Android exige a permissão
+    private PermissionRequest pedidoCamera;
+    private Runnable depoisCameraFoto;
     private final Set<String> noApk = new HashSet<>();
 
     @Override
@@ -122,7 +127,7 @@ public class MainActivity extends Activity {
         }
         setContentView(caixa);
         if (salvo != null) web.restoreState(salvo);
-        else { String h = hashDoQr(getIntent()); web.loadUrl(h == null ? INICIO : INICIO + "#" + h); }
+        else web.loadUrl(INICIO);
         // atualização já baixada de outra vez e silenciosa: aplica ao abrir, antes de começar a usar
         if (salvo == null && apkNovo().isFile() && prefs.getInt("apkCodigo", 0) > versaoCodigo() && atualizaSozinho()) instalarAtualizacao();
         else if (prefs.getInt("apkCodigo", 0) <= versaoCodigo()) apkNovo().delete();
@@ -152,9 +157,6 @@ public class MainActivity extends Activity {
     @Override
     protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
-        // etiqueta QR lida com o app já aberto: vai direto ao item
-        String h = hashDoQr(i);
-        if (h != null) { web.evaluateJavascript("location.hash = " + JSONObject.quote(h), null); return; }
         if (!ACAO_INSTALAR.equals(i.getAction())) return;
         int st = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
         if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) {
@@ -164,16 +166,6 @@ public class MainActivity extends Activity {
             String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
             web.evaluateJavascript("window.appAvisoInstalacao && window.appAvisoInstalacao(" + JSONObject.quote(msg == null ? "não instalado" : msg) + ")", null);
         }
-    }
-
-    // centraldiag://q/tipo/id (vem da página /q/tipo/id do servidor) -> "qr/tipo/id" (a Central escolhe a página)
-    static String hashDoQr(Intent i) {
-        if (i == null || !Intent.ACTION_VIEW.equals(i.getAction()) || i.getData() == null) return null;
-        Uri u = i.getData();
-        if (!"centraldiag".equals(u.getScheme()) || !"q".equals(u.getHost())) return null;
-        java.util.List<String> seg = u.getPathSegments();
-        if (seg.size() != 2 || !seg.get(0).matches("[ilen]") || seg.get(1).isEmpty() || seg.get(1).length() > 80) return null;
-        return "qr/" + seg.get(0) + "/" + Uri.encode(seg.get(1));
     }
 
     @Override
@@ -545,20 +537,52 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION}, PEDIR_LOCALIZACAO);
         }
 
+        // câmera ao vivo pedida pela página (leitor de QR): só a interface do próprio app, com a permissão do Android
+        @Override
+        public void onPermissionRequest(PermissionRequest req) {
+            boolean video = false;
+            for (String r : req.getResources()) video |= PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r);
+            if (!video || !HOST.equals(req.getOrigin().getHost())) { req.deny(); return; }
+            if (checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) { req.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE}); return; }
+            if (pedidoCamera != null) pedidoCamera.deny();
+            pedidoCamera = req;
+            requestPermissions(new String[]{android.Manifest.permission.CAMERA}, PEDIR_CAMERA);
+        }
+
+        @Override
+        public void onPermissionRequestCanceled(PermissionRequest req) {
+            if (req == pedidoCamera) pedidoCamera = null;
+        }
+
         @Override
         public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
             if (retornoArquivo != null) retornoArquivo.onReceiveValue(null);
             retornoArquivo = cb;
+            // foto: com a permissão CAMERA declarada, o app da câmera só abre com ela concedida (pede uma vez)
+            String[] tipos = p.getAcceptTypes();
+            boolean ehImagem = tipos == null || tipos.length == 0 || tipos[0].isEmpty() || tipos[0].startsWith("image/");
+            if (ehImagem && checkSelfPermission(android.Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED && depoisCameraFoto == null) {
+                depoisCameraFoto = () -> abrirEscolha(p);
+                requestPermissions(new String[]{android.Manifest.permission.CAMERA}, PEDIR_CAMERA_FOTO);
+                return true;
+            }
+            return abrirEscolha(p);
+        }
+    }
+
+    // galeria + (com permissão) foto nova pelo app da câmera
+    boolean abrirEscolha(WebChromeClient.FileChooserParams p) {
+        {
             Intent galeria = new Intent(Intent.ACTION_GET_CONTENT);
             galeria.addCategory(Intent.CATEGORY_OPENABLE);
             String[] aceita = p.getAcceptTypes();
             galeria.setType(aceita != null && aceita.length > 0 && !aceita[0].isEmpty() ? aceita[0] : "*/*");
-            if (p.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) galeria.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            if (p.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) galeria.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
             Intent escolha = Intent.createChooser(galeria, "Escolher foto");
             fotoCamera = null;
             boolean imagem = galeria.getType().startsWith("image/");
-            if (imagem && Build.VERSION.SDK_INT >= 29) {
-                // foto nova vai para a galeria (Imagens/Central diag); sem precisar de permissão
+            if (imagem && Build.VERSION.SDK_INT >= 29 && checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                // foto nova vai para a galeria (Imagens/Central diag)
                 ContentValues cv = new ContentValues();
                 cv.put(MediaStore.Images.Media.DISPLAY_NAME, "entrega-" + System.currentTimeMillis() + ".jpg");
                 cv.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
@@ -575,8 +599,8 @@ public class MainActivity extends Activity {
             try {
                 startActivityForResult(escolha, ESCOLHER_ARQUIVO);
             } catch (Exception e) {
+                if (retornoArquivo != null) retornoArquivo.onReceiveValue(null);
                 retornoArquivo = null;
-                return false;
             }
             return true;
         }
@@ -585,9 +609,18 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int pedido, String[] permissoes, int[] resultados) {
         super.onRequestPermissionsResult(pedido, permissoes, resultados);
-        if (pedido != PEDIR_LOCALIZACAO || retornoGps == null) return;
         boolean ok = false;
         for (int r : resultados) ok |= r == PackageManager.PERMISSION_GRANTED;
+        if (pedido == PEDIR_CAMERA) {
+            if (pedidoCamera != null) { if (ok) pedidoCamera.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE}); else pedidoCamera.deny(); }
+            pedidoCamera = null; return;
+        }
+        if (pedido == PEDIR_CAMERA_FOTO) {
+            Runnable r = depoisCameraFoto; depoisCameraFoto = null;
+            if (r != null) r.run(); // sem a permissão: só a galeria
+            return;
+        }
+        if (pedido != PEDIR_LOCALIZACAO || retornoGps == null) return;
         retornoGps.invoke(origemGps, ok, false);
         retornoGps = null;
     }

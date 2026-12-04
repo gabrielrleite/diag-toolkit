@@ -234,6 +234,13 @@ async function renderEtiquetaNum(n) {
         <div class="dlg-actions" id="etqnAcoes">${v ? '<button type="button" class="btn ghost" id="etqnCancelar" formnovalidate>Cancelar</button>' : ''}<button type="submit" class="btn">Vincular</button></div></form>
         <div id="etqnFichaNova" class="etqn-ficha-nova" hidden></div>` : ''}
     </div>
+    ${typeof ehAdminUI === 'function' && ehAdminUI() ? `<div class="panel etqn-secreto" id="etqnSecreto" ${t.redireciona ? '' : 'hidden'}>
+      <div class="head-row"><h2>${IC('cadeado')}Opção secreta</h2><span class="muted">só administradores veem</span></div>
+      <p class="muted">Com um link aqui, quem escanear esta etiqueta (câmera do celular ou leitor da Central) vai direto para ele — por exemplo, um vídeo. O QR impresso não muda e esta página continua acessível pela busca ou pelo endereço #etiqueta/${t.n}.</p>
+      <form id="etqnSecForm" class="etqn-sec-form"><input type="url" id="etqnSecUrl" maxlength="500" placeholder="https://www.youtube.com/watch?v=..." value="${esc(t.redireciona || '')}">
+        <button type="submit" class="btn">Salvar</button>${t.redireciona ? '<button type="button" class="btn ghost perigo" id="etqnSecTirar">Remover</button>' : ''}</form>
+      ${t.redireciona ? `<p><span class="badge warn">ativo</span> ao escanear, abre <a href="${esc(t.redireciona)}" target="_blank" rel="noopener noreferrer">${esc(t.redireciona)}</a></p>` : ''}
+    </div>` : ''}
     ${fichaV ? '<div class="panel" id="etqnAtd"></div>' : `<div class="panel"><div class="head-row"><h2>${IC('relogio')}Histórico de reparos e serviços</h2><span class="muted">${t.servicos.filter(s => s.tipo !== 'vinculo').length} registro(s)</span></div>
       ${alt ? `<form class="etqn-serv" id="etqnServ">
         <select id="etqnSTipo" aria-label="Tipo">${['reparo', 'servico', 'manutencao', 'obs'].map(k => `<option value="${k}">${ETQ_SERV_TXT[k]}</option>`).join('')}</select>
@@ -246,6 +253,15 @@ async function renderEtiquetaNum(n) {
         : '<p class="muted">Nenhum registro ainda.</p>'}</div>`}`;
   const recarregar = () => renderEtiquetaNum(n);
   const enviar = async (url, opts) => { const rr = await api(url, { headers: { 'Content-Type': 'application/json' }, ...opts }).catch(() => null); const j = rr ? await rr.json().catch(() => ({})) : {}; if (!rr || !rr.ok) { alert(j.erro || 'Sem conexão com o servidor.'); return null; } return j; };
+  // opção secreta: tocar 5 vezes no número da etiqueta mostra o painel (só administrador)
+  if ($('#etqnSecreto')) {
+    let toques = 0, zera = 0;
+    el.querySelector('.etqn-num').addEventListener('click', () => { clearTimeout(zera); zera = setTimeout(() => { toques = 0; }, 2500); if (++toques >= 5) { $('#etqnSecreto').hidden = false; $('#etqnSecUrl').focus(); } });
+    const salvarSec = async valor => { const rr = await api('api/etiquetas-num/' + n, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ redireciona: valor }) }).catch(() => null);
+      const j = rr ? await rr.json().catch(() => ({})) : {}; if (!rr || !rr.ok) return alert(j.erro || 'Sem conexão com o servidor.'); renderEtiquetaNum(n); };
+    $('#etqnSecForm').onsubmit = e => { e.preventDefault(); const u = $('#etqnSecUrl').value.trim(); if (u) salvarSec(u); };
+    if ($('#etqnSecTirar')) $('#etqnSecTirar').onclick = () => { if (confirm('Remover o link? A etiqueta volta a abrir a página na Central.')) salvarSec(null); };
+  }
   if ($('#etqnFicha')) blocoFicha($('#etqnFicha'), v.id, { ficha: fichaV, aoSalvar: recarregar });
   if (fichaV) blocoAtendimentos($('#etqnAtd'), fichaV, { outros: t.servicos.map(sv => ({ s: { ...sv, sistema: sv.tipo === 'vinculo' }, extra: ' <small class="muted">· registrado na etiqueta</small>' })) });
   if (!alt) return;

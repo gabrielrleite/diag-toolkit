@@ -8,7 +8,10 @@
     <!-- instalar a atualização do app baixada do servidor (o Android pede confirmação) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <!-- a câmera é aberta pelo app da câmera (MediaStore), sem pedir permissão de câmera -->
+    <!-- leitor de etiqueta QR ao vivo dentro do app (pedida só ao abrir o leitor); foto: app da câmera (MediaStore) -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+
     <queries>
         <intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent>
         <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="geo" /></intent>
@@ -30,13 +33,6 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-            <!-- etiqueta QR: a página /q/... do servidor (no Chrome) abre centraldiag://q/tipo/id; sem o app, segue no navegador -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="centraldiag" android:host="q" />
             </intent-filter>
         </activity>
     </application>
