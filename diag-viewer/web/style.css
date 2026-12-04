@@ -1517,3 +1517,7 @@ dialog.leitor.leu .leitor-mira { box-shadow: 0 0 0 100vmax rgba(0,0,0,.6), inset
 .leitor-num input { flex: 1; min-width: 0; font-size: 16px; padding: 10px 12px; border-radius: 10px; border: 1px solid #334155; background: #111827; color: #fff; }
 .leitor-num .btn { min-height: 44px; }
 .leitor.sem-video .leitor-mira::after { display: none; } .leitor.sem-video .leitor-mira { box-shadow: none; opacity: .35; }
+.etqn-secreto { border-style: dashed; }
+.etqn-sec-form { display: flex; gap: 8px; flex-wrap: wrap; }
+.etqn-sec-form input { flex: 1 1 260px; min-width: 0; }
+.etqn-secreto a { overflow-wrap: anywhere; }

@@ -24,6 +24,16 @@ function resolverQr(h) {
   if (m && id && m[1] === 'i') destino = pv('impressoras.status') ? 'receb/impressoras~' + encodeURIComponent(id.toUpperCase()) : pv('cadastros.selbs') ? 'receb/selbs~' + encodeURIComponent(id.toUpperCase()) : 'inicio';
   if (m && id && m[1] === 'l' && pv('cadastros.locais')) destino = 'receb/locais~' + encodeURIComponent(id);
   if (m && id && m[1] === 'e' && pv('laudos.equip')) destino = 'equip/' + encodeURIComponent('P:' + id);
+  // etiqueta numerada com link secreto (lida pelo leitor da Central): abre o link, como a câmera do celular faria
+  if (m && /^\d{1,6}$/.test(id) && m[1] === 'n' && !NAV.qrConferido) {
+    const seguir = () => { NAV.qrConferido = true; try { resolverQr(h); } finally { NAV.qrConferido = false; } };
+    api('api/qr-destino/' + (+id)).then(r => r.ok ? r.json() : null).then(j => {
+      if (!j || !j.url) return seguir();
+      if (typeof APP !== 'undefined' && APP && window.DiagApp) { DiagApp.abrirNoNavegador(j.url); history.back(); }
+      else location.href = j.url;
+    }).catch(seguir);
+    return;
+  }
   if (m && /^\d{1,6}$/.test(id) && m[1] === 'n' && pv('cadastros.etiquetas')) destino = 'etiqueta/' + (+id); // etiqueta numerada
   if (destino === 'inicio' && m) NAV.semPermissao = 'a etiqueta lida';
   history.replaceState(null, '', '#' + destino);
