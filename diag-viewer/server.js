@@ -1456,6 +1456,33 @@ async function equipamentosRoute(req, res, url, patr, acao, sid) {
   return json(res, out.code, out.erro ? { erro: out.erro } : out.obj);
 }
 
+// ------------------------------------------------------------------ QR -> app Android (quando instalado)
+// O link do QR continua o mesmo (http://servidor/q/tipo/id). No Chrome do Android, em vez do redirecionamento direto,
+// vai uma página mínima que abre intent://q/tipo/id (esquema centraldiag, pacote br.diag.central): com o app instalado,
+// o Android abre o app nesse item; sem o app, o Chrome segue o browser_fallback_url (a página na Central). Se o
+// Chrome não deixar abrir sozinho, a página segue para a Central em 1,5 s e deixa o botão "Abrir no app".
+const ehChromeAndroid = ua => /Android/i.test(ua || '') && /Chrome\/\d/.test(ua) && !/; wv\)|CentralDiagApp|Firefox|EdgA\//.test(ua);
+function qrAbrirNoApp(res, tipo, id) {
+  const nonce = crypto.randomBytes(12).toString('base64');
+  const caminho = tipo + '/' + encodeURIComponent(id).replace(/['()*!~]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase()); // vai dentro de uma string JS
+  const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Central diag</title><meta name="color-scheme" content="light dark"><style>
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font:16px system-ui,sans-serif;background:#0f1630;color:#e2e8f0}
+main{max-width:340px;padding:24px;text-align:center}p{color:#94a3b8;margin:8px 0 22px}
+a{display:block;padding:13px;border-radius:10px;text-decoration:none;font-weight:600;margin-top:10px}
+#app{background:#7b93ff;color:#0b1020}#web{border:1px solid #334155;color:#c7d2fe}</style></head>
+<body><main><h1 style="font-size:20px;margin:0">Abrindo a etiqueta…</h1><p>Se o app Central diag estiver instalado, ele abre neste item.</p>
+<a id="app" href="#">Abrir no app</a><a id="web" href="#">Continuar no navegador</a></main>
+<script nonce="${nonce}">(function(){var web=new URL('../../#qr/${caminho}',location.href).href;
+var app='intent://q/${caminho}#Intent;scheme=centraldiag;package=br.diag.central;S.browser_fallback_url='+encodeURIComponent(web)+';end';
+document.getElementById('app').href=app;document.getElementById('web').href=web;
+var saiu=false;document.addEventListener('visibilitychange',function(){if(document.hidden)saiu=true;});
+setTimeout(function(){if(!saiu&&!document.hidden)location.replace(web);},1500);location.href=app;})();</script></body></html>`;
+  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'` });
+  res.end(html);
+}
+
 const ESTOQUE_FILE = path.join(RDIR, 'estoque.json');
 const ITENS_ESTOQUE = ['preto', 'azul', 'magenta', 'amarelo', 'caixa', 'outro'];
 async function lerEstoque() { try { const e = JSON.parse(await fsp.readFile(ESTOQUE_FILE, 'utf8')); return { itens: e.itens || [], movs: e.movs || [] }; } catch { return { itens: [], movs: [] }; } }
@@ -3498,6 +3525,8 @@ const server = http.createServer(async (req, res) => {
       let id = ''; try { id = decodeURIComponent(qr[2]).trim().slice(0, 60); } catch { /* inválido: vai ao Início */ }
       const destino = qr[1] === 'n' && /^\d{1,6}$/.test(id) ? await linkSecretoEtq(id) : '';
       if (destino) { res.writeHead(302, { ...SEC, Location: destino, 'Cache-Control': 'no-store' }); return res.end(); }
+      // Chrome no Android (câmera/Lens): tenta abrir no app Central diag; sem o app, o próprio Chrome segue para a página
+      if (id && ehChromeAndroid(req.headers['user-agent']) && !url.searchParams.has('web')) return qrAbrirNoApp(res, qr[1], id);
       res.writeHead(302, { ...SEC, Location: '../../#' + (id ? 'qr/' + qr[1] + '/' + encodeURIComponent(id) : 'inicio'), 'Cache-Control': 'no-store' }); return res.end();
     }
     if (p === '/app/central-diag.apk') {
