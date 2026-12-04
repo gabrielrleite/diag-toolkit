@@ -1444,21 +1444,6 @@ async function equipamentosRoute(req, res, url, patr, acao, sid) {
   return json(res, out.code, out.erro ? { erro: out.erro } : out.obj);
 }
 
-// ------------------------------------------------------------------ QR -> app Android (quando instalado)
-// O link do QR continua o mesmo (http://servidor/q/tipo/id). No Chrome do Android, o servidor redireciona (302) para
-// intent://q/tipo/id (esquema centraldiag, pacote br.diag.central): com o app instalado, o Android abre o app nesse item;
-// sem o app, o Chrome segue o browser_fallback_url (a página na Central). Redirecionamento do servidor numa navegação
-// vinda da câmera/Lens é aceito pelo Chrome sem toque (JavaScript na página não é). ?web força o navegador.
-const ehChromeAndroid = ua => /Android/i.test(ua || '') && /Chrome\/\d/.test(ua) && !/; wv\)|CentralDiagApp|Firefox|EdgA\//.test(ua);
-function qrIntent(req, tipo, id) {
-  const proto = /^https$/i.test(String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim()) || req.socket.encrypted ? 'https' : 'http';
-  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
-  if (!/^[a-z0-9.\-]+(:\d{1,5})?$|^\[[0-9a-f:.]+\](:\d{1,5})?$/i.test(host)) return null;
-  const caminho = tipo + '/' + encodeURIComponent(id);
-  const web = `${proto}://${host}/#qr/${caminho}`;
-  return `intent://q/${caminho}#Intent;scheme=centraldiag;package=br.diag.central;S.browser_fallback_url=${encodeURIComponent(web)};end`;
-}
-
 const ESTOQUE_FILE = path.join(RDIR, 'estoque.json');
 const ITENS_ESTOQUE = ['preto', 'azul', 'magenta', 'amarelo', 'caixa', 'outro'];
 async function lerEstoque() { try { const e = JSON.parse(await fsp.readFile(ESTOQUE_FILE, 'utf8')); return { itens: e.itens || [], movs: e.movs || [] }; } catch { return { itens: [], movs: [] }; } }
@@ -3499,9 +3484,6 @@ const server = http.createServer(async (req, res) => {
     if (qr && req.method === 'GET') {
       // a Central escolhe a página conforme a permissão de quem abriu (#qr/tipo/id)
       let id = ''; try { id = decodeURIComponent(qr[2]).trim().slice(0, 60); } catch { /* inválido: vai ao Início */ }
-      // Chrome no Android (câmera/Lens): tenta abrir no app Central diag; sem o app, o próprio Chrome segue para a página
-      const intent = id && ehChromeAndroid(req.headers['user-agent']) && !url.searchParams.has('web') ? qrIntent(req, qr[1], id) : null;
-      if (intent) { res.writeHead(302, { ...SEC, Location: intent, 'Cache-Control': 'no-store' }); return res.end(); }
       res.writeHead(302, { ...SEC, Location: '../../#' + (id ? 'qr/' + qr[1] + '/' + encodeURIComponent(id) : 'inicio'), 'Cache-Control': 'no-store' }); return res.end();
     }
     if (p === '/app/central-diag.apk') {
