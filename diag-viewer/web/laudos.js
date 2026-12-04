@@ -916,9 +916,12 @@ async function renderEquip(sel) {
       ...o.laudos.map(l => ({ t: l.criadoEm, tipo: `Laudo ${esc(l.numero)}`, desc: `${esc(l.problema || '')} ${l.conclusao ? `<span class="badge ${CONCLUSAO_CLS[l.conclusao] || ''}">${esc(CONCLUSAO_TXT[l.conclusao].split(' –')[0])}</span>` : ''} <span class="badge ${STATUS_CLS[l.status]}">${STATUS_TXT[l.status]}</span>`, acao: `<a class="btn small" href="#laudo/${esc(l.id)}">Abrir laudo</a>` })),
     ];
     // reparos e serviços registrados nas etiquetas numeradas deste patrimônio
-    const dets = await Promise.all(o.etiquetas.map(t => pegaJson('api/etiquetas-num/' + t.n)));
+    const [ficha, ...dets] = await Promise.all([o.patrimonio ? lerFicha(o.patrimonio) : null, ...o.etiquetas.map(t => pegaJson('api/etiquetas-num/' + t.n))]);
+    // com ficha, esses registros entram no painel de atendimentos; sem ficha, na tabela
+    const outros = [];
     for (const t of dets.filter(Boolean)) for (const sv of t.servicos.filter(x => x.tipo !== 'vinculo'))
-      linhas.push({ t: sv.t, tipo: esc(ETQ_SERV_TXT[sv.tipo] || sv.tipo), desc: esc(sv.texto) + (sv.por ? ` <small class="muted">· ${esc(sv.por)}</small>` : ''), acao: `<a class="btn small" href="#etiqueta/${t.n}">Etiqueta ${fmtNumEtq(t.n)}</a>` });
+      if (ficha) outros.push({ s: sv, extra: ` <a class="muted" href="#etiqueta/${t.n}">· etiqueta ${fmtNumEtq(t.n)}</a>` });
+      else linhas.push({ t: sv.t, tipo: esc(ETQ_SERV_TXT[sv.tipo] || sv.tipo), desc: esc(sv.texto) + (sv.por ? ` <small class="muted">· ${esc(sv.por)}</small>` : ''), acao: `<a class="btn small" href="#etiqueta/${t.n}">Etiqueta ${fmtNumEtq(t.n)}</a>` });
     linhas.sort((a, b) => String(b.t).localeCompare(String(a.t)));
     el.innerHTML = `<div class="panel">
       <div class="head-row"><div><a href="#equip" class="btn small ghost">← Equipamentos</a>
@@ -926,9 +929,11 @@ async function renderEquip(sel) {
         <div class="filters" style="margin:0">${o.patrimonio ? `<a class="btn ghost" href="#etiquetas~e:${encodeURIComponent(o.patrimonio)}">${IC('qr')}Etiqueta QR</a>` : ''}<button class="btn" id="eqNovo">Novo laudo para este equipamento</button></div></div>
       <p class="muted">Nomes de computador: ${[...o.computadores].map(esc).join(', ') || '—'}${o.etiquetas.length ? ' · etiqueta(s) ' + o.etiquetas.map(t => `<a href="#etiqueta/${t.n}">${fmtNumEtq(t.n)}</a>`).join(', ') : ''}</p>
       ${o.patrimonio ? '<div id="eqFicha" class="eq-ficha"></div>' : ''}
-      ${linhas.length ? simpleTable(['Data', 'Registro', 'Descrição', ''], linhas.map(x => [fmt(new Date(x.t)), x.tipo, x.desc, x.acao]), true) : '<p class="muted">Nenhuma coleta, laudo ou reparo registrado ainda.</p>'}
-    </div>`;
-    if (o.patrimonio) blocoFicha($('#eqFicha'), o.patrimonio);
+      ${ficha ? '' : linhas.length ? simpleTable(['Data', 'Registro', 'Descrição', ''], linhas.map(x => [fmt(new Date(x.t)), x.tipo, x.desc, x.acao]), true) : '<p class="muted">Nenhuma coleta, laudo ou reparo registrado ainda.</p>'}
+    </div>
+    ${ficha ? `<div class="panel" id="eqAtd"></div>${linhas.length ? `<div class="panel"><div class="head-row"><h2>Coletas e laudos</h2></div>${simpleTable(['Data', 'Registro', 'Descrição', ''], linhas.map(x => [fmt(new Date(x.t)), x.tipo, x.desc, x.acao]), true)}</div>` : ''}` : ''}`;
+    if (o.patrimonio) blocoFicha($('#eqFicha'), o.patrimonio, { ficha, aoSalvar: () => renderEquip(sel) });
+    if (ficha) blocoAtendimentos($('#eqAtd'), ficha, { outros, aoMudar: () => renderEquip(sel) });
     $('#eqNovo').addEventListener('click', () => {
       const ult = o.coletas.slice().sort((a, b) => b.recebidoEm.localeCompare(a.recebidoEm))[0];
       pendingNovo = { coletaId: ult ? ult.id : '', campos: { patrimonio: o.patrimonio, computador: [...o.computadores][0] || '' } };
@@ -956,7 +961,7 @@ async function renderEquip(sel) {
       ${rows.map(o => { const ul = o.laudos.slice().sort((a, b) => String(b.criadoEm).localeCompare(String(a.criadoEm)))[0];
         const f = o.ficha;
         return `<tr data-eq="${esc(o.k)}"><td><b>${esc(o.patrimonio || '—')}</b>${o.etiquetas.length ? `<br><small class="muted">etq. ${o.etiquetas.map(t => fmtNumEtq(t.n)).join(', ')}</small>` : ''}</td>
-        <td>${f ? `${esc(tituloFicha(f))}${f.situacao && f.situacao !== 'uso' ? ` <span class="badge ${EQ_SIT_CLS[f.situacao]}">${EQ_SIT[f.situacao]}</span>` : ''}` : '<span class="muted">sem ficha</span>'}</td>
+        <td>${f ? `${esc(tituloFicha(f))}${f.situacao && f.situacao !== 'uso' ? ` <span class="badge ${EQ_SIT_CLS[f.situacao]}">${EQ_SIT[f.situacao]}</span>` : ''}${f.ultimoServico ? `<br><small class="muted">${esc(ATD_TXT[f.ultimoServico.tipo] || f.ultimoServico.tipo)} em ${dataBr(f.ultimoServico.t)}</small>` : ''}` : '<span class="muted">sem ficha</span>'}</td>
         <td>${f ? esc([f.localNome, f.setor].filter(Boolean).join(' · ')) || '—' : '—'}</td><td>${[...o.computadores].map(esc).join('<br>')}</td><td>${o.coletas.length}</td><td>${o.laudos.length}</td>
         <td>${ul ? `${esc(ul.numero)} ${ul.conclusao ? `<span class="badge ${CONCLUSAO_CLS[ul.conclusao] || ''}">${esc(CONCLUSAO_TXT[ul.conclusao].split(' –')[0])}</span>` : ''}` : '—'}</td>
         <td class="t">${o.ultima ? fmt(new Date(o.ultima)).slice(0, 10) : '—'}</td></tr>`; }).join('')}

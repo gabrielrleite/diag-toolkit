@@ -212,6 +212,8 @@ async function renderEtiquetaNum(n) {
   if (!t) { const j = r ? await r.json().catch(() => ({})) : {}; el.innerHTML = `<div class="panel"><h2>Etiqueta nº ${fmtNumEtq(n)}</h2><p class="err">${esc(j.erro || 'Não foi possível abrir (sem conexão?).')}</p><a class="btn ghost" href="#etiquetas">Etiquetas QR</a></div>`; return; }
   const alt = typeof podeVer !== 'function' || podeVer('cadastros.etiquetas', 2);
   const v = t.vinculo, href = hrefVinculo(v);
+  // vinculada a um patrimônio com ficha: o histórico é o do equipamento (atendimentos completos)
+  const fichaV = v && v.tipo === 'e' && typeof lerFicha === 'function' ? await lerFicha(v.id) : null;
   const todos = (BUSCA.todos || []);
   const opc = { i: todos.filter(x => x.tipo === 'selb').map(x => [x.id, x.et.modelo || '', x.titulo]), l: todos.filter(x => x.tipo === 'local').map(x => [x.id, x.titulo, x.titulo]),
     e: todos.filter(x => x.tipo === 'equip' && x.et.principal).map(x => [x.et.principal, x.et.pc || '', x.titulo]) };
@@ -232,7 +234,7 @@ async function renderEtiquetaNum(n) {
         <div class="dlg-actions" id="etqnAcoes">${v ? '<button type="button" class="btn ghost" id="etqnCancelar" formnovalidate>Cancelar</button>' : ''}<button type="submit" class="btn">Vincular</button></div></form>
         <div id="etqnFichaNova" class="etqn-ficha-nova" hidden></div>` : ''}
     </div>
-    <div class="panel"><div class="head-row"><h2>${IC('relogio')}Histórico de reparos e serviços</h2><span class="muted">${t.servicos.filter(s => s.tipo !== 'vinculo').length} registro(s)</span></div>
+    ${fichaV ? '<div class="panel" id="etqnAtd"></div>' : `<div class="panel"><div class="head-row"><h2>${IC('relogio')}Histórico de reparos e serviços</h2><span class="muted">${t.servicos.filter(s => s.tipo !== 'vinculo').length} registro(s)</span></div>
       ${alt ? `<form class="etqn-serv" id="etqnServ">
         <select id="etqnSTipo" aria-label="Tipo">${['reparo', 'servico', 'manutencao', 'obs'].map(k => `<option value="${k}">${ETQ_SERV_TXT[k]}</option>`).join('')}</select>
         <input type="date" id="etqnSData" value="${hoje}" max="${hoje}" aria-label="Data">
@@ -241,10 +243,11 @@ async function renderEtiquetaNum(n) {
       ${t.servicos.length ? `<ul class="etqn-hist">${t.servicos.slice().reverse().map(s => `<li class="${s.tipo === 'vinculo' ? 'etqn-sis' : ''}"><span class="etqn-data">${new Date(s.t).toLocaleDateString('pt-BR')}</span>
           <span class="badge${s.tipo === 'reparo' ? ' warn' : s.tipo === 'vinculo' ? '' : ' ok'}">${ETQ_SERV_TXT[s.tipo] || s.tipo}</span><span class="etqn-txt">${esc(s.texto)}${s.por ? ` <small class="muted">· ${esc(s.por)}</small>` : ''}</span>
           ${alt && s.tipo !== 'vinculo' ? `<button type="button" class="btn ghost small" data-serv-del="${esc(s.id)}" title="Apagar este registro" aria-label="Apagar">${IC('fechar')}</button>` : ''}</li>`).join('')}</ul>`
-        : '<p class="muted">Nenhum registro ainda.</p>'}</div>`;
+        : '<p class="muted">Nenhum registro ainda.</p>'}</div>`}`;
   const recarregar = () => renderEtiquetaNum(n);
   const enviar = async (url, opts) => { const rr = await api(url, { headers: { 'Content-Type': 'application/json' }, ...opts }).catch(() => null); const j = rr ? await rr.json().catch(() => ({})) : {}; if (!rr || !rr.ok) { alert(j.erro || 'Sem conexão com o servidor.'); return null; } return j; };
-  if ($('#etqnFicha')) blocoFicha($('#etqnFicha'), v.id);
+  if ($('#etqnFicha')) blocoFicha($('#etqnFicha'), v.id, { ficha: fichaV, aoSalvar: recarregar });
+  if (fichaV) blocoAtendimentos($('#etqnAtd'), fichaV, { outros: t.servicos.map(sv => ({ s: { ...sv, sistema: sv.tipo === 'vinculo' }, extra: ' <small class="muted">· registrado na etiqueta</small>' })) });
   if (!alt) return;
   const form = $('#etqnForm'), tipo = () => form.querySelector('input[name="etqnTipo"]:checked').value;
   const ajustar = () => {
@@ -279,7 +282,7 @@ async function renderEtiquetaNum(n) {
     else { if (!val) return erro('Informe o patrimônio.'); const E = opc.e.find(x => x[0] === val); vinculo = { tipo: 'e', id: val, texto: texto || (E ? E[1] : '') }; }
     if (await enviar('api/etiquetas-num/' + n, { method: 'PUT', body: JSON.stringify({ vinculo }) })) { BUSCA.em = 0; recarregar(); }
   };
-  $('#etqnServ').onsubmit = async e => {
+  if ($('#etqnServ')) $('#etqnServ').onsubmit = async e => {
     e.preventDefault();
     const corpo = { tipo: $('#etqnSTipo').value, texto: $('#etqnSTexto').value.trim(), quando: $('#etqnSData').value + 'T12:00:00' };
     if (corpo.texto && await enviar('api/etiquetas-num/' + n + '/servicos', { method: 'POST', body: JSON.stringify(corpo) })) recarregar();
