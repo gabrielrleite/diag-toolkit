@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 10+: sem escurecimento forçado (a página já tem tema claro e escuro). isLightTheme diz à
+         WebView se o celular está no modo escuro (prefers-color-scheme), para o tema "Automático" seguir o sistema. -->
+    <style name="Tema" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">#0f1630</item>
+        <item name="android:navigationBarColor">#0f1630</item>
+        <item name="android:colorPrimary">#3b3fc4</item>
+        <item name="android:colorAccent">#5b7cfa</item>
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:isLightTheme">true</item>
+    </style>
+</resources>

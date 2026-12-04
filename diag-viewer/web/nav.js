@@ -38,7 +38,13 @@ const valor = v => typeof v === 'function' ? v() : v;
 // módulo (permissão) de cada item do menu; sem módulo = todos veem
 const NAV_MOD = { impressoras: 'impressoras', suprimentos: 'impressoras', trocas: 'impressoras', intensivo: 'impressoras', estoque: 'estoque',
   entregas: 'entregas', nova: 'entregas', importar: 'entregas', locais: 'cadastros', selbs: 'cadastros', coletas: 'coletas', laudos: 'laudos', equip: 'laudos', config: 'config', auditoria: 'auditoria', downloads: 'coletas' };
-const navVisivel = i => typeof podeVer !== 'function' || (i.k === 'config' ? podeVer('config') || ehAdminUI() : podeVer(NAV_MOD[i.k]));
+const navVisivel = i => {
+  if (typeof podeVer !== 'function') return true;
+  const u = srv.usuarios && typeof ACESSO !== 'undefined' ? ACESSO.eu : null;
+  if (i.k === 'downloads' && u && u.visitante) return !!((u.pacotes || []).length || (u.downloads || []).length); // visitante: se tiver algo liberado
+  if (u && u.visitante && i.k === 'config') return false;
+  return i.k === 'config' ? podeVer('config') || ehAdminUI() : podeVer(NAV_MOD[i.k]);
+};
 // barra do celular: os 4 mais usados + Mais (abre o menu completo)
 const NAV_CEL = ['inicio', 'impressoras', 'entregas', 'locais'];
 
@@ -107,11 +113,14 @@ async function renderInicio() {
   const atalhos = [['#receb/manual', 'mais', 'Nova entrega', 'assinatura na tela', 'entregas'], ['#receb/importar', 'upload', 'Importar folhas', 'OCR das folhas assinadas', 'entregas'],
     ['#receb/suprimentos', 'caixa', 'Suprimentos', 'níveis e o que comprar', 'impressoras'], ['#receb/relatorio-trocas', 'doc', 'Relatório de antecipadas', 'imprimir ou planilha', 'impressoras'],
     ['#receb/locais', 'local', 'Locais e mapa', 'endereço e GPS', 'cadastros'], ['#coletas', 'chip', 'Abrir coleta', 'remoção de hardware', 'coletas']].filter(a => typeof podeVer !== 'function' || podeVer(a[4]));
-  el.innerHTML = `${NAV.semPermissao ? `<div class="panel sem-perm"><b>Sem permissão para abrir “${esc(NAV.semPermissao)}”.</b> Peça a um administrador para liberar o módulo.</div>` : ''}
+  const visitante = typeof ACESSO !== 'undefined' && srv.usuarios && ACESSO.eu && ACESSO.eu.visitante;
+  el.innerHTML = `${visitante ? '<div class="panel" id="inicioDownloads"><div class="head-row"><h2>Downloads disponíveis</h2><a class="btn ghost small" href="download/" target="_blank" rel="noopener">Abrir a página Downloads</a></div><div class="atalhos" id="inicioDlLista"><p class="muted">Carregando…</p></div></div>' : ''}
+    ${NAV.semPermissao ? `<div class="panel sem-perm"><b>Sem permissão para abrir “${esc(NAV.semPermissao)}”.</b> Peça a um administrador para liberar o módulo.</div>` : ''}
     ${atalhos.length ? `<div class="panel"><div class="head-row"><h2>Atalhos</h2></div>
       <div class="atalhos">${atalhos.map(([h, ic, t, s]) => `<a class="atalho" href="${h}"><span class="atalho-ic">${IC(ic)}</span><span><b>${esc(t)}</b><small>${esc(s)}</small></span></a>`).join('')}</div></div>` : ''}
     <div class="panel"><div class="head-row"><h2>Pendências</h2></div><div class="stats" id="inicioStats"><p class="muted">Carregando…</p></div></div>
     <div class="panel" id="inicioAlertas" hidden></div>`;
+  if (visitante) desenharDownloadsVisitante();
   if (location.protocol === 'file:') { $('#inicioStats').innerHTML = '<p class="muted">Abra pelo endereço do servidor para ver as pendências.</p>'; return; }
   const pega = p => api(p).then(r => r.ok ? r.json() : null).catch(() => null);
   const pode = m => typeof podeVer !== 'function' || podeVer(m);
@@ -133,6 +142,17 @@ async function renderInicio() {
   }
 }
 
+// visitante: os downloads liberados para ele, direto no Início
+async function desenharDownloadsVisitante() {
+  const box = $('#inicioDlLista'); if (!box) return;
+  const u = ACESSO.eu, PAC = { app: ['App Android', 'app/central-diag.apk'], diagnostico: ['Diagnóstico do computador', 'api/coleta/pacote.zip?tipo=diagnostico'], remocao: ['Remoção de hardware', 'api/coleta/pacote.zip'], agente: ['Agente diag', 'agente/agente-diag.zip'] };
+  const r = await api('api/downloads').catch(() => null), dls = r && r.ok ? (await r.json()).downloads.filter(d => d.ativo) : [];
+  const itens = [...u.pacotes.filter(p => PAC[p]).map(p => ({ nome: PAC[p][0], caminho: PAC[p][1], arquivo: PAC[p][1].split('/').pop().replace(/\?.*/, '') })),
+    ...dls.map(d => ({ nome: d.nome, desc: d.descricao, caminho: `api/downloads/${d.id}/baixar`, arquivo: d.nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') + '.zip' }))];
+  box.innerHTML = !itens.length ? '<p class="muted">Nenhum download liberado.</p>' : itens.map((x, i) => `<button type="button" class="atalho" data-dl-i="${i}"><span class="atalho-ic">${IC('download')}</span><span><b>${esc(x.nome)}</b><small>${esc(x.desc || 'baixar')}</small></span></button>`).join('');
+  box.querySelectorAll('[data-dl-i]').forEach(b => b.onclick = () => { const x = itens[+b.dataset.dlI]; if (/^api\//.test(x.caminho)) baixarApi(x.caminho, x.arquivo); else location.href = x.caminho; });
+}
+
 // ================================================================== Configurações
 function renderConfig() {
   const el = $('#mod-config');
@@ -145,6 +165,8 @@ function renderConfig() {
       ${card('#receb/treino', 'cerebro', txtAba('treino', 'Treinamento') + ' do OCR', 'exemplos de folhas para melhorar a leitura')}
       ${card('#receb/codigos', 'tag', 'Códigos por modelo', 'código do cartucho de cada modelo e cor')}
       ${card('#receb/locais', 'local', 'Categorias e endereço padrão', 'na página Locais: botões Categorias e Endereço padrão')}</div></div>
+    <div class="panel"><div class="head-row"><h2>Downloads</h2></div><div class="atalhos">
+      ${card('#config/downloads', 'download', 'Downloads personalizados', 'pacotes .zip para os PCs (ex.: instalador do Office) e trechos editáveis dos .bat')}</div></div>
     <div class="panel"><div class="head-row"><h2>Laudos</h2></div><div class="atalhos">
       ${card('#modelos', 'doc', 'Modelos de laudo', 'campos, textos e numeração dos laudos')}</div></div>
     <div class="panel"><div class="head-row"><h2>Este aparelho</h2></div><div class="atalhos" id="cfgAparelho">

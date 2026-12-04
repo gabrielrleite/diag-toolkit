@@ -53,6 +53,27 @@ const { criar, regraDaRota } = require('../usuarios.js');
   for (let i = 0; i < 5; i++) await U.entrar('adm', 'x', true, '2.2.2.2');
   assert.strictEqual((await U.entrar('adm', 'segredo1', true, '2.2.2.2')).codigo, 429);
   assert.ok((await U.entrar('adm', 'segredo1', true, '3.3.3.3')).token); // outro IP entra
+  // visitante: desligado não entra; ligado entra (com senha, se tiver); só os downloads/pacotes liberados
+  const { regraVisitante } = require('../usuarios.js');
+  assert.strictEqual((await U.entrarVisitante('', '4.4.4.4')).codigo, 403);
+  await U.salvarVisitante({ ativo: true, perm: { impressoras: 1 }, downloads: ['aaaaaaaaaa', 'naoexiste00'], pacotes: ['diagnostico', 'xyz'], horas: 2 }, ['aaaaaaaaaa']);
+  const sv = await U.entrarVisitante('', '4.4.4.4');
+  const vis = U.daSessao(sv.token);
+  assert.deepStrictEqual([vis.visitante, vis.login, vis.perm.impressoras, vis.downloads, vis.pacotes], [true, 'visitante', 1, ['aaaaaaaaaa'], ['diagnostico']]);
+  const url = q => new URL('http://x/api/coleta/pacote.zip' + q);
+  assert.strictEqual(regraVisitante('/api/downloads/aaaaaaaaaa/baixar', 'GET', url(''), vis), true);
+  assert.strictEqual(regraVisitante('/api/downloads/bbbbbbbbbb/baixar', 'GET', url(''), vis), false);
+  assert.strictEqual(regraVisitante('/api/downloads/aaaaaaaaaa/trechos', 'GET', url(''), vis), false);
+  assert.strictEqual(regraVisitante('/api/coleta/pacote.zip', 'GET', url('?tipo=diagnostico'), vis), true);
+  assert.strictEqual(regraVisitante('/api/coleta/pacote.zip', 'GET', url(''), vis), false);
+  assert.strictEqual(regraVisitante('/api/usuarios', 'GET', url(''), vis), false);
+  assert.strictEqual(regraVisitante('/api/monitor', 'GET', url(''), vis), null); // segue os módulos
+  // mudar o visitante derruba as sessões; com senha, só entra com ela
+  await U.salvarVisitante({ ativo: true, senha: 'visita123', pacotes: [], downloads: [] }, []);
+  assert.strictEqual(U.daSessao(sv.token), null);
+  assert.strictEqual((await U.entrarVisitante('x', '4.4.4.4')).codigo, 401);
+  assert.ok((await U.entrarVisitante('visita123', '4.4.4.4')).token);
+  assert.match((await U.salvarUsuario(null, { login: 'visitante', nome: 'X', senha: 'abcdef' })).erro, /reservado/);
   // recarregar do disco
   const U2 = criar(dir, grava);
   assert.strictEqual(U2.lista().length, 2);

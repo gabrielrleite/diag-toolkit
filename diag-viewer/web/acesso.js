@@ -90,6 +90,7 @@ async function iniciarAcesso() {
   if (!ri || !ri.ok) return; // offline: fica o que estava guardado
   const info = await ri.json().catch(() => ({}));
   guardarModo(info.usuarios);
+  srv.visitante = info.visitante || null; // acesso de visitante ligado? (com senha?)
   if (!srv.usuarios) { ACESSO.eu = null; try { localStorage.removeItem('diagEu'); } catch { /* sem storage */ } if (antes) route(); desenharMenu(); desenharUsuarioChip(); return; }
   const r = await apiRede('api/eu').catch(() => null);
   if (r && r.status === 401) return pedirLogin();
@@ -111,12 +112,36 @@ function pedirLogin(msg) {
     <label class="chk"><input type="checkbox" id="lgLembrar" checked> lembrar neste aparelho</label>
     <p class="err" id="lgErro" hidden></p>
     <button type="submit" class="btn" id="lgEntrar">Entrar</button>
+    <div id="lgVisBox"></div>
     <small class="muted">Esqueceu a senha? Peça a um administrador para definir uma nova.</small></form>`;
   document.body.appendChild(d);
   document.body.classList.add('com-login');
   let login = ''; try { login = localStorage.getItem('diagUltimoLogin') || ''; } catch { /* sem storage */ }
   if (login) d.querySelector('#lgLogin').value = login;
   setTimeout(() => d.querySelector(login ? '#lgSenha' : '#lgLogin').focus(), 50);
+  // botão de visitante: aparece se o servidor tiver o acesso ligado (consulta agora, se ainda não souber)
+  const ligarVisitante = () => {
+    const box = d.querySelector('#lgVisBox'); if (!box || !srv.visitante || box.firstChild) return;
+    box.innerHTML = `<div class="login-ou"><span>ou</span></div><button type="button" class="btn ghost" id="lgVisitante">${IC('lista')}Entrar como visitante</button>
+      ${srv.visitante.comSenha ? '<small class="muted">O visitante usa a senha de visitante (no campo Senha acima).</small>' : ''}`;
+    box.style.display = 'flex'; box.style.flexDirection = 'column'; box.style.gap = '10px';
+    ligarBotaoVisitante(d.querySelector('#lgVisitante'));
+  };
+  if (srv.visitante === undefined) apiRede('api/info').then(r => r.ok ? r.json() : null).then(i => { if (i) { srv.visitante = i.visitante || null; ligarVisitante(); } }).catch(() => {});
+  else ligarVisitante();
+  function ligarBotaoVisitante(vb) {
+  vb.onclick = async () => {
+    const er = d.querySelector('#lgErro'), senha = d.querySelector('#lgSenha').value;
+    if (srv.visitante.comSenha && !senha) { er.hidden = false; er.textContent = 'Digite a senha de visitante no campo Senha.'; return d.querySelector('#lgSenha').focus(); }
+    vb.disabled = true;
+    const r = await apiRede('api/sessao', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ visitante: true, senha }) }).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : {};
+    vb.disabled = false;
+    if (!r || !r.ok) { er.hidden = false; er.textContent = j.erro || 'Sem conexão com o servidor.'; return; }
+    salvarToken(j.token, false); aplicarEu({ modo: 'usuarios', usuario: j.usuario, modulos: ACESSO.modulos });
+    d.remove(); document.body.classList.remove('com-login'); ACESSO.logando = false; location.hash = '#inicio'; route();
+  };
+  }
   d.querySelector('form').onsubmit = async e => {
     e.preventDefault();
     const b = d.querySelector('#lgEntrar'), er = d.querySelector('#lgErro'), l = d.querySelector('#lgLogin').value;
@@ -146,11 +171,12 @@ function desenharUsuarioChip() {
   if (!srv.usuarios || !ACESSO.eu) { if (c) c.remove(); return; }
   if (!c) { c = document.createElement('button'); c.type = 'button'; c.id = 'usuarioChip'; c.className = 'usuario-chip'; pe.parentNode.insertBefore(c, pe); c.onclick = () => janelaMinhaConta(); }
   const u = ACESSO.eu, ini = (u.nome || u.login).split(/\s+/).map(x => x[0]).slice(0, 2).join('').toUpperCase();
-  c.innerHTML = `<span class="usuario-ini">${esc(ini)}</span><span class="usuario-nome"><b>${esc(u.nome)}</b><small>${u.admin ? 'acesso geral' : esc(u.login)}</small></span>`;
+  c.innerHTML = `<span class="usuario-ini">${esc(ini)}</span><span class="usuario-nome"><b>${esc(u.nome)}</b><small>${u.admin ? 'acesso geral' : u.visitante ? 'acesso limitado' : esc(u.login)}</small></span>`;
   c.title = 'Minha conta: trocar senha ou sair';
 }
 function janelaMinhaConta(obrigatorio = false) {
   const u = ACESSO.eu; if (!u) return;
+  if (u.visitante) { if (confirm('Você está como visitante. Sair?')) sair(); return; }
   const d = document.createElement('dialog');
   d.className = 'dlg dlg-conta';
   const mods = (ACESSO.modulos || []).map(([id, nome]) => [nome, u.admin ? 2 : (u.perm || {})[id] || 0]).filter(([, n]) => n);
@@ -207,6 +233,22 @@ async function renderUsuarios() {
       </tbody></table></div>`}
     </div>`;
   const recarregar = () => renderUsuarios();
+  // acesso de visitante (só com usuários ativados)
+  if (lista.length) {
+    const rv = await api('api/usuarios/visitante').catch(() => null), jv = rv && rv.ok ? await rv.json() : null;
+    if (jv) {
+      const v = jv.visitante, mods = jv.modulos.filter(([id]) => v.perm[id]).map(([id, nome]) => `${nome}${v.perm[id] === 1 ? ' (só vê)' : ''}`);
+      const p = document.createElement('div'); p.className = 'panel';
+      p.innerHTML = `<div class="head-row"><h2>${IC('lista')}Acesso de visitante</h2><button class="btn ghost" id="visCfg">Configurar</button></div>
+        <p class="muted">Sem conta própria: na tela de login aparece <b>Entrar como visitante</b>${v.comSenha ? ' (com a senha de visitante)' : ''}. Vê só o que for liberado aqui.</p>
+        <div class="vis-resumo">${v.ativo ? '<span class="badge ok">ligado</span>' : '<span class="badge">desligado</span>'}
+          <span>Módulos: <b>${mods.length ? esc(mods.join(', ')) : 'nenhum'}</b></span>
+          <span>Downloads: <b>${v.downloads.length}</b> personalizado(s) · <b>${v.pacotes.length}</b> fixo(s)</span>
+          <span>Sessão: <b>${v.horas} h</b>${v.sessoes ? ` · ${v.sessoes} aberta(s)` : ''}</span></div>`;
+      el.appendChild(p);
+      $('#visCfg').onclick = () => janelaVisitante(jv, recarregar);
+    }
+  }
   if ($('#usPrimeiro')) $('#usPrimeiro').onclick = () => janelaUsuario(null, j.modulos, true, recarregar);
   if ($('#usNovo')) $('#usNovo').onclick = () => janelaUsuario(null, j.modulos, false, recarregar);
   el.querySelectorAll('[data-us-edit]').forEach(b => b.onclick = () => janelaUsuario(lista.find(u => u.id === b.dataset.usEdit), j.modulos, false, recarregar));
@@ -218,6 +260,40 @@ async function renderUsuarios() {
     if (!rr || !rr.ok) return alert('Não foi possível excluir: ' + (jj.erro || 'sem conexão.'));
     recarregar();
   });
+}
+async function janelaVisitante(jv, depois) {
+  const v = jv.visitante, rd = await api('api/downloads').catch(() => null), dls = rd && rd.ok ? (await rd.json()).downloads : [];
+  const d = document.createElement('dialog'); d.className = 'dlg dlg-largo';
+  d.innerHTML = `<form><h2>Acesso de visitante</h2>
+    <label class="chk"><input type="checkbox" id="vjAtivo" ${v.ativo ? 'checked' : ''}> <b>Ligado</b> — mostra "Entrar como visitante" na tela de login</label>
+    <div class="dlg-row"><label>Senha de visitante <input id="vjSenha" type="password" autocomplete="new-password" placeholder="${v.comSenha ? 'deixe vazio para manter' : 'vazio = sem senha'}"></label>
+      <label>Sessão dura <span class="cfg-in"><input id="vjHoras" type="number" min="1" max="720" value="${v.horas}"><span class="cfg-un">horas</span></span></label></div>
+    ${v.comSenha ? '<label class="chk"><input type="checkbox" id="vjSemSenha"> tirar a senha (qualquer um na rede entra como visitante)</label>' : ''}
+    <fieldset class="us-acesso"><legend>Downloads que o visitante vê</legend>
+      <div class="vis-dl">${jv.pacotes.map(([id, nome]) => `<label class="chk"><input type="checkbox" data-pac="${esc(id)}" ${v.pacotes.includes(id) ? 'checked' : ''}> ${esc(nome)}</label>`).join('')}</div>
+      ${dls.length ? `<div class="vis-dl">${dls.map(x => `<label class="chk"><input type="checkbox" data-dl="${esc(x.id)}" ${v.downloads.includes(x.id) ? 'checked' : ''}> ${esc(x.nome)}${x.ativo ? '' : ' <small class="muted">(desativado)</small>'}</label>`).join('')}</div>` : '<p class="muted"><small>Nenhum download personalizado ainda (Configurações › Downloads personalizados).</small></p>'}
+    </fieldset>
+    <fieldset class="us-acesso"><legend>Módulos</legend>
+      <div class="us-mods">${jv.modulos.filter(([id]) => !['config', 'auditoria'].includes(id)).map(([id, nome, desc]) => `<div class="us-mod"><span><b>${esc(nome)}</b><small class="muted">${esc(desc || '')}</small></span>
+        <select data-mod="${esc(id)}" aria-label="${esc(nome)}">${NIVEL_TXT.map((t, n) => `<option value="${n}" ${(v.perm[id] || 0) === n ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`).join('')}</div>
+      <small class="muted">Usuários, Configurações e Auditoria nunca ficam disponíveis para o visitante.</small></fieldset>
+    <p class="err" id="vjErro" hidden></p>
+    <div class="dlg-actions"><button type="button" class="btn ghost" id="vjCancelar">Cancelar</button><button type="submit" class="btn">Salvar</button></div></form>`;
+  document.body.appendChild(d); d.showModal();
+  const q = s => d.querySelector(s);
+  q('#vjCancelar').onclick = () => d.close();
+  q('form').onsubmit = async e => {
+    e.preventDefault();
+    const corpo = { ativo: q('#vjAtivo').checked, horas: +q('#vjHoras').value,
+      perm: Object.fromEntries([...d.querySelectorAll('[data-mod]')].map(s => [s.dataset.mod, +s.value])),
+      pacotes: [...d.querySelectorAll('[data-pac]:checked')].map(c => c.dataset.pac), downloads: [...d.querySelectorAll('[data-dl]:checked')].map(c => c.dataset.dl) };
+    if (q('#vjSenha').value) corpo.senha = q('#vjSenha').value; else if (q('#vjSemSenha') && q('#vjSemSenha').checked) corpo.senha = '';
+    const r = await api('api/usuarios/visitante', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) }).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : {};
+    if (!r || !r.ok) { q('#vjErro').hidden = false; q('#vjErro').textContent = j.erro || 'Sem conexão com o servidor.'; return; }
+    d.close(); depois();
+  };
+  d.addEventListener('close', () => d.remove());
 }
 function janelaUsuario(u, modulos, primeiro, depois) {
   const novo = !u, d = document.createElement('dialog');

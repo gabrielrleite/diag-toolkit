@@ -73,7 +73,7 @@ async function route() {
   if (mod === 'receb') { await carregarTextosReceb(); showModule('receb'); return renderReceb(h.split('/').slice(1).join('/') || ''); }
   if (mod === 'coletas') return showModule('coletas');
   if (mod === 'auditoria') { showModule('auditoria'); return renderAuditoria(); }
-  if (mod === 'config') { await carregarTextosReceb(); showModule('config'); return arg === 'usuarios' ? renderUsuarios() : renderConfig(); }
+  if (mod === 'config') { await carregarTextosReceb(); showModule('config'); return arg === 'usuarios' ? renderUsuarios() : arg === 'downloads' ? renderDownloadsConfig() : renderConfig(); }
   showModule('inicio');
   renderInicio();
 }
