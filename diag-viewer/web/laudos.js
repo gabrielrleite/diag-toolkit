@@ -74,6 +74,7 @@ async function route() {
   if (mod === 'receb') { await carregarTextosReceb(); showModule('receb'); return renderReceb(h.split('/').slice(1).join('/') || ''); }
   if (mod === 'coletas') return showModule('coletas');
   if (mod === 'auditoria') { showModule('auditoria'); return renderAuditoria(); }
+  if (mod === 'etiqueta' && /^\d{1,6}$/.test(arg || '')) { showModule('etiquetas'); return renderEtiquetaNum(+arg); }
   if (mod.split('~')[0] === 'etiquetas') { showModule('etiquetas'); return renderEtiquetas(h.split('~').slice(1).join('~')); }
   if (mod === 'config') { await carregarTextosReceb(); showModule('config'); return arg === 'usuarios' ? renderUsuarios() : arg === 'downloads' ? renderDownloadsConfig() : renderConfig(); }
   showModule('inicio');

@@ -25,9 +25,10 @@ const MODULOS = [
     ['nova', 'Nova entrega', 'entrega com assinatura na tela'],
     ['importar', 'Importar folhas', 'folhas assinadas lidas por OCR'],
     ['treino', 'Treinamento do OCR', 'exemplos de folhas para melhorar a leitura']]],
-  ['cadastros', 'Cadastros', 'Locais e SELBs', [
+  ['cadastros', 'Cadastros', 'Locais, SELBs e etiquetas numeradas', [
     ['locais', 'Locais', 'locais, salas, categorias, endereço e mapa'],
-    ['selbs', 'SELBs', 'impressoras e equipamentos por SELB']]],
+    ['selbs', 'SELBs', 'impressoras e equipamentos por SELB'],
+    ['etiquetas', 'Etiquetas numeradas', 'imprimir lotes, vincular etiquetas e registrar reparos/serviços']]],
   ['coletas', 'Remoção de hardware', 'Coletas dos PCs e downloads dos scripts', [
     ['coletas', 'Coletas', 'coletas dos PCs, saúde e relatório técnico'],
     ['downloads', 'Página Downloads', 'scripts, app e downloads personalizados']]],
@@ -246,6 +247,7 @@ function regraDaRota(p, metodo) {
   if (/^\/api\/recebimentos\//.test(p)) return ver ? r('entregas') : r('entregas.lista');
   if (p === '/api/receb-textos') return ver ? { mods: [], nivel: 0 } : r('config.textos'); // textos da interface: todos leem
   if (p === '/api/config') return r('config.sistema');
+  if (/^\/api\/etiquetas-num(\/|$)/.test(p)) return r('cadastros.etiquetas');
   // downloads personalizados: baixar = página Downloads; criar/editar = Configurações; a lista também serve à janela do visitante
   if (p === '/api/downloads' && ver) return r(['coletas.downloads', 'config.downloads', 'usuarios.visitante']);
   if (/^\/api\/downloads(\/|$)/.test(p)) return ver ? r(['coletas.downloads', 'config.downloads']) : r('config.downloads');

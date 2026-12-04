@@ -70,7 +70,7 @@ function navChave(hash = location.hash) {
   if (!mod || mod === 'inicio') return 'inicio';
   if (['laudos', 'laudo', 'modelos', 'modelo'].includes(mod)) return 'laudos';
   if (['coletas', 'equip', 'config', 'auditoria'].includes(mod)) return mod;
-  if (mod.split('~')[0] === 'etiquetas') return 'etiquetas';
+  if (mod.split('~')[0] === 'etiquetas' || mod === 'etiqueta') return 'etiquetas';
   if (mod !== 'receb') return 'inicio';
   return { '': 'entregas', manual: 'nova', importar: 'importar', 'relatorio-trocas': 'trocas', textos: 'config', treino: 'config', codigos: 'config' }[sub]
     ?? (NAV_ITENS.some(i => i.k === sub) ? sub : 'entregas'); // id de folha -> Entregas
@@ -85,6 +85,7 @@ function modDaRota(hash = location.hash) {
   if (/^#modelos?(\/|$)/.test(hash)) return 'laudos.modelos';
   if (/^#config\/usuarios/.test(hash)) return ['usuarios.usuarios', 'usuarios.visitante'];
   if (/^#config\/downloads/.test(hash)) return 'config.downloads';
+  if (/^#etiqueta\//.test(hash)) return 'cadastros.etiquetas';
   const k = navChave(hash);
   return k === 'config' ? CFG_PERMS : NAV_MOD[k] || '';
 }

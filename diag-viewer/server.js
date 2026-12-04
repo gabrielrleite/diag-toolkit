@@ -1255,6 +1255,77 @@ async function unificarLocais(req, res, ip) {
 // ------------------------------------------------------------------ estoque local (reserva de tinta, toner e caixa)
 // Itens por código com quantidade, mínimo e onde ficam guardados; cada entrada/saída/contagem vira uma
 // movimentação (histórico). O id do item pode vir do navegador (cadastro offline na fila).
+// ------------------------------------------------------------------ etiquetas numeradas (QR em branco)
+// Lotes de etiquetas com número sequencial (impressas antes de usar). Escaneando, a etiqueta é vinculada a uma
+// impressora/SELB, local, patrimônio ou descrição livre, e guarda o histórico de reparos e serviços.
+const ETQ_FILE = path.join(DATA, 'etiquetas.json');
+const ETQ_TIPOS_SERV = ['reparo', 'servico', 'manutencao', 'obs'];
+async function lerEtiquetasNum() { try { const e = JSON.parse(await fsp.readFile(ETQ_FILE, 'utf8')); return { prox: e.prox || 1, lotes: e.lotes || [], tags: e.tags || {} }; } catch { return { prox: 1, lotes: [], tags: {} }; } }
+function limparVinculo(v) {
+  if (!v || typeof v !== 'object') return null;
+  const tipo = ['i', 'l', 'e', 'livre'].includes(v.tipo) ? v.tipo : '';
+  const id = txt(v.id, 80).replace(/[\r\n\t]+/g, ' ').trim(), texto = txt(v.texto, 200).replace(/[\r\n\t]+/g, ' ').trim();
+  if (!tipo || (tipo !== 'livre' && !id) || (tipo === 'livre' && !texto)) return null;
+  return { tipo, id: tipo === 'i' ? id.toUpperCase() : tipo === 'livre' ? '' : id, texto };
+}
+const resumoEtq = t => ({ n: t.n, lote: t.lote, vinculo: t.vinculo || null, vinculadoEm: t.vinculadoEm || null, servicos: (t.servicos || []).length, ultimo: (t.servicos || []).slice(-1)[0] || null });
+async function etiquetasNumRoute(req, res, url, num, acao, sid) {
+  const ip = ipOf(req), por = req.acesso && req.acesso.usuario ? req.acesso.usuario.login : '';
+  if (req.method === 'GET') {
+    req.resume();
+    const e = await lerEtiquetasNum();
+    if (!num) return json(res, 200, { prox: e.prox, lotes: e.lotes.slice(-200).reverse(), tags: Object.values(e.tags).map(resumoEtq) });
+    const t = e.tags[+num];
+    return t ? json(res, 200, t) : json(res, 404, { erro: `A etiqueta nº ${String(num).padStart(6, '0')} não existe (nenhum lote com esse número foi gerado).` });
+  }
+  let b = {};
+  if (req.method !== 'DELETE') { try { b = await readJsonBody(req, 20000); } catch { return json(res, 400, { erro: 'Dados inválidos.' }); } } else req.resume();
+  const out = await withLock('etiquetas-num', async () => {
+    const e = await lerEtiquetasNum(), agora = new Date().toISOString();
+    if (!num && acao === 'lote' && req.method === 'POST') {
+      const qtd = Math.max(1, Math.min(1000, parseInt(b.qtd, 10) || 0));
+      if (e.prox + qtd > 999999) return { code: 400, erro: 'Limite de numeração atingido.' };
+      const lote = { id: crypto.randomBytes(5).toString('hex'), de: e.prox, ate: e.prox + qtd - 1, qtd, criadoEm: agora, por, obs: txt(b.obs, 120).trim() };
+      for (let n = lote.de; n <= lote.ate; n++) e.tags[n] = { n, lote: lote.id, criadoEm: agora, vinculo: null, servicos: [] };
+      e.prox = lote.ate + 1; e.lotes.push(lote);
+      await writeJsonAtomic(ETQ_FILE, e);
+      return { code: 201, obj: lote, audit: { acao: 'etiquetas_lote', de: lote.de, ate: lote.ate } };
+    }
+    const t = num && e.tags[+num];
+    if (!t) return { code: 404, erro: 'Etiqueta não encontrada.' };
+    if (!acao && req.method === 'PUT') {
+      const v = b.vinculo === null ? null : limparVinculo(b.vinculo);
+      if (b.vinculo !== null && !v) return { code: 400, erro: 'Escolha a que a etiqueta pertence (impressora, local, patrimônio ou descrição).' };
+      const antes = t.vinculo;
+      t.vinculo = v; t.vinculadoEm = v ? agora : null; t.vinculadoPor = v ? por : '';
+      // o histórico registra as trocas de vínculo
+      t.servicos.push({ id: crypto.randomBytes(5).toString('hex'), t: agora, tipo: 'vinculo', texto: v ? 'Vinculada a ' + (v.tipo === 'livre' ? v.texto : v.id + (v.texto ? ' · ' + v.texto : '')) : 'Vínculo removido' + (antes ? ' (era ' + (antes.id || antes.texto) + ')' : ''), por });
+      await writeJsonAtomic(ETQ_FILE, e);
+      return { code: 200, obj: t, audit: { acao: v ? 'etiqueta_vinculada' : 'etiqueta_desvinculada', n: t.n, tipo: v && v.tipo, id: v && (v.id || v.texto) } };
+    }
+    if (acao === 'servicos' && req.method === 'POST' && !sid) {
+      const texto = txt(b.texto, 2000).trim(), tipo = ETQ_TIPOS_SERV.includes(b.tipo) ? b.tipo : 'servico';
+      if (!texto) return { code: 400, erro: 'Descreva o reparo ou serviço.' };
+      const quando = /^\d{4}-\d{2}-\d{2}/.test(b.quando || '') && Date.parse(b.quando) <= Date.now() + 86400000 ? new Date(b.quando).toISOString() : agora;
+      const s = { id: crypto.randomBytes(5).toString('hex'), t: quando, tipo, texto, por, registradoEm: agora };
+      t.servicos.push(s); t.servicos.sort((a, c) => a.t.localeCompare(c.t));
+      if (t.servicos.length > 500) t.servicos = t.servicos.slice(-500);
+      await writeJsonAtomic(ETQ_FILE, e);
+      return { code: 201, obj: t, audit: { acao: 'etiqueta_servico', n: t.n, tipo } };
+    }
+    if (acao === 'servicos' && req.method === 'DELETE' && sid) {
+      const i = t.servicos.findIndex(s => s.id === sid);
+      if (i < 0) return { code: 404, erro: 'Registro não encontrado.' };
+      const [s] = t.servicos.splice(i, 1);
+      await writeJsonAtomic(ETQ_FILE, e);
+      return { code: 200, obj: t, audit: { acao: 'etiqueta_servico_removido', n: t.n, texto: s.texto.slice(0, 80) } };
+    }
+    return { code: 405, erro: 'Método não permitido.' };
+  });
+  if (out.audit) await audit({ ...out.audit, ip });
+  return json(res, out.code, out.erro ? { erro: out.erro } : out.obj);
+}
+
 const ESTOQUE_FILE = path.join(RDIR, 'estoque.json');
 const ITENS_ESTOQUE = ['preto', 'azul', 'magenta', 'amarelo', 'caixa', 'outro'];
 async function lerEstoque() { try { const e = JSON.parse(await fsp.readFile(ESTOQUE_FILE, 'utf8')); return { itens: e.itens || [], movs: e.movs || [] }; } catch { return { itens: [], movs: [] }; } }
@@ -3291,7 +3362,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/app/versao.json' && req.method === 'GET') return json(res, 200, await versaoApkLocal());
     // etiqueta QR: /q/i/SELB (impressora), /q/l/ID (local), /q/e/PATRIMONIO (equipamento) -> página na Central.
     // Endereço curto e estável (o QR não muda se as páginas mudarem); a página pede login normalmente.
-    const qr = p.match(/^\/q\/([ile])\/([^/]{1,80})$/);
+    const qr = p.match(/^\/q\/([ilen])\/([^/]{1,80})$/);
     if (qr && req.method === 'GET') {
       // a Central escolhe a página conforme a permissão de quem abriu (#qr/tipo/id)
       let id = ''; try { id = decodeURIComponent(qr[2]).trim().slice(0, 60); } catch { /* inválido: vai ao Início */ }
@@ -3344,6 +3415,8 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/recebimentos/lote') return await loteRoute(req, res, url);
     if (p === '/api/recebimentos/manual') return await entregaManualRoute(req, res, url);
     if (p === '/api/receb-entrega-campos') return await camposEntregaRoute(req, res, url);
+    const en = p.match(/^\/api\/etiquetas-num(?:\/(lote)|\/(\d{1,6})(?:\/(servicos)(?:\/([0-9a-f]{10}))?)?)?$/);
+    if (en) return await etiquetasNumRoute(req, res, url, en[2], en[1] || en[3], en[4]);
     const es = p.match(/^\/api\/estoque(?:\/([0-9a-f]{10}))?(?:\/(mov))?$/);
     if (es) return await estoqueRoute(req, res, url, es[1], es[2]);
     const oc = p.match(/^\/api\/ocr(?:\/(saude))?$/);

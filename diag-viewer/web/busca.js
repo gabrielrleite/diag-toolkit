@@ -17,13 +17,14 @@ const urlEtiqueta = (tipo, id) => baseCentral() + 'q/' + tipo + '/' + encodeURIC
 
 // #qr/tipo/id: página certa para quem abriu
 function resolverQr(h) {
-  const m = h.match(/^qr\/([ile])\/(.+)$/);
+  const m = h.match(/^qr\/([ilen])\/(.+)$/);
   let id = ''; try { id = m ? decodeURIComponent(m[2]).trim() : ''; } catch { /* inválido */ }
   const pv = k => typeof podeVer !== 'function' || podeVer(k);
   let destino = 'inicio';
   if (m && id && m[1] === 'i') destino = pv('impressoras.status') ? 'receb/impressoras~' + encodeURIComponent(id.toUpperCase()) : pv('cadastros.selbs') ? 'receb/selbs~' + encodeURIComponent(id.toUpperCase()) : 'inicio';
   if (m && id && m[1] === 'l' && pv('cadastros.locais')) destino = 'receb/locais~' + encodeURIComponent(id);
   if (m && id && m[1] === 'e' && pv('laudos.equip')) destino = 'equip/' + encodeURIComponent('P:' + id);
+  if (m && /^\d{1,6}$/.test(id) && m[1] === 'n' && pv('cadastros.etiquetas')) destino = 'etiqueta/' + (+id); // etiqueta numerada
   if (destino === 'inicio' && m) NAV.semPermissao = 'a etiqueta lida';
   history.replaceState(null, '', '#' + destino);
   return route();
@@ -34,12 +35,13 @@ async function dadosBusca() {
   if (BUSCA.dados && Date.now() - BUSCA.em < 60000) return BUSCA.dados;
   const pv = k => typeof podeVer !== 'function' || podeVer(k);
   const pega = p => api(p).then(r => r.ok ? r.json() : null).catch(() => null);
-  const [selbs, mon, locais, laudos, coletas] = await Promise.all([
+  const [selbs, mon, locais, laudos, coletas, etqNum] = await Promise.all([
     pv(['cadastros', 'impressoras', 'entregas', 'estoque']) ? pega('api/receb-selbs') : null,
     pv(['impressoras', 'estoque', 'cadastros', 'entregas']) ? pega('api/monitor') : null,
     pv(['cadastros', 'impressoras', 'entregas', 'estoque']) ? pega('api/receb-locais') : null,
     pv(['laudos.laudos', 'laudos.equip']) ? pega('api/laudos') : null,
-    pv('coletas.coletas') ? pega('api/coletas') : null]);
+    pv('coletas.coletas') ? pega('api/coletas') : null,
+    pv('cadastros.etiquetas') ? pega('api/etiquetas-num') : null]);
   const out = [];
   // impressoras/equipamentos por SELB: cadastro + monitor (IP, status, local)
   const porSelb = new Map();
@@ -79,6 +81,13 @@ async function dadosBusca() {
       texto: [e.patrimonio, ...nomes].join(' '), chave: e.patrimonio || nomes[0] || '', href: verEq ? '#equip/' + encodeURIComponent(e.k) : '', qr: e.patrimonio ? ['e', e.patrimonio] : null,
       et: { principal: e.patrimonio, pc: nomes.join(', ') } });
   }
+  // etiquetas numeradas: pelo número (com ou sem zeros) e pelo que estão vinculadas; o item vinculado também acha pelo número
+  for (const t of (etqNum && etqNum.tags) || []) {
+    const v = t.vinculo, num = String(t.n).padStart(6, '0');
+    out.push({ tipo: 'etq', ic: 'qr', id: String(t.n), titulo: 'Etiqueta nº ' + num, sub: v ? (v.tipo === 'livre' ? v.texto : [v.id, v.texto].filter(Boolean).join(' · ')) + (t.servicos ? ` · ${t.servicos} registro(s)` : '') : 'não vinculada',
+      texto: [num, t.n, v && v.id, v && v.texto, t.ultimo && t.ultimo.texto].join(' '), chave: num, href: '#etiqueta/' + t.n });
+    if (v) { const alvo = out.find(x => (v.tipo === 'i' && x.tipo === 'selb' && x.id === v.id) || (v.tipo === 'l' && x.tipo === 'local' && x.id === v.id) || (v.tipo === 'e' && x.tipo === 'equip' && x.id === 'P:' + v.id)); if (alvo) { alvo.texto += ' ' + num + ' ' + t.n; alvo.sub += (alvo.sub ? ' · ' : '') + 'etiqueta ' + num; } }
+  }
   // páginas do menu
   for (const i of NAV_ITENS.filter(i => navPermitido(i) && !i.ext)) out.push({ tipo: 'pagina', ic: i.ic, titulo: valor(i.t), sub: valor(i.sub) || '', texto: valor(i.t) + ' ' + (valor(i.sub) || ''), chave: valor(i.t), href: i.href });
   out.forEach(x => { x.n = semAcento(x.texto); x.c = semAcento(x.chave).replace(/\s+/g, ''); });
@@ -86,7 +95,7 @@ async function dadosBusca() {
   return BUSCA.dados;
 }
 const podeEtiquetas = () => typeof podeVer !== 'function' || podeVer(['impressoras', 'cadastros', 'laudos.equip']);
-const TIPO_BUSCA = { pagina: 'Páginas', selb: 'Impressoras e equipamentos (SELB)', local: 'Locais', equip: 'Equipamentos (patrimônio)', laudo: 'Laudos' };
+const TIPO_BUSCA = { etq: 'Etiquetas numeradas', pagina: 'Páginas', selb: 'Impressoras e equipamentos (SELB)', local: 'Locais', equip: 'Equipamentos (patrimônio)', laudo: 'Laudos' };
 function procurar(lista, q) {
   const termos = semAcento(q).split(/\s+/).filter(Boolean), qc = semAcento(q).replace(/\s+/g, '');
   if (!termos.length) return [];
@@ -100,7 +109,7 @@ function abrirBusca(texto = '') {
   if (document.querySelector('.dlg-busca')) { document.querySelector('#bgQ').focus(); return; }
   const d = document.createElement('dialog'); d.className = 'dlg dlg-busca';
   const podeQr = typeof podeVer !== 'function' || podeVer(['impressoras', 'cadastros', 'laudos.equip']);
-  d.innerHTML = `<div class="bg-cab">${IC('busca')}<input id="bgQ" type="search" placeholder="SELB, IP, local, patrimônio, laudo, página…" autocomplete="off" spellcheck="false" aria-label="Buscar na Central" value="${esc(texto)}">
+  d.innerHTML = `<div class="bg-cab">${IC('busca')}<input id="bgQ" type="search" placeholder="SELB, IP, local, patrimônio, nº da etiqueta, laudo…" autocomplete="off" spellcheck="false" aria-label="Buscar na Central" value="${esc(texto)}">
       ${podeQr ? `<button type="button" class="btn ghost small" id="bgLer" title="Ler a etiqueta QR com a câmera">${IC('qr')}<span>Ler etiqueta</span></button>` : ''}
       <button type="button" class="btn ghost small" id="bgFechar" aria-label="Fechar">${IC('fechar')}</button></div>
     <div class="bg-res" id="bgRes" role="listbox"><p class="muted bg-dica">Carregando…</p></div>
@@ -155,9 +164,9 @@ document.addEventListener('keydown', e => {
 // texto lido -> abre a página (true) ou não reconheceu (false: vira busca)
 function abrirLido(t) {
   const s = String(t || '').trim();
-  const m = s.match(/\/q\/([ile])\/([^/?#\s]+)/);
+  const m = s.match(/\/q\/([ilen])\/([^/?#\s]+)/);
   if (m) { location.hash = 'qr/' + m[1] + '/' + m[2]; return true; }
-  const h = s.match(/#(qr\/[ile]\/[^\s]+|receb\/[^\s]+|equip\/[^\s]+|laudo\/[^\s]+)/);
+  const h = s.match(/#(qr\/[ilen]\/[^\s]+|etiqueta\/\d+|receb\/[^\s]+|equip\/[^\s]+|laudo\/[^\s]+)/);
   if (h) { location.hash = h[1]; return true; }
   return false;
 }

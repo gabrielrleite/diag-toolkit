@@ -45,15 +45,33 @@ async function etiquetaHtml(x, o) {
     ${o.rodape ? `<small class="etq-rodape">${esc(o.rodape)}</small>` : ''}</div></div>`;
 }
 // páginas (A4 com grade, ou uma etiqueta por página)
-async function paginasEtq(itens, o) {
+// etiqueta numerada (em branco, para vincular depois): QR e o número embaixo, legível sem escanear
+const fmtNumEtq = n => String(n).padStart(6, '0');
+async function etiquetaNumHtml(n, o) {
+  return `<div class="etq etq-num"><div class="etq-qrbox">${await qrSvg(urlEtiqueta('n', n))}</div>
+    <b class="etq-numero">${fmtNumEtq(n)}</b>${o.rodape ? `<small class="etq-rodape">${esc(o.rodape)}</small>` : ''}</div>`;
+}
+async function paginasEtq(itens, o, gerar = etiquetaHtml) {
   const f = ETQ_FORMATOS[o.formato] || ETQ_FORMATOS['a4-3x7'], w = f.custom ? o.w : f.w, h = f.custom ? o.h : f.h;
-  const htmls = await Promise.all(itens.map(x => etiquetaHtml(x, o)));
+  const htmls = await Promise.all(itens.map(x => gerar(x, o)));
   const est = `--etq-w:${w}mm;--etq-h:${h}mm;`;
   if (!f.a4) return { css: `@page { size: ${w}mm ${h}mm; margin: 0; }`, paginas: htmls.map(e => `<div class="etq-pag etq-rolo" style="${est}width:${w}mm;height:${h}mm">${e}</div>`) };
   const porPag = f.col * f.lin, celulas = [...Array(Math.min(o.pular, porPag - 1)).fill('<div class="etq etq-vazia"></div>'), ...htmls], paginas = [];
   for (let i = 0; i < celulas.length; i += porPag) paginas.push(`<div class="etq-pag etq-a4" style="${est}padding:${f.my}mm ${f.mx}mm;grid-template-columns:repeat(${f.col}, ${w}mm);grid-auto-rows:${h}mm;column-gap:${f.gx}mm;row-gap:${f.gy}mm">${celulas.slice(i, i + porPag).join('')}</div>`);
   return { css: '@page { size: A4; margin: 0; }', paginas };
 }
+// imprime as páginas prontas (só elas aparecem na impressão)
+function imprimirPaginasEtq({ css, paginas }) {
+  let box = document.getElementById('etqPrint'); if (box) box.remove();
+  box = document.createElement('div'); box.id = 'etqPrint'; box.innerHTML = `<style>${css}</style>${paginas.join('')}`;
+  document.body.appendChild(box); document.body.classList.add('imprimindo-etq');
+  // sai depois de imprimir ou ao trocar de página (no app não há "afterprint")
+  const fim = () => { document.body.classList.remove('imprimindo-etq'); box.remove(); window.removeEventListener('afterprint', fim); window.removeEventListener('hashchange', fim); };
+  if (!(typeof APP !== 'undefined' && APP)) window.addEventListener('afterprint', fim);
+  window.addEventListener('hashchange', fim);
+  setTimeout(() => window.print(), 80);
+}
+const faixa = (de, ate) => Array.from({ length: Math.max(0, ate - de + 1) }, (_, i) => de + i);
 
 async function renderEtiquetas(arg) {
   const el = $('#mod-etiquetas');
@@ -62,15 +80,29 @@ async function renderEtiquetas(arg) {
   await dadosBusca();
   const todos = (BUSCA.todos || []).filter(x => x.qr && x.et);
   // itens vindos do link (busca, página da impressora...)
+  const podeNum = typeof podeVer !== 'function' || podeVer('cadastros.etiquetas');
+  const num = podeNum ? await api('api/etiquetas-num').then(r => r.ok ? r.json() : null).catch(() => null) : null;
+  const mNum = (arg || '').match(/^n:(\d+)(?:-(\d+))?$/);
+  if (mNum && num) { ETQ.tipo = 'n'; ETQ.numDe = +mNum[1]; ETQ.numAte = +(mNum[2] || mNum[1]); ETQ.numModo = 'reimprimir'; arg = ''; }
+  if (ETQ.tipo === 'n' && !num) ETQ.tipo = 'i';
   if (arg) { ETQ.sel = new Set(arg.split(',').map(s => { const [t, ...id] = s.split(':'); try { return t + ':' + decodeURIComponent(id.join(':')); } catch { return ''; } }).filter(k => /^[ile]:./.test(k))); const t0 = [...ETQ.sel][0]; if (t0) ETQ.tipo = t0[0]; }
   const o = etqOpcoes(), chave = x => x.qr[0] + ':' + x.qr[1];
   el.innerHTML = `<div class="panel noprint">
       <div class="head-row"><h2>${IC('qr')}Etiquetas QR</h2><span class="muted" id="etqN"></span></div>
       <p class="muted">Cole a etiqueta no equipamento ou na porta do local: a câmera do celular abre a página dele na Central (ou use <b>Buscar › Ler etiqueta</b>). O QR leva a <code>${esc(baseCentral())}q/…</code>.</p>
-      <div class="etq-abas" role="tablist">${Object.entries(ETQ_TIPOS).map(([t, [n]]) => `<button type="button" class="${ETQ.tipo === t ? 'on' : ''}" data-etq-tipo="${t}">${esc(n)} <small>(${todos.filter(x => x.qr[0] === t).length})</small></button>`).join('')}</div>
-      <div class="filters"><input type="search" id="etqFiltro" placeholder="Filtrar: SELB, local, IP, patrimônio…" value="${esc(ETQ.filtro)}">
+      <div class="etq-abas" role="tablist">${Object.entries(ETQ_TIPOS).map(([t, [n]]) => `<button type="button" class="${ETQ.tipo === t ? 'on' : ''}" data-etq-tipo="${t}">${esc(n)} <small>(${todos.filter(x => x.qr[0] === t).length})</small></button>`).join('')}${num ? `<button type="button" class="${ETQ.tipo === 'n' ? 'on' : ''}" data-etq-tipo="n">Numeradas (em branco) <small>(${num.tags.length})</small></button>` : ''}</div>
+      ${num ? `<div id="etqNumBox" class="etq-num-box">
+        <p class="muted">Etiquetas <b>sem dono</b>, com número sequencial: imprima um lote, cole no equipamento e <b>escaneie</b> para vincular (impressora, local, patrimônio ou descrição). Depois, escaneando ou buscando o número, abre a ficha com o histórico de reparos e serviços. Próximo número: <b>${fmtNumEtq(num.prox)}</b> · ${num.tags.filter(t => t.vinculo).length} de ${num.tags.length} vinculadas.</p>
+        <div class="seg2" role="radiogroup"><label class="seg-op"><input type="radio" name="etqNumModo" value="novo" ${ETQ.numModo !== 'reimprimir' ? 'checked' : ''}><span>Novo lote</span></label><label class="seg-op"><input type="radio" name="etqNumModo" value="reimprimir" ${ETQ.numModo === 'reimprimir' ? 'checked' : ''}${num.tags.length ? '' : ' disabled'}><span>Reimprimir números</span></label></div>
+        <div class="etq-opcoes" style="margin-top:10px">
+          <label data-modo="novo">Quantidade <input type="number" id="etqQtd" min="1" max="1000" value="${ETQ.numQtd || 21}"></label>
+          <label data-modo="reimprimir">Do número <input type="number" id="etqDe" min="1" max="${Math.max(1, num.prox - 1)}" value="${ETQ.numDe || 1}"></label>
+          <label data-modo="reimprimir">Até <input type="number" id="etqAte" min="1" max="${Math.max(1, num.prox - 1)}" value="${ETQ.numAte || Math.max(1, num.prox - 1)}"></label></div>
+        ${num.lotes.length ? `<details class="etq-lotes"><summary>Lotes gerados (${num.lotes.length})</summary><ul>${num.lotes.slice(0, 30).map(l => `<li>${fmtNumEtq(l.de)} a ${fmtNumEtq(l.ate)} · ${l.qtd} etiqueta(s) · ${new Date(l.criadoEm).toLocaleDateString('pt-BR')}${l.por ? ' · ' + esc(l.por) : ''} <button type="button" class="btn ghost small" data-relote="${l.de}-${l.ate}">Reimprimir</button></li>`).join('')}</ul></details>` : ''}
+      </div>` : ''}
+      <div id="etqItensBox"><div class="filters"><input type="search" id="etqFiltro" placeholder="Filtrar: SELB, local, IP, patrimônio…" value="${esc(ETQ.filtro)}">
         <button type="button" class="btn ghost small" id="etqTodos">Marcar os mostrados</button><button type="button" class="btn ghost small" id="etqNenhum">Desmarcar todos</button></div>
-      <div class="etq-lista" id="etqLista"></div>
+      <div class="etq-lista" id="etqLista"></div></div>
     </div>
     <div class="panel noprint"><div class="head-row"><h2>Formato</h2></div>
       <div class="etq-opcoes">
@@ -97,11 +129,28 @@ async function renderEtiquetas(arg) {
     $('#etqLista').querySelectorAll('[data-etq]').forEach(c => c.onchange = () => { if (c.checked) ETQ.sel.add(c.dataset.etq); else ETQ.sel.delete(c.dataset.etq); previa(); });
     return vis;
   };
+  // numeradas: os números a imprimir (novo lote = os próximos, reservados só ao imprimir)
+  const modoNum = () => (el.querySelector('input[name="etqNumModo"]:checked') || {}).value || 'novo';
+  const numeros = () => {
+    if (modoNum() === 'novo') { const q = Math.max(1, Math.min(1000, +$('#etqQtd').value || 1)); ETQ.numQtd = q; return faixa(num.prox, num.prox + q - 1); }
+    const de = Math.max(1, +$('#etqDe').value || 1), ate = Math.min(num.prox - 1, Math.max(de, +$('#etqAte').value || de)); ETQ.numDe = de; ETQ.numAte = ate; return faixa(de, Math.min(ate, de + 999));
+  };
+  const mostrarModo = () => { if (!num) return; const n = ETQ.tipo === 'n'; $('#etqNumBox').hidden = !n; $('#etqItensBox').hidden = n; el.querySelectorAll('[data-modo]').forEach(x => x.hidden = x.dataset.modo !== modoNum()); ETQ.numModo = modoNum(); $('#etqImprimir').lastChild.textContent = n && modoNum() === 'novo' ? 'Gerar lote e imprimir' : 'Imprimir'; };
   let vez = 0;
   const previa = async () => {
     const o2 = lerOpc(), f = ETQ_FORMATOS[o2.formato];
     $('#etqTamBox').hidden = !f.custom; $('#etqPularBox').hidden = !f.a4;
-    etqGuardar(o2);
+    etqGuardar(o2); mostrarModo();
+    if (ETQ.tipo === 'n') {
+      const ns = numeros(), minha = ++vez;
+      $('#etqN').textContent = `${ns.length} etiqueta(s) numerada(s)`;
+      const { paginas } = await paginasEtq(ns.slice(0, f.a4 ? f.col * f.lin : 6), o2, etiquetaNumHtml);
+      if (minha !== vez) return;
+      const nPag = f.a4 ? Math.ceil((ns.length + Math.min(o2.pular, f.col * f.lin - 1)) / (f.col * f.lin)) : ns.length;
+      $('#etqPrevN').textContent = `${fmtNumEtq(ns[0])} a ${fmtNumEtq(ns[ns.length - 1])} · ` + (f.a4 ? `${nPag} folha(s) — mostrando a primeira` : `${ns.length} etiqueta(s)${ns.length > 6 ? ' — mostrando 6' : ''}`);
+      $('#etqPrevia').innerHTML = `<div class="etq-prev-pags${f.a4 ? ' a4' : ''}">${paginas.join('')}</div>`;
+      return;
+    }
     const its = escolhidos(), minha = ++vez;
     $('#etqN').textContent = `${its.length} escolhida(s)`;
     if (!its.length) { $('#etqPrevia').innerHTML = '<p class="muted">Marque os itens na lista acima.</p>'; $('#etqPrevN').textContent = ''; return; }
@@ -111,23 +160,114 @@ async function renderEtiquetas(arg) {
     $('#etqPrevN').textContent = f.a4 ? `${nPag} folha(s) — mostrando a primeira` : `${its.length} etiqueta(s)${its.length > 6 ? ' — mostrando 6' : ''}`;
     $('#etqPrevia').innerHTML = `<div class="etq-prev-pags${f.a4 ? ' a4' : ''}">${paginas.join('')}</div>`;
   };
-  el.querySelectorAll('[data-etq-tipo]').forEach(b => b.onclick = () => { ETQ.tipo = b.dataset.etqTipo; el.querySelectorAll('[data-etq-tipo]').forEach(x => x.classList.toggle('on', x === b)); lista(); });
+  el.querySelectorAll('[data-etq-tipo]').forEach(b => b.onclick = () => { ETQ.tipo = b.dataset.etqTipo; el.querySelectorAll('[data-etq-tipo]').forEach(x => x.classList.toggle('on', x === b)); if (ETQ.tipo !== 'n') lista(); previa(); });
+  el.querySelectorAll('input[name="etqNumModo"], #etqQtd, #etqDe, #etqAte').forEach(i => i.addEventListener(i.type === 'radio' ? 'change' : 'input', previa));
+  el.querySelectorAll('[data-relote]').forEach(b => b.onclick = () => { const [de, ate] = b.dataset.relote.split('-'); el.querySelector('input[name="etqNumModo"][value="reimprimir"]').checked = true; $('#etqDe').value = de; $('#etqAte').value = ate; previa(); $('#etqPrevia').scrollIntoView({ behavior: 'smooth' }); });
   let t = null;
   $('#etqFiltro').oninput = () => { clearTimeout(t); t = setTimeout(() => { ETQ.filtro = $('#etqFiltro').value; lista(); }, 200); };
   $('#etqTodos').onclick = () => { lista().slice(0, 500).forEach(x => ETQ.sel.add(chave(x))); lista(); previa(); };
   $('#etqNenhum').onclick = () => { ETQ.sel.clear(); lista(); previa(); };
   el.querySelectorAll('.etq-opcoes input, .etq-opcoes select, .etq-campos input').forEach(i => i.addEventListener(i.tagName === 'SELECT' || i.type === 'checkbox' ? 'change' : 'input', previa));
   $('#etqImprimir').onclick = async () => {
+    if (ETQ.tipo === 'n') {
+      let ns = numeros();
+      if (modoNum() === 'novo') {
+        if (!confirm(`Gerar ${ns.length} etiqueta(s) nova(s), de ${fmtNumEtq(ns[0])} a ${fmtNumEtq(ns[ns.length - 1])}? Os números ficam reservados (dá para reimprimir depois).`)) return;
+        const r = await api('api/etiquetas-num/lote', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ qtd: ns.length }) }).catch(() => null);
+        const j = r ? await r.json().catch(() => ({})) : {};
+        if (!r || !r.ok) return alert('Não foi possível gerar o lote: ' + (j.erro || 'sem conexão.'));
+        ns = faixa(j.de, j.ate); // os números de fato reservados (outra pessoa pode ter gerado antes)
+        imprimirPaginasEtq(await paginasEtq(ns, lerOpc(), etiquetaNumHtml));
+        setTimeout(() => renderEtiquetas(''), 1500);
+        return;
+      }
+      return imprimirPaginasEtq(await paginasEtq(ns, lerOpc(), etiquetaNumHtml));
+    }
     const its = escolhidos(); if (!its.length) return alert('Marque pelo menos um item.');
-    const { css, paginas } = await paginasEtq(its, lerOpc());
-    let box = document.getElementById('etqPrint'); if (box) box.remove();
-    box = document.createElement('div'); box.id = 'etqPrint'; box.innerHTML = `<style>${css}</style>${paginas.join('')}`;
-    document.body.appendChild(box); document.body.classList.add('imprimindo-etq');
-    // só aparece na impressão (CSS @media print); sai depois de imprimir ou ao trocar de página (no app não há "afterprint")
-    const fim = () => { document.body.classList.remove('imprimindo-etq'); box.remove(); window.removeEventListener('afterprint', fim); window.removeEventListener('hashchange', fim); };
-    if (!(typeof APP !== 'undefined' && APP)) window.addEventListener('afterprint', fim);
-    window.addEventListener('hashchange', fim);
-    setTimeout(() => window.print(), 80);
+    imprimirPaginasEtq(await paginasEtq(its, lerOpc()));
   };
-  lista(); previa();
+  if (ETQ.tipo !== 'n') lista(); previa();
+}
+
+// ---------------------------------------------------------------- ficha da etiqueta numerada (#etiqueta/123)
+const ETQ_SERV_TXT = { reparo: 'Reparo', servico: 'Serviço', manutencao: 'Manutenção', obs: 'Observação', vinculo: 'Vínculo' };
+const ETQ_VINC_TXT = { i: 'Impressora / SELB', l: 'Local', e: 'Patrimônio', livre: 'Descrição livre' };
+// página do item vinculado (conforme a permissão)
+function hrefVinculo(v) {
+  if (!v) return '';
+  const pv = k => typeof podeVer !== 'function' || podeVer(k);
+  if (v.tipo === 'i') return pv('impressoras.status') ? '#receb/impressoras~' + encodeURIComponent(v.id) : pv('cadastros.selbs') ? '#receb/selbs~' + encodeURIComponent(v.id) : '';
+  if (v.tipo === 'l') return pv('cadastros.locais') ? '#receb/locais~' + encodeURIComponent(v.id) : '';
+  if (v.tipo === 'e') return pv('laudos.equip') ? '#equip/' + encodeURIComponent('P:' + v.id) : '';
+  return '';
+}
+const nomeVinculo = v => !v ? '' : v.tipo === 'livre' ? v.texto : v.tipo === 'l' ? (v.texto || v.id) : v.id + (v.texto ? ' · ' + v.texto : '');
+async function renderEtiquetaNum(n) {
+  const el = $('#mod-etiquetas');
+  el.innerHTML = '<div class="panel">Carregando...</div>';
+  if (!(await needServer(el, { offline: true }))) return;
+  const [r] = await Promise.all([api('api/etiquetas-num/' + n).catch(() => null), dadosBusca().catch(() => null)]);
+  const t = r && r.ok ? await r.json() : null;
+  if (!t) { const j = r ? await r.json().catch(() => ({})) : {}; el.innerHTML = `<div class="panel"><h2>Etiqueta nº ${fmtNumEtq(n)}</h2><p class="err">${esc(j.erro || 'Não foi possível abrir (sem conexão?).')}</p><a class="btn ghost" href="#etiquetas">Etiquetas QR</a></div>`; return; }
+  const alt = typeof podeVer !== 'function' || podeVer('cadastros.etiquetas', 2);
+  const v = t.vinculo, href = hrefVinculo(v);
+  const todos = (BUSCA.todos || []);
+  const opc = { i: todos.filter(x => x.tipo === 'selb').map(x => [x.id, x.et.modelo || '', x.titulo]), l: todos.filter(x => x.tipo === 'local').map(x => [x.id, x.titulo, x.titulo]),
+    e: todos.filter(x => x.tipo === 'equip' && x.et.principal).map(x => [x.et.principal, x.et.pc || '', x.titulo]) };
+  const hoje = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  el.innerHTML = `<div class="panel">
+      <div class="head-row"><div class="etqn-tit"><span class="etqn-num">${fmtNumEtq(t.n)}</span><div><h2>Etiqueta nº ${fmtNumEtq(t.n)}</h2><small class="muted">impressa em ${new Date(t.criadoEm).toLocaleDateString('pt-BR')}</small></div></div>
+        <div class="filters" style="margin:0"><a class="btn ghost small" href="#etiquetas">Etiquetas QR</a><a class="btn ghost small" href="#etiquetas~n:${t.n}">${IC('impressora')}Reimprimir</a></div></div>
+      <div class="etqn-vinc">${v ? `<span class="badge ok">${esc(ETQ_VINC_TXT[v.tipo])}</span> <b>${esc(nomeVinculo(v))}</b>${href ? ` <a class="btn small" href="${href}">Abrir</a>` : ''}
+          <small class="muted">vinculada em ${new Date(t.vinculadoEm).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}${t.vinculadoPor ? ' por ' + esc(t.vinculadoPor) : ''}</small>
+          ${alt ? '<span class="etqn-vinc-acoes"><button type="button" class="btn ghost small" id="etqnTrocar">Trocar vínculo</button><button type="button" class="btn ghost small perigo" id="etqnDesv">Desvincular</button></span>' : ''}`
+        : `<span class="badge warn">não vinculada</span> <span class="muted">Escolha abaixo a que esta etiqueta pertence.</span>`}</div>
+      ${alt ? `<form class="etqn-form" id="etqnForm" ${v ? 'hidden' : ''}>
+        <div class="seg2" role="radiogroup">${Object.entries(ETQ_VINC_TXT).map(([k, txt]) => `<label class="seg-op"><input type="radio" name="etqnTipo" value="${k}" ${(v ? v.tipo : 'e') === k ? 'checked' : ''}><span>${txt}</span></label>`).join('')}</div>
+        <div class="dlg-row"><label id="etqnIdBox"><span id="etqnIdLbl">Patrimônio</span> <input id="etqnId" list="etqnLista" autocomplete="off" value="${esc(v && v.tipo !== 'livre' ? (v.tipo === 'l' ? v.texto : v.id) : '')}"><datalist id="etqnLista"></datalist></label>
+          <label>Descrição <input id="etqnTexto" maxlength="200" placeholder="ex.: Notebook Dell da recepção" value="${esc(v && v.tipo === 'livre' ? v.texto : '')}"></label></div>
+        <p class="err" id="etqnErro" hidden></p>
+        <div class="dlg-actions">${v ? '<button type="button" class="btn ghost" id="etqnCancelar" formnovalidate>Cancelar</button>' : ''}<button type="submit" class="btn">Vincular</button></div></form>` : ''}
+    </div>
+    <div class="panel"><div class="head-row"><h2>${IC('relogio')}Histórico de reparos e serviços</h2><span class="muted">${t.servicos.filter(s => s.tipo !== 'vinculo').length} registro(s)</span></div>
+      ${alt ? `<form class="etqn-serv" id="etqnServ">
+        <select id="etqnSTipo" aria-label="Tipo">${['reparo', 'servico', 'manutencao', 'obs'].map(k => `<option value="${k}">${ETQ_SERV_TXT[k]}</option>`).join('')}</select>
+        <input type="date" id="etqnSData" value="${hoje}" max="${hoje}" aria-label="Data">
+        <input id="etqnSTexto" maxlength="2000" placeholder="O que foi feito (ex.: troca da fonte, limpeza do rolo, formatação)" required>
+        <button type="submit" class="btn">${IC('mais')}Registrar</button></form>` : ''}
+      ${t.servicos.length ? `<ul class="etqn-hist">${t.servicos.slice().reverse().map(s => `<li class="${s.tipo === 'vinculo' ? 'etqn-sis' : ''}"><span class="etqn-data">${new Date(s.t).toLocaleDateString('pt-BR')}</span>
+          <span class="badge${s.tipo === 'reparo' ? ' warn' : s.tipo === 'vinculo' ? '' : ' ok'}">${ETQ_SERV_TXT[s.tipo] || s.tipo}</span><span class="etqn-txt">${esc(s.texto)}${s.por ? ` <small class="muted">· ${esc(s.por)}</small>` : ''}</span>
+          ${alt && s.tipo !== 'vinculo' ? `<button type="button" class="btn ghost small" data-serv-del="${esc(s.id)}" title="Apagar este registro" aria-label="Apagar">${IC('fechar')}</button>` : ''}</li>`).join('')}</ul>`
+        : '<p class="muted">Nenhum registro ainda.</p>'}</div>`;
+  const recarregar = () => renderEtiquetaNum(n);
+  const enviar = async (url, opts) => { const rr = await api(url, { headers: { 'Content-Type': 'application/json' }, ...opts }).catch(() => null); const j = rr ? await rr.json().catch(() => ({})) : {}; if (!rr || !rr.ok) { alert(j.erro || 'Sem conexão com o servidor.'); return null; } return j; };
+  if (!alt) return;
+  const form = $('#etqnForm'), tipo = () => form.querySelector('input[name="etqnTipo"]:checked').value;
+  const ajustar = () => {
+    const tp = tipo(); $('#etqnIdBox').hidden = tp === 'livre';
+    $('#etqnIdLbl').textContent = { i: 'SELB', l: 'Local', e: 'Patrimônio' }[tp] || '';
+    $('#etqnTexto').placeholder = tp === 'livre' ? 'ex.: Notebook Dell da recepção' : 'opcional: observação do item';
+    $('#etqnLista').innerHTML = (opc[tp] || []).map(([id, , rot]) => `<option value="${esc(tp === 'l' ? rot : id)}">${esc(rot)}</option>`).join('');
+  };
+  form.querySelectorAll('input[name="etqnTipo"]').forEach(x => x.onchange = () => { $('#etqnId').value = ''; ajustar(); });
+  ajustar();
+  if ($('#etqnTrocar')) $('#etqnTrocar').onclick = () => { form.hidden = false; $('#etqnId').focus(); };
+  if ($('#etqnCancelar')) $('#etqnCancelar').onclick = () => { form.hidden = true; };
+  if ($('#etqnDesv')) $('#etqnDesv').onclick = async () => { if (confirm('Tirar o vínculo desta etiqueta? O histórico continua.') && await enviar('api/etiquetas-num/' + n, { method: 'PUT', body: JSON.stringify({ vinculo: null }) })) recarregar(); };
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const tp = tipo(), val = $('#etqnId').value.trim(), texto = $('#etqnTexto').value.trim(), erro = m => { $('#etqnErro').hidden = false; $('#etqnErro').textContent = m; };
+    let vinculo;
+    if (tp === 'livre') { if (!texto) return erro('Escreva a descrição.'); vinculo = { tipo: 'livre', texto }; }
+    else if (tp === 'l') { const L = opc.l.find(x => semAcento(x[2]) === semAcento(val) || x[0] === val); if (!L) return erro('Escolha um local da lista.'); vinculo = { tipo: 'l', id: L[0], texto: L[2] }; }
+    else if (tp === 'i') { if (!val) return erro('Informe o SELB.'); const S = opc.i.find(x => x[0].toUpperCase() === val.toUpperCase()); if (!S && !confirm(`O SELB ${val.toUpperCase()} não está cadastrado. Vincular mesmo assim?`)) return; vinculo = { tipo: 'i', id: val.toUpperCase(), texto: texto || (S ? S[1] : '') }; }
+    else { if (!val) return erro('Informe o patrimônio.'); const E = opc.e.find(x => x[0] === val); vinculo = { tipo: 'e', id: val, texto: texto || (E ? E[1] : '') }; }
+    if (await enviar('api/etiquetas-num/' + n, { method: 'PUT', body: JSON.stringify({ vinculo }) })) { BUSCA.em = 0; recarregar(); }
+  };
+  $('#etqnServ').onsubmit = async e => {
+    e.preventDefault();
+    const corpo = { tipo: $('#etqnSTipo').value, texto: $('#etqnSTexto').value.trim(), quando: $('#etqnSData').value + 'T12:00:00' };
+    if (corpo.texto && await enviar('api/etiquetas-num/' + n + '/servicos', { method: 'POST', body: JSON.stringify(corpo) })) recarregar();
+  };
+  el.querySelectorAll('[data-serv-del]').forEach(b => b.onclick = async () => { if (confirm('Apagar este registro do histórico?') && await enviar('api/etiquetas-num/' + n + '/servicos/' + b.dataset.servDel, { method: 'DELETE' })) recarregar(); });
 }
