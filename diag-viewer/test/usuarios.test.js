@@ -46,6 +46,8 @@ const { criar, regraDaRota } = require('../usuarios.js');
   const tec = (await U.salvarUsuario(null, { login: 'tec', nome: 'Téc', senha: 'tecnico1', perm: { impressoras: 2, cadastros: 1, x: 2, 'impressoras.trocas': 1, 'impressoras.status': 2, 'cadastros.selbs': 2, 'laudos.x': 1 } })).usuario;
   // subseção igual ao módulo (ou acima dele) não é guardada
   assert.deepStrictEqual(tec.perm, { impressoras: 2, estoque: 0, entregas: 0, cadastros: 1, coletas: 0, laudos: 0, config: 0, auditoria: 0, usuarios: 0, 'impressoras.trocas': 1 });
+  assert.deepStrictEqual((await U.salvarUsuario(tec.id, { ocultos: ['impressoras.trocas', 'cadastros', 'xx', 'cadastros'] })).usuario.ocultos, ['impressoras.trocas', 'cadastros']);
+  assert.deepStrictEqual((await U.salvarUsuario(tec.id, { nome: 'Téc' })).usuario.ocultos, ['impressoras.trocas', 'cadastros']); // mantém
   assert.deepStrictEqual(regraDaRota('/api/auditoria', 'GET'), { mods: ['auditoria.auditoria'], nivel: 1 });
   assert.strictEqual((await U.entrar('tec', 'errada', true, '1.1.1.1')).codigo, 401);
   const s = await U.entrar('TEC', 'tecnico1', false, '1.1.1.1');

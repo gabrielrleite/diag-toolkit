@@ -40,7 +40,7 @@ function aplicarEu(eu) {
   ACESSO.verificadoEm = Date.now();
   const antes = ACESSO.eu ? ACESSO.eu.login : null, depois = eu.usuario ? eu.usuario.login : null;
   if (antes !== depois && (antes || depois) && typeof offLimparCache === 'function') offLimparCache(); // outro usuário: sem a cópia offline do anterior
-  const permAntes = JSON.stringify(ACESSO.eu && [ACESSO.eu.admin, ACESSO.eu.perm]);
+  const permAntes = JSON.stringify(ACESSO.eu && [ACESSO.eu.admin, ACESSO.eu.perm, ACESSO.eu.ocultos]);
   guardarModo(eu.modo === 'usuarios');
   ACESSO.eu = eu.usuario || null; ACESSO.modulos = eu.modulos || ACESSO.modulos;
   try { if (ACESSO.eu) localStorage.setItem('diagEu', JSON.stringify(ACESSO.eu)); else localStorage.removeItem('diagEu'); } catch { /* sem storage */ }
@@ -49,7 +49,7 @@ function aplicarEu(eu) {
   desenharUsuarioChip();
   if (ACESSO.eu && ACESSO.eu.trocarSenha && !document.querySelector('.dlg-conta')) setTimeout(() => janelaMinhaConta(true), 300);
   // permissões mudaram com a página aberta: aplica já (a página atual pode ter deixado de ser permitida)
-  if (permAntes !== JSON.stringify(ACESSO.eu && [ACESSO.eu.admin, ACESSO.eu.perm]) && antes === depois && antes && typeof route === 'function') route();
+  if (permAntes !== JSON.stringify(ACESSO.eu && [ACESSO.eu.admin, ACESSO.eu.perm, ACESSO.eu.ocultos]) && antes === depois && antes && typeof route === 'function') route();
 }
 // confere de novo quem é e o que pode (no máximo a cada 15 s; forcar = já)
 async function atualizarEu(forcar = false) {
@@ -228,20 +228,21 @@ function janelaMinhaConta(obrigatorio = false) {
 // ---------------------------------------------------------------- editor de permissões (módulos e subseções)
 // Cada módulo: nível + subseções (recolhíveis) com "igual ao módulo" ou nível próprio, nunca acima do módulo.
 // limite: quem edita não é administrador — nada acima do próprio nível fica escolhível.
-function editorPerm(modulos, perm, { excluir = [] } = {}) {
+function editorPerm(modulos, perm, { excluir = [], ocultos = [] } = {}) {
   perm = perm || {};
+  const olho = (k, nome) => `<label class="perm-ocultar" title="Oculto por padrão: some do menu e do Início, mas o acesso continua (mostra pelo botão Mostrar ocultos do menu ou pelo link)"><input type="checkbox" data-oculto="${esc(k)}" ${ocultos.includes(k) ? 'checked' : ''} aria-label="Ocultar por padrão: ${esc(nome)}"> ocultar</label>`;
   const limite = ehAdminUI() ? null : chave => meuNivel(chave);
   const opcoes = (chave, atual, herda) => (herda ? `<option value="" ${atual == null ? 'selected' : ''}>igual ao módulo</option>` : '')
     + NIVEL_TXT.map((t, n) => `<option value="${n}" ${atual === n ? 'selected' : ''}${limite && n > limite(chave) ? ' disabled' : ''}>${t}${limite && n > limite(chave) ? ' (acima do seu)' : ''}</option>`).join('');
   return `<div class="perm-ferr"><button type="button" class="btn ghost small" data-perm-tudo="1">Expandir subseções</button><button type="button" class="btn ghost small" data-perm-tudo="0">Minimizar subseções</button></div>
     ${modulos.filter(([id]) => !excluir.includes(id)).map(([id, nome, desc, subs = []]) => {
-      const proprios = subs.filter(([sid]) => perm[id + '.' + sid] != null).length;
+      const proprios = subs.filter(([sid]) => perm[id + '.' + sid] != null || ocultos.includes(id + '.' + sid)).length;
       return `<div class="perm-mod${proprios ? ' aberto' : ''}" data-perm-mod="${esc(id)}">
         <div class="us-mod"><button type="button" class="perm-abrir" aria-expanded="${!!proprios}" title="Subseções de ${esc(nome)}"${subs.length ? '' : ' hidden'}><span class="rec-seta" aria-hidden="true"></span></button>
           <span><b>${esc(nome)}</b><small class="muted">${esc(desc || '')}</small><small class="perm-resumo"></small></span>
-          <select data-perm="${esc(id)}" aria-label="${esc(nome)}">${opcoes(id, +perm[id] || 0, false)}</select></div>
+          ${olho(id, nome)}<select data-perm="${esc(id)}" aria-label="${esc(nome)}">${opcoes(id, +perm[id] || 0, false)}</select></div>
         <div class="perm-subs">${subs.map(([sid, snome, sdesc]) => { const k = id + '.' + sid; return `<div class="us-mod perm-sub"><span><b>${esc(snome)}</b><small class="muted">${esc(sdesc || '')}</small></span>
-          <select data-perm="${esc(k)}" aria-label="${esc(nome + ' › ' + snome)}">${opcoes(k, perm[k] == null ? null : +perm[k], true)}</select></div>`; }).join('')}</div></div>`;
+          ${olho(k, nome + ' › ' + snome)}<select data-perm="${esc(k)}" aria-label="${esc(nome + ' › ' + snome)}">${opcoes(k, perm[k] == null ? null : +perm[k], true)}</select></div>`; }).join('')}</div></div>`;
     }).join('')}`;
 }
 // liga o editor: abrir/fechar, resumo e subseções acima do módulo desativadas
@@ -250,15 +251,23 @@ function ligarEditorPerm(raiz) {
     const nm = +m.querySelector(':scope > .us-mod select').value, subs = [...m.querySelectorAll('.perm-sub select')];
     subs.forEach(s => { [...s.options].forEach(o => { if (o.value !== '' && !o.dataset.lim) o.dataset.lim = o.disabled ? '1' : '0'; if (o.value !== '') o.disabled = o.dataset.lim === '1' || +o.value > nm; }); if (s.value !== '' && +s.value > nm) s.value = ''; s.disabled = nm === 0; });
     const proprios = subs.filter(s => s.value !== '').map(s => `${s.getAttribute('aria-label').split(' › ')[1]}: ${NIVEL_TXT[+s.value]}`);
-    m.querySelector('.perm-resumo').textContent = nm && proprios.length ? 'exceto ' + proprios.join(' · ') : '';
+    const ocMod = m.querySelector(':scope > .us-mod [data-oculto]'), ocSubs = [...m.querySelectorAll('.perm-sub [data-oculto]')];
+    ocSubs.forEach(c => { c.disabled = ocMod.checked; c.closest('.perm-ocultar').classList.toggle('herdado', ocMod.checked); });
+    const ocTxt = ocMod.checked ? 'oculto no menu' : ocSubs.filter(c => c.checked).map(c => c.closest('.perm-sub').querySelector('b').textContent).join(', ');
+    m.querySelector('.perm-resumo').textContent = [nm && proprios.length ? 'exceto ' + proprios.join(' · ') : '', ocTxt && !ocMod.checked ? 'ocultos: ' + ocTxt : ocTxt].filter(Boolean).join(' — ');
   };
   raiz.querySelectorAll('.perm-mod').forEach(m => {
-    m.querySelectorAll('select').forEach(s => s.addEventListener('change', () => atualizar(m)));
+    m.querySelectorAll('select, [data-oculto]').forEach(s => s.addEventListener('change', () => atualizar(m)));
     const b = m.querySelector('.perm-abrir');
     b.onclick = () => { const ab = !m.classList.contains('aberto'); m.classList.toggle('aberto', ab); b.setAttribute('aria-expanded', String(ab)); };
     atualizar(m);
   });
   raiz.querySelectorAll('[data-perm-tudo]').forEach(x => x.onclick = () => raiz.querySelectorAll('.perm-mod').forEach(m => { if (!m.querySelector('.perm-abrir').hidden) { m.classList.toggle('aberto', x.dataset.permTudo === '1'); m.querySelector('.perm-abrir').setAttribute('aria-expanded', x.dataset.permTudo); } }));
+}
+// ocultos por padrão (subseções de um módulo oculto não precisam ser listadas)
+function lerOcultos(raiz) {
+  const mods = new Set([...raiz.querySelectorAll('.perm-mod > .us-mod [data-oculto]:checked')].map(c => c.dataset.oculto));
+  return [...raiz.querySelectorAll('[data-oculto]:checked')].map(c => c.dataset.oculto).filter(k => !k.includes('.') || !mods.has(k.split('.')[0]));
 }
 function lerEditorPerm(raiz) {
   const o = {};
@@ -285,9 +294,10 @@ async function renderUsuarios() {
   if (verUs && !j) { el.innerHTML = `<div class="panel"><p class="err">${r && r.status === 403 ? 'Sem permissão para ver os usuários.' : 'Não foi possível carregar os usuários (sem conexão?).'}</p></div>`; return; }
   if (j) ACESSO.modulos = j.modulos;
   const lista = j ? j.usuarios.sort((a, b) => (b.ativo - a.ativo) || a.nome.localeCompare(b.nome, 'pt-BR')) : [];
-  const acessoTxt = u => u.admin ? '<span class="badge ok">acesso geral</span>'
+  const ocTxt = u => (u.ocultos || []).length ? ` <span class="badge" title="Ocultos por padrão (acesso mantido): ${esc(u.ocultos.map(nomePerm).join(', '))}">${u.ocultos.length} oculto(s)</span>` : '';
+  const acessoTxt = u => (u.admin ? '<span class="badge ok">acesso geral</span>'
     : j.modulos.filter(([id]) => u.perm[id]).map(([id, nome, , subs = []]) => { const ex = subs.filter(([s]) => u.perm[id + '.' + s] != null).length;
-      return `<span class="badge ${u.perm[id] === 2 ? 'ok' : ''}" title="${NIVEL_TXT[u.perm[id]]}${ex ? ` · ${ex} subseção(ões) com nível próprio` : ''}">${esc(nome)}${u.perm[id] === 1 ? ' (só vê)' : ''}${ex ? ' *' : ''}</span>`; }).join(' ') || '<span class="muted">nenhum módulo</span>';
+      return `<span class="badge ${u.perm[id] === 2 ? 'ok' : ''}" title="${NIVEL_TXT[u.perm[id]]}${ex ? ` · ${ex} subseção(ões) com nível próprio` : ''}">${esc(nome)}${u.perm[id] === 1 ? ' (só vê)' : ''}${ex ? ' *' : ''}</span>`; }).join(' ') || '<span class="muted">nenhum módulo</span>') + ocTxt(u);
   const souAdm = ehAdminUI();
   el.innerHTML = `<div class="filters cfg-rec"><a class="btn ghost small" href="#config">Voltar</a><button type="button" class="btn ghost small" id="usMinTudo">Minimizar tudo</button><button type="button" class="btn ghost small" id="usMaxTudo">Mostrar tudo</button></div>
     ${verUs ? `<div class="panel" id="usPainel">
@@ -314,7 +324,7 @@ async function renderUsuarios() {
       p.innerHTML = `<div class="head-row"><h2>${IC('lista')}Acesso de visitante</h2>${altVis ? '<button class="btn ghost" id="visCfg">Configurar</button>' : ''}</div>
         <p class="muted">Sem conta própria: na tela de login aparece <b>Entrar como visitante</b>${v.comSenha ? ' (com a senha de visitante)' : ''}. Vê só o que for liberado aqui.</p>
         <div class="vis-resumo">${v.ativo ? '<span class="badge ok">ligado</span>' : '<span class="badge">desligado</span>'}
-          <span>Módulos: <b>${mods.length ? esc(mods.join(', ')) : 'nenhum'}</b></span>
+          <span>Módulos: <b>${mods.length ? esc(mods.join(', ')) : 'nenhum'}</b>${(v.ocultos || []).length ? ` · ${v.ocultos.length} oculto(s)` : ''}</span>
           <span>Downloads: <b>${v.downloads.length}</b> personalizado(s) · <b>${v.pacotes.length}</b> fixo(s)</span>
           <span>Sessão: <b>${v.horas} h</b>${v.sessoes ? ` · ${v.sessoes} aberta(s)` : ''}</span></div>`;
       el.appendChild(p);
@@ -349,7 +359,7 @@ async function janelaVisitante(jv, depois) {
       ${dls.length ? `<div class="vis-dl">${dls.map(x => `<label class="chk"><input type="checkbox" data-dl="${esc(x.id)}" ${v.downloads.includes(x.id) ? 'checked' : ''}> ${esc(x.nome)}${x.ativo ? '' : ' <small class="muted">(desativado)</small>'}</label>`).join('')}</div>` : '<p class="muted"><small>Nenhum download personalizado ainda (Configurações › Downloads personalizados).</small></p>'}
     </fieldset>
     <fieldset class="us-acesso"><legend>Módulos</legend>
-      <div class="us-mods" id="vjMods">${editorPerm(jv.modulos, v.perm, { excluir: ['config', 'auditoria', 'usuarios'] })}</div>
+      <div class="us-mods" id="vjMods">${editorPerm(jv.modulos, v.perm, { excluir: ['config', 'auditoria', 'usuarios'], ocultos: v.ocultos || [] })}</div>
       <small class="muted">Usuários, Configurações e Auditoria nunca ficam disponíveis para o visitante.</small></fieldset>
     <p class="err" id="vjErro" hidden></p>
     <div class="dlg-actions"><button type="button" class="btn ghost" id="vjCancelar">Cancelar</button><button type="submit" class="btn">Salvar</button></div></form>`;
@@ -360,7 +370,7 @@ async function janelaVisitante(jv, depois) {
   q('form').onsubmit = async e => {
     e.preventDefault();
     const erro = t => { q('#vjErro').hidden = false; q('#vjErro').textContent = t; };
-    const corpo = { ativo: q('#vjAtivo').checked, horas: +q('#vjHoras').value, perm: lerEditorPerm(q('#vjMods')),
+    const corpo = { ativo: q('#vjAtivo').checked, horas: +q('#vjHoras').value, perm: lerEditorPerm(q('#vjMods')), ocultos: lerOcultos(q('#vjMods')),
       pacotes: [...d.querySelectorAll('[data-pac]:checked')].map(c => c.dataset.pac), downloads: [...d.querySelectorAll('[data-dl]:checked')].map(c => c.dataset.dl) };
     const acima = acimaDoMeu(corpo.perm, jv.modulos);
     if (acima.length) return erro('Acima do seu acesso: ' + acima.join(', ') + '.');
@@ -385,7 +395,8 @@ function janelaUsuario(u, modulos, primeiro, depois) {
     <fieldset class="us-acesso"><legend>Acesso</legend>
       ${souAdm ? `<label class="chk"><input type="radio" name="ujTipo" value="geral" ${u && u.admin ? 'checked' : ''}> <b>Geral</b> — tudo, inclusive usuários e configurações</label>` : ''}
       <label class="chk"><input type="radio" name="ujTipo" value="mod" ${!u || !u.admin ? 'checked' : ''}> <b>Por módulo</b>${souAdm ? '' : ' <small class="muted">(no máximo o seu próprio acesso)</small>'}</label>
-      <div class="us-mods" id="ujMods">${editorPerm(modulos, perm)}</div>
+      <div class="us-mods" id="ujMods">${editorPerm(modulos, perm, { ocultos: (u && u.ocultos) || [] })}</div>
+      <small class="muted">Marque <b>ocultar</b> para tirar do menu e do Início sem tirar o acesso (também vale com acesso geral). A pessoa mostra os ocultos pelo botão no fim do menu.</small>
       ${u ? `<label class="chk"><input type="checkbox" id="ujAtivo" ${u.ativo ? 'checked' : ''}> ativo (desmarcado: não entra mais e as sessões abertas caem)</label>` : ''}
     </fieldset>`}
     <p class="err" id="ujErro" hidden></p>
@@ -403,7 +414,7 @@ function janelaUsuario(u, modulos, primeiro, depois) {
     if (q('#ujSenha').value) corpo.senha = q('#ujSenha').value;
     if (!primeiro) {
       corpo.admin = q('input[name="ujTipo"]:checked').value === 'geral';
-      corpo.perm = lerEditorPerm(q('#ujMods'));
+      corpo.perm = lerEditorPerm(q('#ujMods')); corpo.ocultos = lerOcultos(q('#ujMods'));
       if (q('#ujTrocar')) corpo.trocarSenha = q('#ujTrocar').checked;
       if (q('#ujAtivo')) corpo.ativo = q('#ujAtivo').checked;
       const acima = corpo.admin ? [] : acimaDoMeu(corpo.perm, modulos);

@@ -83,7 +83,9 @@ function criar(DATA, writeJsonAtomic) {
   });
   const senhaOk = s => typeof s === 'string' && s.length >= 6 && s.length <= 200;
   const publico = u => u && { id: u.id, login: u.login, nome: u.nome, admin: !!u.admin, perm: u.admin ? Object.fromEntries(MOD_IDS.map(m => [m, 2])) : { ...u.perm },
-    ativo: u.ativo !== false, criadoEm: u.criadoEm, ultimoAcesso: u.ultimoAcesso || null, trocarSenha: !!u.trocarSenha };
+    ocultos: limparOcultos(u.ocultos), ativo: u.ativo !== false, criadoEm: u.criadoEm, ultimoAcesso: u.ultimoAcesso || null, trocarSenha: !!u.trocarSenha };
+  // ocultos por padrão: some do menu e do Início, mas o acesso continua (dá para mostrar pelo menu ou abrir o link)
+  const limparOcultos = o => [...new Set((Array.isArray(o) ? o : []).filter(k => MOD_IDS.includes(k) || SUB_IDS.includes(k)))];
   const nv = v => [0, 1, 2].includes(+v) && v !== null && v !== '' ? +v : null;
   const limparPerm = p => {
     const o = Object.fromEntries(MOD_IDS.map(m => [m, nv((p || {})[m]) ?? 0]));
@@ -95,7 +97,7 @@ function criar(DATA, writeJsonAtomic) {
   const ativos = () => db.usuarios.filter(u => u.ativo !== false);
   // ---- visitante: entra sem conta própria (com senha opcional); vê só o que foi liberado (módulos, downloads, pacotes)
   const vis = () => ({ ativo: false, perm: {}, downloads: [], pacotes: [], horas: 8, ...(db.visitante || {}) });
-  const publicoVis = () => { const v = vis(); return { id: 'visitante', login: 'visitante', nome: 'Visitante', admin: false, visitante: true, perm: permVis(v.perm), downloads: [...v.downloads], pacotes: [...v.pacotes], ativo: v.ativo, trocarSenha: false }; };
+  const publicoVis = () => { const v = vis(); return { id: 'visitante', login: 'visitante', nome: 'Visitante', admin: false, visitante: true, perm: permVis(v.perm), ocultos: limparOcultos(v.ocultos), downloads: [...v.downloads], pacotes: [...v.pacotes], ativo: v.ativo, trocarSenha: false }; };
   const admins = () => ativos().filter(u => u.admin);
 
   // ---- tentativas erradas: 5 por login+IP em 15 min bloqueiam por 15 min; 30 por IP
@@ -127,13 +129,13 @@ function criar(DATA, writeJsonAtomic) {
     },
     visitanteDisponivel: () => vis().ativo && ativos().length > 0,
     visitanteComSenha: () => !!vis().hash,
-    visitanteConfig: () => { const v = vis(); return { ativo: v.ativo, comSenha: !!v.hash, perm: permVis(v.perm), downloads: v.downloads, pacotes: v.pacotes, horas: v.horas,
+    visitanteConfig: () => { const v = vis(); return { ativo: v.ativo, comSenha: !!v.hash, perm: permVis(v.perm), ocultos: limparOcultos(v.ocultos), downloads: v.downloads, pacotes: v.pacotes, horas: v.horas,
       sessoes: sessoes.filter(x => x.uid === 'visitante' && x.expira > Date.now()).length }; },
     // {ativo, senha ('' tira; undefined mantém), perm, downloads: [ids], pacotes: [ids], horas}
     async salvarVisitante(b, idsDownloads) {
       const v = vis();
       const horas = Math.max(1, Math.min(720, Math.round(+b.horas || v.horas || 8)));
-      const novo = { ativo: !!b.ativo, perm: permVis(b.perm), horas,
+      const novo = { ativo: !!b.ativo, perm: permVis(b.perm), ocultos: limparOcultos(b.ocultos), horas,
         downloads: [...new Set((Array.isArray(b.downloads) ? b.downloads : []).filter(id => idsDownloads.includes(id)))],
         pacotes: [...new Set((Array.isArray(b.pacotes) ? b.pacotes : []).filter(id => PACOTES.some(p => p[0] === id)))], hash: v.hash };
       if (typeof b.senha === 'string') { if (!b.senha) delete novo.hash; else if (!senhaOk(b.senha)) return { erro: 'Senha do visitante: pelo menos 6 caracteres (ou vazia, sem senha).' }; else novo.hash = await hashSenha(b.senha); }
@@ -184,7 +186,7 @@ function criar(DATA, writeJsonAtomic) {
       const admin = !!(b.admin ?? u.admin), ativo = b.ativo === undefined ? u.ativo !== false : !!b.ativo;
       // não deixa o sistema sem administrador ativo
       if (!novo && u.admin && u.ativo !== false && (!admin || !ativo) && admins().length <= 1) return { erro: 'É o único administrador ativo: crie outro antes de tirar o acesso geral ou desativar.' };
-      Object.assign(u, { login, nome, admin, perm: limparPerm(b.perm ?? u.perm), ativo, trocarSenha: b.senha ? !!b.trocarSenha : !!u.trocarSenha, atualizadoEm: new Date().toISOString() });
+      Object.assign(u, { login, nome, admin, perm: limparPerm(b.perm ?? u.perm), ocultos: limparOcultos(b.ocultos ?? u.ocultos), ativo, trocarSenha: b.senha ? !!b.trocarSenha : !!u.trocarSenha, atualizadoEm: new Date().toISOString() });
       if (b.senha) { u.hash = await hashSenha(b.senha); if (!novo) sessoes = sessoes.filter(s => s.uid !== u.id); } // senha nova encerra as sessões
       if (!ativo) sessoes = sessoes.filter(s => s.uid !== u.id);
       if (novo) db.usuarios.push(u);

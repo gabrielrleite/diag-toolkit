@@ -361,7 +361,7 @@ async function usuariosRoute(req, res, url, id) {
     if (!cabe(b.perm)) return json(res, 403, { erro: 'Você não pode dar ao visitante mais acesso do que o seu.', semPermissao: true });
     const r = await USU.salvarVisitante(b, idsDl);
     if (r.erro) return json(res, 400, { erro: r.erro });
-    await audit({ acao: 'visitante_alterado', ativo: r.visitante.ativo, comSenha: r.visitante.comSenha, perm: r.visitante.perm, downloads: r.visitante.downloads, pacotes: r.visitante.pacotes, horas: r.visitante.horas, ip: ipOf(req) });
+    await audit({ acao: 'visitante_alterado', ativo: r.visitante.ativo, comSenha: r.visitante.comSenha, perm: r.visitante.perm, ocultos: r.visitante.ocultos, downloads: r.visitante.downloads, pacotes: r.visitante.pacotes, horas: r.visitante.horas, ip: ipOf(req) });
     return json(res, 200, r);
   }
   if (req.method === 'GET' && !id) { req.resume(); return json(res, 200, { usuarios: USU.lista().map(u => ({ ...u, sessoes: USU.sessoesDe(u.id),
@@ -393,7 +393,7 @@ async function usuariosRoute(req, res, url, id) {
   if (req.acesso.usuario && req.acesso.usuario.id === id && (b.admin === false || b.ativo === false)) return json(res, 400, { erro: 'Você não pode tirar o próprio acesso geral nem se desativar.' });
   const r = await USU.salvarUsuario(id || null, b);
   if (r.erro) return json(res, r.codigo || 400, { erro: r.erro });
-  await audit({ acao: id ? 'usuario_alterado' : 'usuario_criado', login: r.usuario.login, admin: r.usuario.admin, perm: r.usuario.perm, senhaNova: !!b.senha, ip: ipOf(req) });
+  await audit({ acao: id ? 'usuario_alterado' : 'usuario_criado', login: r.usuario.login, admin: r.usuario.admin, perm: r.usuario.perm, ocultos: r.usuario.ocultos, senhaNova: !!b.senha, ip: ipOf(req) });
   // primeiro usuário: já entra com ele (o token antigo deixa de valer)
   if (primeiro) { const s = await USU.entrar(r.usuario.login, b.senha, true, ipOf(req), req.headers['user-agent']); return json(res, 201, { ...r, token: s.token }); }
   return json(res, id ? 200 : 201, r);

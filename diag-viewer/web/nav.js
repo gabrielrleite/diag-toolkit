@@ -41,13 +41,24 @@ const NAV_MOD = { impressoras: 'impressoras.status', suprimentos: 'impressoras.s
   laudos: 'laudos.laudos', equip: 'laudos.equip', auditoria: ['auditoria.auditoria', 'auditoria.arquivo'], downloads: 'coletas.downloads' };
 // Configurações: aparece com qualquer parte liberada (sistema, textos, códigos, downloads, OCR, modelos, usuários)
 const CFG_PERMS = ['config', 'entregas.treino', 'laudos.modelos', 'usuarios.usuarios', 'usuarios.visitante'];
-const navVisivel = i => {
+// ocultos por padrão (definido em Usuários): some do menu/Início, mas o acesso continua; "Mostrar ocultos" no fim do menu
+const mostrandoOcultos = () => { try { return localStorage.getItem('diagMostrarOcultos') === '1'; } catch { return false; } };
+function ehOculto(chave) {
+  const u = srv.usuarios && typeof ACESSO !== 'undefined' ? ACESSO.eu : null, oc = (u && u.ocultos) || [];
+  if (!oc.length || !chave) return false;
+  if (Array.isArray(chave)) return chave.length > 0 && chave.every(ehOculto);
+  return oc.includes(chave) || oc.includes(String(chave).split('.')[0]);
+}
+const ocultoAgora = chave => !mostrandoOcultos() && ehOculto(chave);
+const navChaveItem = i => i.k === 'config' ? 'config' : NAV_MOD[i.k];
+const navPermitido = i => {
   if (typeof podeVer !== 'function') return true;
   const u = srv.usuarios && typeof ACESSO !== 'undefined' ? ACESSO.eu : null;
   if (i.k === 'downloads' && u && u.visitante) return !!((u.pacotes || []).length || (u.downloads || []).length); // visitante: se tiver algo liberado
   if (u && u.visitante && i.k === 'config') return false;
   return i.k === 'config' ? podeVer(CFG_PERMS) : podeVer(NAV_MOD[i.k]);
 };
+const navVisivel = i => navPermitido(i) && !ocultoAgora(navChaveItem(i));
 // barra do celular: os 4 mais usados + Mais (abre o menu completo)
 const NAV_CEL = ['inicio', 'impressoras', 'entregas', 'locais'];
 
@@ -94,6 +105,11 @@ function desenharMenu() {
     // seção recolhível: recolhida, mostra só o item aberto (e o de impressoras com alerta)
     return `<div class="mods-grupo${fechado ? ' recolhido' : ''}" data-grupo="${gi}"><button type="button" class="mods-tit" aria-expanded="${!fechado}" title="${fechado ? 'Mostrar' : 'Recolher'} esta seção">${esc(valor(x.g))}<span class="mods-seta" aria-hidden="true"></span></button>${its.map(link).join('')}</div>`;
   }).join('');
+  const nOcultos = NAV_ITENS.filter(i => navPermitido(i) && ehOculto(navChaveItem(i))).length;
+  if (nOcultos) {
+    nav.insertAdjacentHTML('beforeend', `<button type="button" class="mods-ocultos" id="navOcultos" aria-pressed="${mostrandoOcultos()}">${mostrandoOcultos() ? 'Esconder' : 'Mostrar'} ${nOcultos} oculto(s)</button>`);
+    nav.querySelector('#navOcultos').onclick = () => { try { localStorage.setItem('diagMostrarOcultos', mostrandoOcultos() ? '0' : '1'); } catch { /* sem storage */ } desenharMenu(); if (document.body.dataset.pagina === 'inicio' && typeof renderInicio === 'function') renderInicio(); };
+  }
   nav.querySelectorAll('.mods-grupo > .mods-tit').forEach(b => b.onclick = () => {
     const g = b.parentElement, gi = +g.dataset.grupo, fechar = !g.classList.contains('recolhido');
     g.classList.toggle('recolhido', fechar); b.setAttribute('aria-expanded', String(!fechar)); b.title = (fechar ? 'Mostrar' : 'Recolher') + ' esta seção';
@@ -135,7 +151,7 @@ async function renderInicio() {
   if (!el) return;
   const atalhos = [['#receb/manual', 'mais', 'Nova entrega', 'assinatura na tela', 'entregas.nova'], ['#receb/importar', 'upload', 'Importar folhas', 'OCR das folhas assinadas', 'entregas.importar'],
     ['#receb/suprimentos', 'caixa', 'Suprimentos', 'níveis e o que comprar', 'impressoras.suprimentos'], ['#receb/relatorio-trocas', 'doc', 'Relatório de antecipadas', 'imprimir ou planilha', 'impressoras.trocas'],
-    ['#receb/locais', 'local', 'Locais e mapa', 'endereço e GPS', 'cadastros.locais'], ['#coletas', 'chip', 'Abrir coleta', 'remoção de hardware', 'coletas.coletas']].filter(a => typeof podeVer !== 'function' || podeVer(a[4]));
+    ['#receb/locais', 'local', 'Locais e mapa', 'endereço e GPS', 'cadastros.locais'], ['#coletas', 'chip', 'Abrir coleta', 'remoção de hardware', 'coletas.coletas']].filter(a => (typeof podeVer !== 'function' || podeVer(a[4])) && !ocultoAgora(a[4]));
   const visitante = typeof ACESSO !== 'undefined' && srv.usuarios && ACESSO.eu && ACESSO.eu.visitante;
   el.innerHTML = `${visitante ? '<div class="panel" id="inicioDownloads"><div class="head-row"><h2>Downloads disponíveis</h2><a class="btn ghost small" href="download/" target="_blank" rel="noopener">Abrir a página Downloads</a></div><div class="atalhos" id="inicioDlLista"><p class="muted">Carregando…</p></div></div>' : ''}
     ${NAV.semPermissao ? `<div class="panel sem-perm"><b>Sem permissão para abrir “${esc(NAV.semPermissao)}”.</b> Peça a um administrador para liberar o módulo.</div>` : ''}
@@ -153,7 +169,7 @@ async function renderInicio() {
   const conferir = folhas ? folhas.reduce((a, f) => a + f.linhas.filter(l => !l.revisado).length, 0) : null;
   const baixo = est ? (est.itens || []).filter(it => it.minimo > 0 && it.qtd < it.minimo).length : null;
   const alertas = al ? al.alertas || [] : null, ativos = int ? int.ativos.length : null;
-  const tile = (v, l, ic, tom, href, mod) => typeof podeVer === 'function' && !podeVer(mod) ? '' : `<a class="stat-link" href="${href}">${statHtml(v ?? '—', l, ic, v ? tom : '')}</a>`;
+  const tile = (v, l, ic, tom, href, mod) => (typeof podeVer === 'function' && !podeVer(mod)) || ocultoAgora(mod) ? '' : `<a class="stat-link" href="${href}">${statHtml(v ?? '—', l, ic, v ? tom : '')}</a>`;
   $('#inicioStats').innerHTML = (tile(conferir, 'entregas para conferir', 'lista', 'warn', '#receb', 'entregas.lista')
     + tile(alertas && alertas.length, 'alertas nos últimos 7 dias', 'alerta', 'bad', '#receb/impressoras', 'impressoras.status')
     + tile(ativos, 'em monitoramento intensivo', 'pulso', 'ok', '#receb/intensivo', 'impressoras.intensivo')
@@ -206,7 +222,7 @@ function botoesRecolherTudo(raiz) {
 // ================================================================== Configurações
 function renderConfig() {
   const el = $('#mod-config');
-  const card = (href, ic, t, s, perm) => typeof podeVer === 'function' && perm && !podeVer(perm) ? '' : `<a class="atalho" href="${href}"><span class="atalho-ic">${IC(ic)}</span><span><b>${esc(t)}</b><small>${esc(s)}</small></span></a>`;
+  const card = (href, ic, t, s, perm) => (typeof podeVer === 'function' && perm && !podeVer(perm)) || (perm && ocultoAgora(perm)) ? '' : `<a class="atalho" href="${href}"><span class="atalho-ic">${IC(ic)}</span><span><b>${esc(t)}</b><small>${esc(s)}</small></span></a>`;
   const painel = (id, t, cards) => cards.trim() ? `<div class="panel" id="${id}"><div class="head-row"><h2>${esc(t)}</h2></div><div class="atalhos">${cards}</div></div>` : '';
   const sistema = typeof podeVer !== 'function' || podeVer('config.sistema');
   el.innerHTML = `<div class="filters cfg-rec"><button type="button" class="btn ghost small" id="cfgMinTudo">Minimizar tudo</button><button type="button" class="btn ghost small" id="cfgMaxTudo">Mostrar tudo</button></div>
