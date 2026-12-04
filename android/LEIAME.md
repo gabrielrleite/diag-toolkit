@@ -26,3 +26,5 @@ aceite por cima do app instalado (seria preciso desinstalar e instalar de novo).
 
 Montar localmente (com Android SDK): copie a interface para `app/src/main/assets/web` e rode `gradle assembleRelease`
 (sem `CHAVE_ARQUIVO`/`CHAVE_SENHA` assina com a chave de debug).
+
+Tema: o app desliga o escurecimento forçado do Android (`forceDarkAllowed=false`; WebView no Android 10–12) — a página já tem tema claro e escuro. No Android 10+, `isLightTheme` (values-v29 / values-night-v29) informa à página o modo do celular, e o tema *Automático* segue o sistema.

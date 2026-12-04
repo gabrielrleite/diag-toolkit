@@ -2,7 +2,7 @@
 // Service worker da Central diag: guarda a interface (HTML, CSS, JS, ícones) para abrir a página sem o servidor.
 // Só funciona em HTTPS ou localhost (exigência dos navegadores). Os dados (api/) não passam por aqui: o
 // offline.js guarda a cópia e a fila de alterações.
-const CACHE = 'central-diag-v16';
+const CACHE = 'central-diag-v17';
 const BASE = ['./', 'index.html', 'style.css', 'report.css', 'icones.svg', 'tema.js', 'app.js', 'acesso.js', 'offline.js', 'instalar.js', 'saude.js', 'receb-ocr.js',
   'receb-textos.js', 'nav.js', 'config.js', 'auditoria.js', 'recebimentos.js', 'receb-cadastro.js', 'receb-mapa.js', 'lib/leaflet/leaflet.js', 'lib/leaflet/leaflet.css', 'receb-manual.js', 'monitor.js', 'receb-estoque.js', 'receb-relatorio.js', 'receb-intensivo.js', 'laudos.js', 'assinatura.js',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-180.png', 'icons/favicon-32.png'];

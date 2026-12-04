@@ -96,6 +96,9 @@ public class MainActivity extends Activity {
         s.setAllowContentAccess(true);
         s.setMediaPlaybackRequiresUserGesture(true);
         s.setGeolocationEnabled(true);
+        // Android 10 a 12: a WebView não escurece a página por conta própria (ela já tem tema claro e escuro;
+        // o escurecimento forçado deixava texto escuro sobre fundo escuro). No 13+, isso já vem desligado.
+        if (Build.VERSION.SDK_INT >= 29 && Build.VERSION.SDK_INT < 33) setForceDarkDesligado(s);
         // a página é https (dentro do app) e o servidor da rede local é http
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         s.setUserAgentString(s.getUserAgentString() + " CentralDiagApp/" + versao());
@@ -293,6 +296,9 @@ public class MainActivity extends Activity {
             return null; // sem servidor: a página trata como offline
         }
     }
+
+    @SuppressWarnings("deprecation")
+    private static void setForceDarkDesligado(WebSettings s) { s.setForceDark(WebSettings.FORCE_DARK_OFF); }
 
     // ---------------------------------------------------------------- atualização da interface
     private void sincronizarAoFundo() { new Thread(this::sincronizar, "sincroniza-interface").start(); }
