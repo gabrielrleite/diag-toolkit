@@ -2918,6 +2918,16 @@ async function pacoteColeta(req, res, url) {
 // DATA_DIR/downloads/<id>/arquivos, com meta.json (nome, descrição, trechos editados). Trechos de .bat/.cmd
 // (o conteúdo de um rótulo, ex.: ":ativador") podem ser alterados pela interface; o .zip é montado na hora.
 const zipler = require('./zipler');
+const interfacePs1 = require('./interface-ps1');
+// primeiro .ps1 do pacote com a janela em XAML (interface editável)
+async function dlInterface(id) {
+  for (const a of (await dlListarArquivos(id)).filter(x => /\.ps1$/i.test(x.nome) && x.bytes < 5 * 1048576)) {
+    const t = await fsp.readFile(path.join(dlArqs(id), ...a.nome.split('/')), 'utf8');
+    const r = interfacePs1.analisar(t);
+    if (r) return { arquivo: a.nome, ...r };
+  }
+  return null;
+}
 const DL_DIR = path.join(DATA, 'downloads'), DL_ID = /^[0-9a-f]{10}$/;
 const dlPasta = id => path.join(DL_DIR, id), dlArqs = id => path.join(DL_DIR, id, 'arquivos');
 async function dlMeta(id) { try { return JSON.parse(await fsp.readFile(path.join(dlPasta(id), 'meta.json'), 'utf8')); } catch { return null; } }
@@ -2990,6 +3000,8 @@ async function downloadsRoute(req, res, url, id, acao) {
     const arquivos = [];
     for (const a of await dlListarArquivos(id)) {
       let dados = await fsp.readFile(path.join(dlArqs(id), ...a.nome.split('/')));
+      const ui = (m.interface || {})[a.nome];
+      if (ui && /\.ps1$/i.test(a.nome)) dados = Buffer.from(interfacePs1.aplicar(dados.toString('utf8'), ui), 'utf8'); // textos e cores da janela
       const alt = (m.trechos || {})[a.nome];
       if (alt && zipler.ehBat(a.nome)) {
         let t = dados.toString('latin1');
@@ -3002,6 +3014,24 @@ async function downloadsRoute(req, res, url, id, acao) {
     await audit({ acao: 'download_personalizado', download: id, nome: m.nome, ip });
     res.writeHead(200, { ...SEC, 'Content-Type': 'application/zip', 'Content-Length': zip.length, 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="${nomeArquivoZip(m)}"` });
     return res.end(zip);
+  }
+  // interface do instalador (.ps1 com XAML): textos e cores, com prévia no site
+  if (acao === 'interface' && req.method === 'GET') {
+    req.resume();
+    const ui = await dlInterface(id);
+    if (!ui) return json(res, 404, { erro: 'O pacote não tem um .ps1 com janela em XAML.' });
+    return json(res, 200, { ...ui, personal: (m.interface || {})[ui.arquivo] || { textos: {}, cores: { claro: {}, escuro: {} }, destaqueFixo: false } });
+  }
+  // um arquivo do pacote (para a prévia: ícones e imagens)
+  if (acao === 'arquivo' && req.method === 'GET') {
+    req.resume();
+    const nome = zipler.limparNome(url.searchParams.get('nome'));
+    const f = nome && path.join(dlArqs(id), ...nome.split('/'));
+    if (!f || !(await fsp.stat(f).catch(() => null))) return json(res, 404, { erro: 'Arquivo não encontrado.' });
+    const tipos = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', ico: 'image/x-icon', svg: 'image/svg+xml' };
+    const ext = (nome.split('.').pop() || '').toLowerCase();
+    res.writeHead(200, { ...SEC, 'Content-Type': tipos[ext] || 'application/octet-stream', 'Cache-Control': 'no-store', ...(tipos[ext] ? {} : { 'Content-Disposition': 'attachment' }) });
+    return fs.createReadStream(f).pipe(res);
   }
   if (acao === 'trechos' && req.method === 'GET') { req.resume(); return json(res, 200, { trechos: await dlTrechos(m), arquivos: await dlListarArquivos(id) }); }
   if (id && !acao && req.method === 'GET') { req.resume(); return json(res, 200, { ...dlPublico(m, await dlListarArquivos(id)), arquivosLista: await dlListarArquivos(id) }); }
@@ -3038,6 +3068,20 @@ async function downloadsRoute(req, res, url, id, acao) {
       m.atualizadoEm = agora; await dlGravar(m);
       await audit({ acao: req.method === 'DELETE' ? 'download_arquivo_removido' : 'download_arquivo_enviado', download: id, nome: m.nome, arquivo: nome, ip });
       return json(res, 200, { ...dlPublico(m, await dlListarArquivos(id)), arquivosLista: await dlListarArquivos(id) });
+    }
+    if (acao === 'interface' && req.method === 'PUT') {
+      // {textos: {original: novo}, cores: {claro: {Chave: '#..'}, escuro: {...}}, destaqueFixo} — vazio volta ao original
+      const b = await readJsonBody(req, 300000), ui = await dlInterface(id);
+      if (!ui) return json(res, 404, { erro: 'O pacote não tem um .ps1 com janela em XAML.' });
+      const textos = {};
+      for (const [k, v] of Object.entries(b.textos || {})) if (ui.textos.includes(k) && typeof v === 'string' && v !== k) textos[k] = v.replace(/[\r\n]+/g, ' ').slice(0, 300);
+      const cores = { claro: {}, escuro: {} };
+      for (const t of ['claro', 'escuro']) for (const [k, v] of Object.entries((b.cores || {})[t] || {})) if (ui.temas[t][k] && interfacePs1.okCor(v) && v.toLowerCase() !== ui.temas[t][k].toLowerCase()) cores[t][k] = v.toUpperCase();
+      m.interface = m.interface || {};
+      m.interface[ui.arquivo] = { textos, cores, destaqueFixo: !!b.destaqueFixo, em: agora };
+      m.atualizadoEm = agora; await dlGravar(m);
+      await audit({ acao: 'download_interface_alterada', download: id, nome: m.nome, arquivo: ui.arquivo, textos: Object.keys(textos).length, cores: Object.keys(cores.claro).length + Object.keys(cores.escuro).length, destaqueFixo: !!b.destaqueFixo, ip });
+      return json(res, 200, { ...ui, personal: m.interface[ui.arquivo] });
     }
     if (acao === 'trechos' && req.method === 'PUT') {
       // {arquivo, rotulo, texto} grava; texto null volta ao original do pacote
@@ -3284,7 +3328,7 @@ const server = http.createServer(async (req, res) => {
     const la2 = p.match(/^\/api\/laudos\/([^/]+)\/(preparar|assinado|digitalizado)$/);
     if (la2) return await assinaturaLaudoRoute(req, res, url, la2[1], la2[2]);
     if (p === '/api/coleta/pacote.zip') return await pacoteColeta(req, res, url);
-    const dl = p.match(/^\/api\/downloads(?:\/([^/]+)(?:\/(pacote|arquivo|trechos|baixar))?)?$/);
+    const dl = p.match(/^\/api\/downloads(?:\/([^/]+)(?:\/(pacote|arquivo|trechos|baixar|interface))?)?$/);
     if (dl) return await downloadsRoute(req, res, url, dl[1], dl[2]);
     const tk = p.match(/^\/api\/assinatura\/([0-9a-f]{48})(?:\/(pdf))?$/);
     if (tk) return await ticketRoute(req, res, tk[1], tk[2]);

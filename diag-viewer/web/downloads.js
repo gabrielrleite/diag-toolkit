@@ -36,6 +36,8 @@ async function desenharDownload(d) {
   if (!j) { box.innerHTML = '<p class="err">Não foi possível carregar o pacote.</p>'; return; }
   const trechos = j.trechos;
   box.innerHTML = `
+    <div class="dl-sec" id="dlUiSec" hidden><h3 class="sr-h3">Interface do instalador</h3>
+      <div class="filters" style="margin:0"><button class="btn small" id="dlUi">${IC('monitor')}Editar textos e cores, com prévia</button><small class="muted" id="dlUiInfo"></small></div></div>
     <div class="dl-sec"><h3 class="sr-h3">Trechos editáveis (.bat/.cmd)</h3>
       ${!trechos.length ? '<p class="muted">Nenhum arquivo .bat/.cmd com rótulos (<code>:nome</code>) no pacote.</p>' : `
       <p class="muted"><small>O conteúdo entre o rótulo e o próximo rótulo (ou <code>goto end</code>). Use só texto sem acentos: o .bat roda no Prompt de Comando do Windows.</small></p>
@@ -55,6 +57,14 @@ async function desenharDownload(d) {
       <div class="dlg-actions"><label class="chk" style="margin-right:auto"><input type="checkbox" id="dlAtivo" ${d.ativo ? 'checked' : ''}> aparece na página Downloads</label>
         <button class="btn ghost small perigo" id="dlExcluir">Excluir download</button><button class="btn small" id="dlSalvar">Salvar dados</button></div></div>`;
   const recarregar = () => renderDownloadsConfig();
+  // tem .ps1 com janela em XAML? mostra o editor da interface
+  api('api/downloads/' + d.id + '/interface').then(async rr => {
+    if (!rr || !rr.ok || !$('#dlUiSec')) return;
+    const u = await rr.json(), n = Object.keys(u.personal.textos || {}).length + Object.keys((u.personal.cores || {}).claro || {}).length + Object.keys((u.personal.cores || {}).escuro || {}).length;
+    $('#dlUiSec').hidden = false;
+    $('#dlUiInfo').textContent = `${u.arquivo} · ${u.textos.length} textos · ${n ? n + ' alteração(ões)' : 'original'}${u.personal.destaqueFixo ? ' · cor de destaque fixa' : ''}`;
+    $('#dlUi').onclick = () => editorInterface(d);
+  }).catch(() => {});
   box.querySelectorAll('.dl-trecho').forEach(div => {
     const t = trechos[+div.dataset.i], msg = div.querySelector('.dl-msg');
     const enviar = async texto => {
@@ -113,4 +123,101 @@ function janelaNovoDownload() {
     DLP.aberto = j.id; d.close(); renderDownloadsConfig();
   };
   d.addEventListener('close', () => d.remove());
+}
+
+// ---------------------------------------------------------------- interface do instalador (.ps1 com XAML), com prévia
+const COR_ROTULO = { Base: 'Fundo da janela', Card: 'Cartões', CardHover: 'Cartão com o mouse', Stroke: 'Borda dos cartões', Divider: 'Divisórias', Text: 'Texto', Text2: 'Texto secundário', Text3: 'Texto apagado',
+  Control: 'Botões e campos', ControlHover: 'Botão com o mouse', ControlStroke: 'Borda dos botões', NavSel: 'Menu: item escolhido', NavHover: 'Menu: com o mouse', CapHover: 'Barra de título: com o mouse',
+  Accent: 'Cor de destaque', OnAccent: 'Texto sobre o destaque', Success: 'Sucesso', Warning: 'Aviso', Error: 'Erro', OnStatus: 'Texto sobre sucesso/erro', WarnBg: 'Fundo de aviso', WarnStroke: 'Borda de aviso',
+  ErrBg: 'Fundo de erro', ErrStroke: 'Borda de erro', OkBg: 'Fundo de sucesso', OkStroke: 'Borda de sucesso', Overlay: 'Sombra das janelas', Thumb: 'Barra de rolagem' };
+const decAttr = raw => { try { return new DOMParser().parseFromString(`<x a="${raw}"/>`, 'application/xml').documentElement.getAttribute('a'); } catch { return raw; } };
+const escAttr = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+async function editorInterface(d) {
+  const r = await api('api/downloads/' + d.id + '/interface').catch(() => null);
+  const j = r ? await r.json().catch(() => ({})) : {};
+  if (!r || !r.ok) return alert(j.erro || 'Não foi possível abrir a interface (sem conexão?).');
+  const E = { tema: 'claro', aba: 'textos', textos: { ...(j.personal.textos || {}) }, cores: { claro: { ...((j.personal.cores || {}).claro || {}) }, escuro: { ...((j.personal.cores || {}).escuro || {}) } }, destaqueFixo: !!j.personal.destaqueFixo, filtro: '' };
+  const decod = new Map(j.textos.map(raw => [decAttr(raw), raw])); // texto visível -> como está no arquivo
+  const ov = document.createElement('div');
+  ov.className = 'xe'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
+  ov.innerHTML = `<div class="xe-cab"><b>${IC('monitor')}Interface do instalador</b><small class="muted mono">${esc(j.arquivo)}</small>
+      <div class="seg2 xe-tema" role="group" aria-label="Tema da prévia"><label class="seg-op"><input type="radio" name="xeTema" value="claro" checked><span>Claro</span></label><label class="seg-op"><input type="radio" name="xeTema" value="escuro"><span>Escuro</span></label></div>
+      <span class="xe-esp"></span><button type="button" class="btn ghost small" id="xeDesfazer">Voltar tudo ao original</button><button type="button" class="btn ghost small" id="xeFechar">Cancelar</button><button type="button" class="btn small" id="xeSalvar">${IC('check')}Salvar</button></div>
+    <div class="xe-corpo"><aside class="xe-lado">
+        <div class="seg2" role="tablist"><label class="seg-op"><input type="radio" name="xeAba" value="textos" checked><span>Textos</span></label><label class="seg-op"><input type="radio" name="xeAba" value="cores"><span>Cores</span></label></div>
+        <div id="xeLista"></div></aside>
+      <section class="xe-previa"><p class="muted xe-dica">Clique num texto da janela para mudar ali mesmo. Prévia aproximada: o desenho final é feito pelo Windows (no Windows, com as mesmas fontes e ícones).</p><div class="xe-palco" id="xePalco"></div></section></div>`;
+  document.body.appendChild(ov); document.body.classList.add('com-editor');
+  const q = s => ov.querySelector(s);
+  const coresTema = () => ({ ...j.temas[E.tema], ...E.cores[E.tema] });
+  function xamlAtual() {
+    // textos trocados, guardando o original para a edição na prévia
+    return j.xaml.replace(/\b(Text|Title|Content|ToolTip|Header)="([^"]*)"/g, (t, a, v) => Object.prototype.hasOwnProperty.call(E.textos, v) ? `${a}="${escAttr(E.textos[v])}" xpo="${v}"` : t);
+  }
+  function desenharPrevia() {
+    const palco = q('#xePalco'); palco.innerHTML = '';
+    let R;
+    try {
+      R = XP.render(xamlAtual(), { cores: coresTema(), editavel: (t, el) => { const o = el.getAttribute('xpo'); const k = o != null ? o : t; return decod.has(k) ? decod.get(k) : null; },
+        imagem: s => /^[\w ./-]+\.(png|jpe?g|gif|ico)$/i.test(s) ? `api/downloads/${d.id}/arquivo?nome=${encodeURIComponent(s)}&token=${encodeURIComponent(srv.token || '')}` : '' });
+    } catch (e) { palco.innerHTML = `<p class="err">Não foi possível desenhar a janela: ${esc(e.message)}</p>`; return; }
+    const moldura = document.createElement('div'); moldura.className = 'xe-moldura';
+    moldura.innerHTML = `<div class="xe-titulo" style="background:${esc(coresTema().Base || '#f3f3f3')};color:${esc(coresTema().Text || '#000')}">${esc(E.textos[j.textos.find(x => decAttr(x) === R.titulo)] || R.titulo)}<span>— ▢ ✕</span></div>`;
+    moldura.appendChild(R.el); palco.appendChild(moldura);
+    // escala para caber na área
+    const ajustar = () => { const esc2 = Math.min(1, (palco.clientWidth - 8) / R.largura); moldura.style.transform = `scale(${esc2})`; palco.style.height = (R.altura + 34) * esc2 + 'px'; };
+    ajustar(); new ResizeObserver(ajustar).observe(palco);
+    // editar na prévia
+    palco.querySelectorAll('.xp-txt').forEach(sp => {
+      sp.title = 'Clique para editar';
+      sp.onclick = ev => { ev.stopPropagation(); if (sp.isContentEditable) return; sp.contentEditable = 'true'; sp.focus(); document.getSelection().selectAllChildren(sp); };
+      sp.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); sp.blur(); } if (ev.key === 'Escape') { sp.textContent = mostrar(sp.dataset.orig); sp.blur(); } };
+      sp.onblur = () => { sp.contentEditable = 'false'; definirTexto(sp.dataset.orig, sp.textContent.replace(/\s+/g, ' ').trim()); };
+    });
+  }
+  const mostrar = raw => Object.prototype.hasOwnProperty.call(E.textos, raw) ? E.textos[raw] : decAttr(raw);
+  function definirTexto(raw, novo) {
+    if (!novo || novo === decAttr(raw)) delete E.textos[raw]; else E.textos[raw] = novo;
+    desenharPrevia(); if (E.aba === 'textos') desenharLista();
+  }
+  function desenharLista() {
+    const box = q('#xeLista');
+    if (E.aba === 'textos') {
+      const f = nrm(E.filtro);
+      const lista = j.textos.filter(raw => !f || nrm(decAttr(raw) + ' ' + (E.textos[raw] || '')).includes(f));
+      box.innerHTML = `<input type="search" class="xe-busca" placeholder="Procurar texto…" value="${esc(E.filtro)}">
+        <p class="muted"><small>${Object.keys(E.textos).length} alterado(s) de ${j.textos.length}. Vazio = texto original.</small></p>
+        ${lista.map(raw => `<label class="xe-txt${E.textos[raw] != null ? ' alterado' : ''}"><small>${esc(decAttr(raw))}</small><input data-raw="${esc(raw)}" value="${esc(E.textos[raw] ?? '')}" placeholder="${esc(decAttr(raw))}"></label>`).join('')}`;
+      const b = box.querySelector('.xe-busca');
+      b.oninput = () => { E.filtro = b.value; const pos = b.selectionStart; desenharLista(); const nb = q('.xe-busca'); nb.focus(); nb.setSelectionRange(pos, pos); };
+      box.querySelectorAll('input[data-raw]').forEach(i => { i.onchange = () => definirTexto(i.dataset.raw, i.value.trim()); });
+    } else {
+      const base = j.temas[E.tema];
+      box.innerHTML = `<p class="muted"><small>Cores do tema <b>${E.tema}</b> (o instalador segue o tema do Windows). Troque o tema da prévia no alto.</small></p>
+        <label class="chk xe-fixo"><input type="checkbox" id="xeFixo" ${E.destaqueFixo ? 'checked' : ''}> usar sempre a cor de destaque abaixo (ignorar a do Windows)</label>
+        ${Object.keys(base).map(k => { const v = E.cores[E.tema][k] || base[k], seis = v.length === 9 ? '#' + v.slice(3) : v;
+          return `<div class="xe-cor${E.cores[E.tema][k] ? ' alterado' : ''}"><input type="color" data-k="${esc(k)}" value="${esc(seis.toLowerCase())}" ${v.length === 9 ? 'disabled title="cor com transparência: edite o código"' : ''} aria-label="${esc(COR_ROTULO[k] || k)}">
+            <span><b>${esc(COR_ROTULO[k] || k)}</b><small class="mono muted">${esc(k)}${k === 'Accent' && j.destaqueWindows && !E.destaqueFixo ? ' · quando o Windows não tiver cor de destaque' : ''}</small></span>
+            <input class="xe-hex mono" data-k="${esc(k)}" value="${esc(v)}" maxlength="9">${E.cores[E.tema][k] ? `<button type="button" class="linklike" data-volta="${esc(k)}" title="Voltar ao original (${esc(base[k])})">↺</button>` : ''}</div>`; }).join('')}`;
+      const definir = (k, v) => { if (!/^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$/.test(v)) return; if (v.toLowerCase() === base[k].toLowerCase()) delete E.cores[E.tema][k]; else E.cores[E.tema][k] = v.toUpperCase(); desenharPrevia(); desenharLista(); };
+      box.querySelectorAll('input[type=color]').forEach(i => { i.oninput = () => { E.cores[E.tema][i.dataset.k] = i.value.toUpperCase(); desenharPrevia(); }; i.onchange = () => definir(i.dataset.k, i.value); });
+      box.querySelectorAll('.xe-hex').forEach(i => { i.onchange = () => definir(i.dataset.k, i.value.trim()); });
+      box.querySelectorAll('[data-volta]').forEach(b => { b.onclick = () => { delete E.cores[E.tema][b.dataset.volta]; desenharPrevia(); desenharLista(); }; });
+      q('#xeFixo').onchange = e => { E.destaqueFixo = e.target.checked; desenharLista(); };
+    }
+  }
+  ov.querySelectorAll('input[name="xeTema"]').forEach(i => i.onchange = () => { E.tema = i.value; desenharPrevia(); desenharLista(); });
+  ov.querySelectorAll('input[name="xeAba"]').forEach(i => i.onchange = () => { E.aba = i.value; desenharLista(); });
+  const fechar = () => { ov.remove(); document.body.classList.remove('com-editor'); };
+  q('#xeFechar').onclick = () => { if (confirm('Fechar sem salvar as mudanças?')) fechar(); };
+  q('#xeDesfazer').onclick = () => { if (!confirm('Voltar todos os textos e cores ao original do pacote?')) return; E.textos = {}; E.cores = { claro: {}, escuro: {} }; E.destaqueFixo = false; desenharPrevia(); desenharLista(); };
+  q('#xeSalvar').onclick = async e => {
+    e.currentTarget.disabled = true;
+    const rr = await api('api/downloads/' + d.id + '/interface', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ textos: E.textos, cores: E.cores, destaqueFixo: E.destaqueFixo }) }).catch(() => null);
+    const jj = rr ? await rr.json().catch(() => ({})) : {};
+    if (!rr || !rr.ok) { e.currentTarget.disabled = false; return alert('Não foi possível salvar: ' + (jj.erro || 'sem conexão.')); }
+    fechar(); renderDownloadsConfig();
+  };
+  desenharPrevia(); desenharLista();
 }
