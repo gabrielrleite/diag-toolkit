@@ -465,7 +465,7 @@ function formLocal(L) {
   const uf = L.uf || (!L.id && P.uf) || '';
   const ufs = 'AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' ');
   return `<div class="panel" id="lcForm">
-    <div class="head-row"><h2>${L.id ? 'Editar local' : 'Novo local'}</h2></div>
+    <div class="head-row"><h2>${L.id ? 'Editar local' : 'Novo local'}</h2>${L.id ? `<a class="btn ghost small" href="#etiquetas~l:${esc(L.id)}" title="Etiqueta QR para a porta do local">${IC('qr')}Etiqueta QR</a>` : ''}</div>
     <div class="rep-grid">
       <label class="full">Nome do local (como aparece nas folhas) <input id="lfNome" value="${v('nome')}" maxlength="160" required></label>
       <div class="full lf-busca"><button type="button" class="btn ghost small" id="lfBuscaNome" title="Procura o nome no mapa, na cidade do formulário (vazia: na do endereço padrão)">${IC('busca')}Buscar endereço pelo nome</button>

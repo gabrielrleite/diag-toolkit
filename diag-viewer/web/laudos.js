@@ -33,7 +33,7 @@ const para = t => esc(t || '').replace(/\n/g, '<br>');
 const dataBR = iso => { if (!iso) return '—'; const d = parseDate(iso.length === 10 ? iso + ' 00:00:00' : iso) || new Date(iso); return isNaN(d) ? esc(iso) : fmt(d).slice(0, 10); };
 
 // ================================================================== navegação
-const MODS = ['inicio', 'coletas', 'laudos', 'equip', 'receb', 'config', 'auditoria'];
+const MODS = ['inicio', 'coletas', 'laudos', 'equip', 'receb', 'config', 'auditoria', 'etiquetas'];
 function showModule(mod) {
   if (!MODS.includes(mod)) mod = 'inicio';
   for (const m of MODS) $('#mod-' + m).hidden = m !== mod;
@@ -50,6 +50,7 @@ async function route() {
     history.replaceState(null, '', '#modelo/' + (MD.cur.id || 'novo')); return;
   }
   if (mod !== 'modelo') { MD.dirty = false; MD.cur = null; }
+  if (mod === 'qr' && typeof resolverQr === 'function') return resolverQr(h); // etiqueta QR lida
   // sem permissão para o módulo: volta ao Início com o aviso (permissões conferidas de novo no servidor)
   if (typeof atualizarEu === 'function') await atualizarEu();
   NAV.semPermissao = '';
@@ -73,6 +74,8 @@ async function route() {
   if (mod === 'receb') { await carregarTextosReceb(); showModule('receb'); return renderReceb(h.split('/').slice(1).join('/') || ''); }
   if (mod === 'coletas') return showModule('coletas');
   if (mod === 'auditoria') { showModule('auditoria'); return renderAuditoria(); }
+  if (mod === 'etiqueta' && /^\d{1,6}$/.test(arg || '')) { showModule('etiquetas'); return renderEtiquetaNum(+arg); }
+  if (mod.split('~')[0] === 'etiquetas') { showModule('etiquetas'); return renderEtiquetas(h.split('~').slice(1).join('~')); }
   if (mod === 'config') { await carregarTextosReceb(); showModule('config'); return arg === 'usuarios' ? renderUsuarios() : arg === 'downloads' ? renderDownloadsConfig() : renderConfig(); }
   showModule('inicio');
   renderInicio();
@@ -910,7 +913,7 @@ async function renderEquip(sel) {
     el.innerHTML = `<div class="panel">
       <div class="head-row"><div><a href="#equip" class="btn small ghost">← Equipamentos</a>
         <h2 style="display:inline-block;margin:0 0 0 10px">${o.patrimonio ? 'Patrimônio ' + esc(o.patrimonio) : esc([...o.computadores][0] || '')}</h2></div>
-        <button class="btn" id="eqNovo">Novo laudo para este equipamento</button></div>
+        <div class="filters" style="margin:0">${o.patrimonio ? `<a class="btn ghost" href="#etiquetas~e:${encodeURIComponent(o.patrimonio)}">${IC('qr')}Etiqueta QR</a>` : ''}<button class="btn" id="eqNovo">Novo laudo para este equipamento</button></div></div>
       <p class="muted">Nomes de computador: ${[...o.computadores].map(esc).join(', ') || '—'}</p>
       ${simpleTable(['Data', 'Registro', 'Descrição', ''], linhas.map(x => [fmt(new Date(x.t)), x.tipo, x.desc, x.acao]), true)}
     </div>`;

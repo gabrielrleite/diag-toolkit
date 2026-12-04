@@ -533,6 +533,7 @@ async function renderImpressora(selb) {
         ${i ? `<a class="ip-link" href="http://${esc(i.ip)}" target="_blank" rel="noopener">${situacaoHtml(i.ip)}${esc(i.ip)}</a>` : ''}</div>
       <div class="filters" style="margin:0">
         <div class="seg2">${[[1, '24 h'], [7, '7 dias'], [30, '30 dias']].map(([d, t]) => `<label class="seg-op"><input type="radio" name="impDias" value="${d}" ${d === dias ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>
+        <a class="btn ghost small" href="#etiquetas~i:${encodeURIComponent(selb)}" title="Etiqueta QR para colar na impressora">${IC('qr')}Etiqueta</a>
         ${i && i.pausada ? `<button class="btn small" data-retomar="${esc(selb)}">Retomar</button>` : menuPausa(selb)}</div></div>
     <div class="stats">
       ${statHtml(pctTxt(pings.length ? Math.round(on / pings.length * 1000) / 10 : null), `disponibilidade (${dias === 1 ? '24 h' : dias + ' dias'})`, 'grafico', 'ok')}
