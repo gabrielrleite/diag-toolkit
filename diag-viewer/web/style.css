@@ -758,6 +758,9 @@ td .it-obs { display: inline-block; max-width: 380px; vertical-align: bottom; }
 .sup-trilho { display: block; height: 10px; border-radius: 999px; background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
 .sup-fill { display: block; height: 100%; border-radius: 999px; background: var(--muted); }
 .sup-fill.it-preto { background: #1f2430; } .sup-fill.it-azul { background: #06b6d4; } .sup-fill.it-magenta { background: #db2777; } .sup-fill.it-amarelo { background: #eab308; }
+:root { --sup-preto: #1f2430; --sup-azul: #0891b2; --sup-magenta: #db2777; --sup-amarelo: #ca8a04; --sup-caixa: #64748b; }
+:root[data-theme="dark"] { --sup-preto: #e2e8f0; --sup-azul: #22d3ee; --sup-magenta: #f472b6; --sup-amarelo: #facc15; --sup-caixa: #94a3b8; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --sup-preto: #e2e8f0; --sup-azul: #22d3ee; --sup-magenta: #f472b6; --sup-amarelo: #facc15; --sup-caixa: #94a3b8; } }
 .sup-fill.it-caixa { background: repeating-linear-gradient(135deg, #64748b 0 5px, #94a3b8 5px 10px); }
 :root[data-theme="dark"] .sup-fill.it-preto { background: #cbd5e1; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .sup-fill.it-preto { background: #cbd5e1; } }
