@@ -594,7 +594,8 @@ function tabelaTrocas(trocas, comImpressora, dias) {
 }
 
 // histórico dos níveis: uma linha por tinta/toner/caixa, nas cores reais, com legenda e cursor
-const COR_LINHA = { preto: '#1f2430', azul: '#0891b2', magenta: '#db2777', amarelo: '#ca8a04', caixa: '#64748b' };
+// cores pelo tema (style.css: --sup-*): no escuro o preto vira cinza-claro para aparecer
+const COR_LINHA = { preto: 'var(--sup-preto)', azul: 'var(--sup-azul)', magenta: 'var(--sup-magenta)', amarelo: 'var(--sup-amarelo)', caixa: 'var(--sup-caixa)' };
 function graficoSuprimentos(pontos, trocas = []) {
   const W = 900, Hh = 220, m = { l: 40, r: 12, t: 12, b: 26 };
   const t0 = Date.parse(pontos[0].t), t1 = Math.max(Date.parse(pontos[pontos.length - 1].t), t0 + 3600000);
@@ -611,7 +612,7 @@ function graficoSuprimentos(pontos, trocas = []) {
   const linhas = chaves.map(k => `<path d="${series[k].map(([t, v], j) => `${j ? 'L' : 'M'}${X(t).toFixed(1)},${Y(v).toFixed(1)}`).join('')}" class="linha" style="stroke:${COR_LINHA[k]}"${k === 'caixa' ? ' stroke-dasharray="5 4"' : ''}/>`).join('');
   // trocas: linha vertical tracejada + ponto no nível novo, na cor do item (com anel na cor do fundo)
   const tr = trocas.filter(t => { const x = Date.parse(t.t); return x >= t0 && x <= t1; });
-  const marcasTroca = tr.map(t => { const x = X(Date.parse(t.t)).toFixed(1); return `<line x1="${x}" x2="${x}" y1="${m.t}" y2="${Hh - m.b}" class="troca"/><circle cx="${x}" cy="${Y(t.para).toFixed(1)}" r="4.5" class="troca-pt" style="fill:${COR_LINHA[t.item] || '#64748b'}"/>`; }).join('');
+  const marcasTroca = tr.map(t => { const x = X(Date.parse(t.t)).toFixed(1); return `<line x1="${x}" x2="${x}" y1="${m.t}" y2="${Hh - m.b}" class="troca"/><circle cx="${x}" cy="${Y(t.para).toFixed(1)}" r="4.5" class="troca-pt" style="fill:${COR_LINHA[t.item] || 'var(--sup-caixa)'}"/>`; }).join('');
   return `<p class="muted sup-hist-info">${dias} dia${dias > 1 ? 's' : ''} de leituras${tr.length ? ` · ${tr.length} troca${tr.length > 1 ? 's' : ''} (linhas tracejadas)` : ''}</p>
     <div class="mon-legenda">${chaves.map(k => `<span><i style="background:${COR_LINHA[k]}"></i>${SUP_NOME[k]}${k === 'caixa' ? ' (% vida útil)' : ''}</span>`).join('')}</div>
     <div class="mon-lat" data-series='${JSON.stringify(Object.fromEntries(chaves.map(k => [k, series[k]])))}' data-trocas='${esc(JSON.stringify(tr.map(t => [Date.parse(t.t), t.item, t.de, t.para, t.codigo || ''])))}' data-t0="${t0}" data-t1="${t1}">
