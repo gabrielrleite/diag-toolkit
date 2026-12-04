@@ -1251,3 +1251,8 @@ body.com-editor { overflow: hidden; }
 .xp-imagem { width: 32px; height: 32px; border-radius: 6px; background: rgba(127,127,127,.25); }
 @media (max-width: 900px) { .xe-corpo { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); } .xe-lado { max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--line); } }
 .xp-exemplo { opacity: .85; }
+/* visitante */
+.login-ou { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
+.login-ou::before, .login-ou::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.vis-resumo { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; font-size: 13.5px; }
+.vis-dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 14px; margin-bottom: 6px; }

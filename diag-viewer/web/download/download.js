@@ -31,6 +31,11 @@
     } catch (e) { /* sem servidor: só os pacotes fixos */ }
   }
   extras();
+  // visitante: só os pacotes fixos liberados para ele
+  fetch('../api/eu', { headers: tok ? { 'X-Token': tok } : {}, cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => {
+    const u = j && j.usuario; if (!u || !u.visitante) return;
+    document.querySelectorAll('[data-pacote-card]').forEach(c => { if (!u.pacotes.includes(c.dataset.pacoteCard)) c.remove(); });
+  }).catch(() => {});
 
   async function baixar(tipo) {
     err('');

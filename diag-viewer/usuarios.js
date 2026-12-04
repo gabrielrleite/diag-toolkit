@@ -20,6 +20,8 @@ const MODULOS = [
   ['auditoria', 'Auditoria e arquivo', 'Quem fez o quê, e dados antigos arquivados (ping, níveis, alertas, trocas...)'],
 ];
 const MOD_IDS = MODULOS.map(m => m[0]);
+// pacotes fixos da página Downloads (o visitante vê só os escolhidos)
+const PACOTES = [['app', 'App Android'], ['diagnostico', 'Diagnóstico do computador'], ['remocao', 'Remoção de hardware'], ['agente', 'Agente diag (assinatura)']];
 const LOGIN_RE = /^[a-z0-9][a-z0-9._-]{1,39}$/;
 const SESSAO_CURTA = 12 * 3600e3, SESSAO_LONGA = 30 * 86400e3;
 
@@ -48,6 +50,9 @@ function criar(DATA, writeJsonAtomic) {
     ativo: u.ativo !== false, criadoEm: u.criadoEm, ultimoAcesso: u.ultimoAcesso || null, trocarSenha: !!u.trocarSenha };
   const limparPerm = p => Object.fromEntries(MOD_IDS.map(m => [m, [0, 1, 2].includes(+(p || {})[m]) ? +(p || {})[m] : 0]));
   const ativos = () => db.usuarios.filter(u => u.ativo !== false);
+  // ---- visitante: entra sem conta própria (com senha opcional); vê só o que foi liberado (módulos, downloads, pacotes)
+  const vis = () => ({ ativo: false, perm: {}, downloads: [], pacotes: [], horas: 8, ...(db.visitante || {}) });
+  const publicoVis = () => { const v = vis(); return { id: 'visitante', login: 'visitante', nome: 'Visitante', admin: false, visitante: true, perm: limparPerm(v.perm), downloads: [...v.downloads], pacotes: [...v.pacotes], ativo: v.ativo, trocarSenha: false }; };
   const admins = () => ativos().filter(u => u.admin);
 
   // ---- tentativas erradas: 5 por login+IP em 15 min bloqueiam por 15 min; 30 por IP
@@ -66,14 +71,48 @@ function criar(DATA, writeJsonAtomic) {
       if (!s) return null;
       const agora = Date.now();
       if (s.expira < agora) { sessoes = sessoes.filter(x => x !== s); salvarSes(); return null; }
+      if (s.uid === 'visitante') { // desativar o visitante encerra essas sessões
+        if (!vis().ativo) return null;
+        if (agora - (s.ultimo || 0) > 60e3) { s.ultimo = agora; salvarSes(); } // sem renovar: dura o tempo definido
+        return publicoVis();
+      }
       const u = db.usuarios.find(x => x.id === s.uid && x.ativo !== false);
       if (!u) return null;
       if (agora - (s.ultimo || 0) > 60e3) { s.ultimo = agora; s.expira = agora + (s.lembrar ? SESSAO_LONGA : SESSAO_CURTA); u.ultimoAcesso = new Date(agora).toISOString(); salvarSes(); }
       return publico(u);
     },
+    visitanteDisponivel: () => vis().ativo && ativos().length > 0,
+    visitanteComSenha: () => !!vis().hash,
+    visitanteConfig: () => { const v = vis(); return { ativo: v.ativo, comSenha: !!v.hash, perm: limparPerm(v.perm), downloads: v.downloads, pacotes: v.pacotes, horas: v.horas,
+      sessoes: sessoes.filter(x => x.uid === 'visitante' && x.expira > Date.now()).length }; },
+    // {ativo, senha ('' tira; undefined mantém), perm, downloads: [ids], pacotes: [ids], horas}
+    async salvarVisitante(b, idsDownloads) {
+      const v = vis();
+      const horas = Math.max(1, Math.min(720, Math.round(+b.horas || v.horas || 8)));
+      const novo = { ativo: !!b.ativo, perm: limparPerm(b.perm), horas,
+        downloads: [...new Set((Array.isArray(b.downloads) ? b.downloads : []).filter(id => idsDownloads.includes(id)))],
+        pacotes: [...new Set((Array.isArray(b.pacotes) ? b.pacotes : []).filter(id => PACOTES.some(p => p[0] === id)))], hash: v.hash };
+      if (typeof b.senha === 'string') { if (!b.senha) delete novo.hash; else if (!senhaOk(b.senha)) return { erro: 'Senha do visitante: pelo menos 6 caracteres (ou vazia, sem senha).' }; else novo.hash = await hashSenha(b.senha); }
+      // mudou o que pode, a senha ou desativou: as sessões de visitante abertas caem
+      sessoes = sessoes.filter(x => x.uid !== 'visitante'); await writeJsonAtomic(ARQ_SES, sessoes);
+      db.visitante = novo; await salvar();
+      return { visitante: this.visitanteConfig() };
+    },
+    async entrarVisitante(senha, ip, ua) {
+      const v = vis(), k = 'visitante|' + ip;
+      if (!v.ativo || !ativos().length) return { erro: 'O acesso de visitante está desligado.', codigo: 403 };
+      if (bloqueado(k)) return { erro: 'Muitas tentativas erradas. Aguarde 15 minutos.', codigo: 429 };
+      if (v.hash && !(await conferir(senha, v.hash))) { falhou(k); return { erro: 'Senha de visitante incorreta.', codigo: 401 }; }
+      const token = crypto.randomBytes(32).toString('hex'), agora = Date.now();
+      sessoes.push({ h: sha(token), uid: 'visitante', criada: agora, ultimo: agora, expira: agora + v.horas * 3600e3, lembrar: false, ip, ua: String(ua || '').slice(0, 120) });
+      sessoes = sessoes.filter(s => s.expira > agora).slice(-2000);
+      await writeJsonAtomic(ARQ_SES, sessoes);
+      return { token, usuario: publicoVis() };
+    },
     async entrar(login, senha, lembrar, ip, ua) {
       const l = String(login || '').trim().toLowerCase(), k1 = 'l:' + l + '|' + ip, k2 = 'ip:' + ip;
       if (bloqueado(k1) || bloqueado(k2)) return { erro: 'Muitas tentativas erradas. Aguarde 15 minutos.', codigo: 429 };
+      if (l === 'visitante') return this.entrarVisitante(senha, ip, ua); // "visitante" no campo de usuário também entra
       const u = db.usuarios.find(x => x.login === l && x.ativo !== false);
       // confere a senha mesmo sem usuário (mesmo tempo de resposta)
       const ok = await conferir(senha, u ? u.hash : 'scrypt$16384$' + '00'.repeat(16) + '$' + '00'.repeat(64));
@@ -94,6 +133,7 @@ function criar(DATA, writeJsonAtomic) {
       const login = String(b.login ?? u.login ?? '').trim().toLowerCase(), nome = String(b.nome ?? u.nome ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80);
       if (!LOGIN_RE.test(login)) return { erro: 'Usuário: 2 a 40 letras minúsculas, números, ponto, traço ou sublinhado (sem espaço).' };
       if (db.usuarios.some(x => x.login === login && x.id !== u.id)) return { erro: `Já existe o usuário "${login}".` };
+      if (login === 'visitante') return { erro: '"visitante" é reservado para o acesso de visitante.' };
       if (!nome) return { erro: 'Informe o nome.' };
       if (novo && !senhaOk(b.senha)) return { erro: 'Senha de pelo menos 6 caracteres.' };
       if (!novo && b.senha && !senhaOk(b.senha)) return { erro: 'Senha de pelo menos 6 caracteres.' };
@@ -154,4 +194,19 @@ function regraDaRota(p, metodo) {
   return null; // sem regra: só precisa estar logado
 }
 
-module.exports = { criar, regraDaRota, MODULOS, MOD_IDS };
+// visitante: downloads só os liberados (lista e baixar), pacotes fixos só os escolhidos; o resto segue os módulos.
+// true = pode, false = não pode, null = segue a regra normal do módulo
+function regraVisitante(p, metodo, url, u) {
+  if (!u || !u.visitante) return null;
+  if (/^\/api\/(usuarios|config|auditoria|arquivo)(\/|$)/.test(p)) return false;
+  const dl = p.match(/^\/api\/downloads(?:\/([0-9a-f]{10})(?:\/(baixar))?)?$/);
+  if (/^\/api\/downloads(\/|$)/.test(p)) {
+    if (metodo !== 'GET' || !dl) return false;
+    if (!dl[1]) return true; // a lista já vem filtrada
+    return dl[2] === 'baixar' && u.downloads.includes(dl[1]);
+  }
+  if (p === '/api/coleta/pacote.zip') return u.pacotes.includes(url.searchParams.get('tipo') === 'diagnostico' ? 'diagnostico' : 'remocao');
+  return null;
+}
+
+module.exports = { criar, regraDaRota, regraVisitante, MODULOS, MOD_IDS, PACOTES };

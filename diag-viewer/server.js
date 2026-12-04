@@ -325,8 +325,9 @@ async function sessaoRoute(req, res, url) {
   if (req.method !== 'POST') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
   let b; try { b = await readJsonBody(req, 5000); } catch { return json(res, 400, { erro: 'Dados inválidos.' }); }
   if (!USU.temUsuarios()) return json(res, 400, { erro: 'Ainda não há usuários: o acesso é pelo token.' });
-  const r = await USU.entrar(b.login, b.senha, b.lembrar !== false, ipOf(req), req.headers['user-agent']);
-  await audit({ acao: r.erro ? 'login_falhou' : 'login', login: String(b.login || '').slice(0, 40).toLowerCase(), ip: ipOf(req) });
+  const r = b.visitante ? await USU.entrarVisitante(b.senha, ipOf(req), req.headers['user-agent'])
+    : await USU.entrar(b.login, b.senha, b.lembrar !== false, ipOf(req), req.headers['user-agent']);
+  await audit({ acao: r.erro ? 'login_falhou' : 'login', login: b.visitante ? 'visitante' : String(b.login || '').slice(0, 40).toLowerCase(), ip: ipOf(req) });
   return r.erro ? json(res, r.codigo || 400, { erro: r.erro }) : json(res, 200, r);
 }
 // GET /api/eu: quem está usando e o que pode; POST /api/eu/senha {atual, nova}
@@ -340,12 +341,23 @@ async function euRoute(req, res, url, sub) {
     return r.erro ? json(res, r.codigo || 400, { erro: r.erro }) : json(res, 200, r);
   }
   req.resume();
-  return json(res, 200, { modo: a.modo, usuario: a.usuario || null, modulos: contas.MODULOS });
+  return json(res, 200, { modo: a.modo, usuario: a.usuario || null, modulos: contas.MODULOS, pacotes: contas.PACOTES });
 }
 // /api/usuarios (administradores): lista, cria; /api/usuarios/:id altera ou exclui. Sem usuários ainda: quem tem
 // acesso cria o primeiro, que é sempre administrador (e já entra com ele)
 async function usuariosRoute(req, res, url, id) {
   if (!ehAdmin(req)) { req.resume(); return json(res, 403, { erro: 'Só administradores gerenciam usuários.' }); }
+  // acesso de visitante: GET configuração; PUT {ativo, senha?, perm, downloads, pacotes, horas}
+  if (id === 'visitante') {
+    const idsDl = (await fsp.readdir(DL_DIR).catch(() => [])).filter(d => DL_ID.test(d));
+    if (req.method === 'GET') { req.resume(); return json(res, 200, { visitante: USU.visitanteConfig(), pacotes: contas.PACOTES, modulos: contas.MODULOS }); }
+    if (req.method !== 'PUT') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
+    let b; try { b = await readJsonBody(req, 20000); } catch { return json(res, 400, { erro: 'Dados inválidos.' }); }
+    const r = await USU.salvarVisitante(b, idsDl);
+    if (r.erro) return json(res, 400, { erro: r.erro });
+    await audit({ acao: 'visitante_alterado', ativo: r.visitante.ativo, comSenha: r.visitante.comSenha, perm: r.visitante.perm, downloads: r.visitante.downloads, pacotes: r.visitante.pacotes, horas: r.visitante.horas, ip: ipOf(req) });
+    return json(res, 200, r);
+  }
   if (req.method === 'GET' && !id) { req.resume(); return json(res, 200, { usuarios: USU.lista().map(u => ({ ...u, sessoes: USU.sessoesDe(u.id) })), modulos: contas.MODULOS }); }
   if (id && !/^[0-9a-f]{12}$/.test(id)) { req.resume(); return json(res, 400, { erro: 'id inválido' }); }
   if (req.method === 'DELETE' && id) {
@@ -2984,11 +2996,12 @@ async function downloadsRoute(req, res, url, id, acao) {
   // lista (quem pode baixar vê os ativos; quem gerencia vê todos)
   if (!id && req.method === 'GET') {
     req.resume();
-    const gerencia = !req.acesso || !req.acesso.usuario || req.acesso.usuario.admin || (req.acesso.usuario.perm.config || 0) >= 2;
+    const gerencia = !req.acesso || !req.acesso.usuario || req.acesso.usuario.admin || (!req.acesso.usuario.visitante && (req.acesso.usuario.perm.config || 0) >= 2);
     const lista = [];
     for (const d of await fsp.readdir(DL_DIR).catch(() => [])) {
       if (!DL_ID.test(d)) continue;
       const mm = await dlMeta(d); if (!mm || (!gerencia && mm.ativo === false)) continue;
+      if (req.acesso && req.acesso.usuario && req.acesso.usuario.visitante && !req.acesso.usuario.downloads.includes(d)) continue; // visitante: só os liberados
       lista.push(dlPublico(mm, await dlListarArquivos(d)));
     }
     return json(res, 200, { downloads: lista.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')), gerencia });
@@ -3264,7 +3277,8 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(302, { ...SEC, Location: APP_APK_URL }); return res.end();
     }
     if (p === '/api/info' && req.method === 'GET') {
-      return json(res, 200, { envioAtivo: !!UPLOAD_TOKEN, leituraProtegida: !!READ_TOKEN || USU.temUsuarios(), usuarios: USU.temUsuarios(), limiteMB: MAX_BYTES / 1048576, ocrServidor: !!OCR_URL });
+      return json(res, 200, { envioAtivo: !!UPLOAD_TOKEN, leituraProtegida: !!READ_TOKEN || USU.temUsuarios(), usuarios: USU.temUsuarios(),
+        visitante: USU.visitanteDisponivel() ? { comSenha: USU.visitanteComSenha() } : null, limiteMB: MAX_BYTES / 1048576, ocrServidor: !!OCR_URL });
     }
     if (p === '/api/sessao') return await sessaoRoute(req, res, url);
     // porteiro da API: login (ou token) e permissão do módulo da rota. Ficam de fora o envio das coletas pelos PCs
@@ -3274,7 +3288,10 @@ const server = http.createServer(async (req, res) => {
       if (!req.acesso.ok) { req.resume(); return json(res, 401, req.acesso.modo === 'usuarios' ? { erro: 'Entre com seu usuário e senha.', login: true } : { erro: 'Token de leitura necessário.' }); }
       if (req.acesso.usuario) quem.getStore().login = req.acesso.usuario.login;
       const regra = contas.regraDaRota(p, req.method);
-      if (!podeRegra(req.acesso, regra)) {
+      // visitante: downloads e pacotes só os liberados; usuários/configurações/auditoria nunca
+      const rv = contas.regraVisitante(p, req.method, url, req.acesso.usuario);
+      if (rv === false) { req.resume(); return json(res, 403, { erro: 'O acesso de visitante não inclui isto.', semPermissao: true }); }
+      if (rv !== true && !podeRegra(req.acesso, regra)) {
         req.resume();
         return json(res, 403, { erro: `Sem permissão para ${regra.nivel >= 2 ? 'alterar' : 'ver'} ${regra.mods.map(nomeMod).join(' / ')}. Peça a um administrador.`, semPermissao: true });
       }
