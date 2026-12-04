@@ -3289,6 +3289,14 @@ const server = http.createServer(async (req, res) => {
     const tl = p.match(/^\/mapa\/ruas\/(\d{1,2})\/(\d{1,7})\/(\d{1,7})\.png$/);
     if (tl && req.method === 'GET') return await ruasMapa(req, res, +tl[1], +tl[2], +tl[3]);
     if (p === '/app/versao.json' && req.method === 'GET') return json(res, 200, await versaoApkLocal());
+    // etiqueta QR: /q/i/SELB (impressora), /q/l/ID (local), /q/e/PATRIMONIO (equipamento) -> página na Central.
+    // Endereço curto e estável (o QR não muda se as páginas mudarem); a página pede login normalmente.
+    const qr = p.match(/^\/q\/([ile])\/([^/]{1,80})$/);
+    if (qr && req.method === 'GET') {
+      // a Central escolhe a página conforme a permissão de quem abriu (#qr/tipo/id)
+      let id = ''; try { id = decodeURIComponent(qr[2]).trim().slice(0, 60); } catch { /* inválido: vai ao Início */ }
+      res.writeHead(302, { ...SEC, Location: '../../#' + (id ? 'qr/' + qr[1] + '/' + encodeURIComponent(id) : 'inicio'), 'Cache-Control': 'no-store' }); return res.end();
+    }
     if (p === '/app/central-diag.apk') {
       // guardado aqui: o celular baixa pela rede local (sem internet); senão, a release do GitHub
       const st = await fsp.stat(APP_APK_ARQ).catch(() => null);
