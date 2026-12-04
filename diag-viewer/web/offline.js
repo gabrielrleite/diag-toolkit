@@ -40,6 +40,8 @@ async function offOp(store, modo, fn) {
   });
 }
 const offChave = p => String(p).replace(/^\.?\//, '');
+// outro usuário entrou neste aparelho: a cópia offline do anterior sai (ele pode não ter acesso a ela)
+async function offLimparCache() { OFF.mem.clear(); await offOp('cache', 'readwrite', s => s.clear()).catch(() => {}); try { localStorage.removeItem('diagCopiaEm'); } catch { /* sem storage */ } }
 async function cacheLer(p) { const k = offChave(p); return (await offOp('cache', 'readonly', s => s.get(k))) || OFF.mem.get(k) || null; }
 async function cacheGravar(p, corpo) { const k = offChave(p), v = { t: new Date().toISOString(), corpo }; OFF.mem.set(k, v); await offOp('cache', 'readwrite', s => s.put(v, k)); }
 async function cacheEditar(p, fn) {
@@ -153,7 +155,8 @@ async function enfileirar(k, metodo, bodyTxt) {
     if (metodo === 'POST' && !idI && corpo && E.itens.some(x => x.codigo === String(corpo.codigo || '').toUpperCase())) return respJson({ erro: `O código ${corpo.codigo} já está no estoque.` }, 409);
     if (k.endsWith('/mov') && alvo && corpo && corpo.tipo === 'saida' && +corpo.qtd > alvo.qtd) return respJson({ erro: `Saída maior que o estoque (${alvo.qtd}).` }, 409);
   }
-  const it = { id: Date.now() * 1000 + Math.floor(Math.random() * 1000), quando: new Date().toISOString(), metodo, path: k, body: bodyTxt || null, desc: descreverAlteracao(k, metodo, corpo) };
+  const it = { id: Date.now() * 1000 + Math.floor(Math.random() * 1000), quando: new Date().toISOString(), metodo, path: k, body: bodyTxt || null, desc: descreverAlteracao(k, metodo, corpo),
+    usuario: (typeof ACESSO !== 'undefined' && srv.usuarios && ACESSO.eu && ACESSO.eu.login) || '' }; // feita por quem (enviada só na sessão dele)
   await filaGravar(it);
   for (const p of ['api/receb-selbs', 'api/monitor', 'api/suprimentos/codigos', 'api/recebimentos?linhas=1', ...[7, 30, 90, 180, 365].map(d => 'api/estoque?dias=' + d)]) await aplicarLocal(it, p);
   desenharBarraOffline();
@@ -225,8 +228,10 @@ async function sincronizarFila() {
   OFF.sincronizando = true; desenharBarraOffline();
   let enviados = 0, parou = false, semToken = false;
   try {
+    const atual = (typeof ACESSO !== 'undefined' && srv.usuarios && ACESSO.eu && ACESSO.eu.login) || '';
     for (const it of [...(await filaCarregar())]) {
       if (it.erro) continue;
+      if (it.usuario && it.usuario !== atual) continue; // alteração de outro usuário: espera ele entrar neste aparelho
       let r;
       try { r = await apiRede(it.path, { method: it.metodo, headers: it.body ? { 'Content-Type': 'application/json' } : {}, body: it.body || undefined, signal: AbortSignal.timeout(15000) }); } catch { parou = true; break; }
       if (r.status === 401) { OFF.precisaToken = true; semToken = true; break; } // servidor no ar, mas sem token: pede na barra

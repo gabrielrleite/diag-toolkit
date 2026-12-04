@@ -50,8 +50,10 @@ async function route() {
     history.replaceState(null, '', '#modelo/' + (MD.cur.id || 'novo')); return;
   }
   if (mod !== 'modelo') { MD.dirty = false; MD.cur = null; }
-  // sem permissão para o módulo: volta ao Início com o aviso
+  // sem permissão para o módulo: volta ao Início com o aviso (permissões conferidas de novo no servidor)
+  if (typeof atualizarEu === 'function') await atualizarEu();
   NAV.semPermissao = '';
+  if (typeof avisoSoLeitura === 'function') avisoSoLeitura(modDaRota());
   if (typeof podeVer === 'function' && !podeVer(modDaRota())) {
     const it = NAV_ITENS.find(i => i.k === navChave()); NAV.semPermissao = it ? valor(it.t) : 'esta página';
     history.replaceState(null, '', '#inicio'); showModule('inicio'); return renderInicio();

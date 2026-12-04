@@ -1190,3 +1190,7 @@ body.sem-impressoras #impStatus, body.sem-impressoras #suprStatus { display: non
 .aud-kv { display: inline-block; margin: 0 10px 2px 0; word-break: break-word; }
 .aud-kv b { color: var(--muted); font-weight: 600; }
 .aud-ruim td:first-child { box-shadow: inset 3px 0 0 var(--bad, #dc2626); }
+/* módulo só para ver */
+.aviso-leitura { display: flex; align-items: center; gap: 8px; margin: 12px 28px 0; padding: 8px 12px; border-radius: 10px; background: var(--warn-soft); color: var(--ink); font-size: 13px; }
+.aviso-leitura .ic { width: 15px; height: 15px; color: var(--warn); flex: none; }
+@media (max-width: 900px) { .aviso-leitura { margin: 10px 16px 0; } }

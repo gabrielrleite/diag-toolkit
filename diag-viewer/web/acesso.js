@@ -20,13 +20,38 @@ function guardarModo(usuarios) {
 // resposta de api/eu: guarda (para o menu funcionar offline) e redesenha o menu
 function aplicarEu(eu) {
   if (!eu) return;
+  ACESSO.verificadoEm = Date.now();
+  const antes = ACESSO.eu ? ACESSO.eu.login : null, depois = eu.usuario ? eu.usuario.login : null;
+  if (antes !== depois && (antes || depois) && typeof offLimparCache === 'function') offLimparCache(); // outro usuário: sem a cópia offline do anterior
+  const permAntes = JSON.stringify(ACESSO.eu && [ACESSO.eu.admin, ACESSO.eu.perm]);
   guardarModo(eu.modo === 'usuarios');
   ACESSO.eu = eu.usuario || null; ACESSO.modulos = eu.modulos || ACESSO.modulos;
   try { if (ACESSO.eu) localStorage.setItem('diagEu', JSON.stringify(ACESSO.eu)); else localStorage.removeItem('diagEu'); } catch { /* sem storage */ }
-  document.body.classList.toggle('sem-impressoras', !podeVer('impressoras') && !podeVer('estoque'));
+  document.body.classList.toggle('sem-impressoras', !podeVer('impressoras'));
   if (typeof desenharMenu === 'function') desenharMenu();
   desenharUsuarioChip();
   if (ACESSO.eu && ACESSO.eu.trocarSenha && !document.querySelector('.dlg-conta')) setTimeout(() => janelaMinhaConta(true), 300);
+  // permissões mudaram com a página aberta: aplica já (a página atual pode ter deixado de ser permitida)
+  if (permAntes !== JSON.stringify(ACESSO.eu && [ACESSO.eu.admin, ACESSO.eu.perm]) && antes === depois && antes && typeof route === 'function') route();
+}
+// confere de novo quem é e o que pode (no máximo a cada 15 s; forcar = já)
+async function atualizarEu(forcar = false) {
+  if (!srv.usuarios || location.protocol === 'file:' || (!forcar && Date.now() - (ACESSO.verificadoEm || 0) < 15000)) return;
+  if (typeof OFF !== 'undefined' && !OFF.online) return; // sem conexão: vale o que está guardado
+  ACESSO.verificadoEm = Date.now();
+  const r = await apiRede('api/eu', { signal: AbortSignal.timeout(6000) }).catch(() => null);
+  if (r && r.ok) aplicarEu(await r.json().catch(() => null));
+  else if (r && r.status === 401) pedirLogin('Sua sessão terminou.');
+}
+// "só vê" no módulo da página aberta: aviso no topo (o servidor recusa as alterações)
+function avisoSoLeitura(mod) {
+  const so = !!(mod && srv.usuarios && ACESSO.eu && !ACESSO.eu.admin && ((ACESSO.eu.perm || {})[mod] || 0) === 1);
+  document.body.classList.toggle('somente-leitura', so);
+  let a = document.getElementById('avisoLeitura');
+  if (!so) { if (a) a.remove(); return; }
+  if (!a) { a = document.createElement('div'); a.id = 'avisoLeitura'; a.className = 'aviso-leitura noprint'; document.querySelector('.conteudo > .top').after(a); }
+  const nome = ((ACESSO.modulos || []).find(m => m[0] === mod) || [mod, mod])[1];
+  a.innerHTML = `${IC('cadeado')}<span>Você pode <b>só ver</b> ${esc(nome)}: alterações não são salvas.</span>`;
 }
 async function entrarComSenha(login, senha, lembrar) {
   if (!String(login || '').trim() || !senha) return { erro: 'Informe usuário e senha.' };
@@ -86,6 +111,7 @@ function pedirLogin(msg) {
 }
 async function sair() {
   await apiRede('api/sessao', { method: 'DELETE' }).catch(() => null);
+  if (typeof offLimparCache === 'function') await offLimparCache();
   salvarToken('', false);
   ACESSO.eu = null; try { localStorage.removeItem('diagEu'); } catch { /* sem storage */ }
   desenharUsuarioChip();
