@@ -501,6 +501,14 @@ body { background: radial-gradient(var(--dot) 1px, transparent 1.2px) 0 0 / 22px
 .side .mods { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; background: none; border: 0; }
 .mods-tit { font-size: 10.5px; text-transform: uppercase; letter-spacing: .09em; font-weight: 700; color: var(--side-muted); padding: 12px 10px 4px; }
 .mods-sep { height: 1px; margin: 10px 8px; background: rgba(255, 255, 255, .07); }
+/* seções do menu recolhíveis: recolhida, mostra só o item aberto e o de impressoras com alerta */
+.mods-grupo { display: flex; flex-direction: column; gap: 2px; }
+button.mods-tit { display: flex; align-items: center; gap: 6px; width: 100%; background: none; border: 0; border-radius: 8px; cursor: pointer; text-align: left; font-family: inherit; }
+button.mods-tit:hover { color: var(--side-ink); background: var(--side-hover); }
+button.mods-tit:focus-visible { outline: 2px solid #9fb2ff; outline-offset: -2px; }
+.mods-seta { margin-left: auto; width: 7px; height: 7px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg) translateY(-2px); transition: transform .15s; opacity: .8; }
+.mods-grupo.recolhido .mods-seta { transform: rotate(-45deg); }
+.mods-grupo.recolhido > a:not(.on):not(:has(.side-alerta:not([hidden]))) { display: none; }
 .side .mods a {
   position: relative; display: flex; align-items: center; gap: 11px;
   padding: 7px 11px; border-radius: 10px; color: var(--side-ink); text-decoration: none; font-weight: 550; font-size: 13.5px;
@@ -1259,3 +1267,33 @@ body.com-editor { overflow: hidden; }
 .login-ou::before, .login-ou::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .vis-resumo { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; font-size: 13.5px; }
 .vis-dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 14px; margin-bottom: 6px; }
+
+/* painéis recolhíveis (Configurações, Usuários) */
+.rec-btn { flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; margin-right: 2px; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; }
+.rec-btn:hover { background: var(--panel-2); color: var(--ink); }
+.rec-btn:focus-visible { outline: 2px solid var(--accent); }
+.rec-seta { width: 8px; height: 8px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg) translate(-2px, -2px); transition: transform .15s; }
+.panel.recolhido .rec-seta, .perm-mod:not(.aberto) .perm-abrir .rec-seta { transform: rotate(-45deg) translate(-1px, -1px); }
+.panel.recolhivel > .head-row { justify-content: flex-start; }
+.panel.recolhivel > .head-row > h2 { cursor: pointer; margin-right: auto; }
+.panel.recolhido > :not(.head-row) { display: none !important; }
+.panel.recolhido > .head-row { margin-bottom: 0; }
+.cfg-rec { justify-content: flex-end; margin: 0 0 10px; }
+.panel.recolhido ~ .cfg-secao-sub { margin-bottom: 8px; }
+/* editor de permissões: módulo + subseções */
+.perm-ferr { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.perm-mod { border-bottom: 1px dashed var(--line); }
+.perm-mod > .us-mod { border-bottom: 0; justify-content: flex-start; }
+.perm-mod > .us-mod > span { margin-right: auto; }
+.perm-abrir { flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); color: var(--ink-2); cursor: pointer; }
+.perm-abrir:hover { color: var(--ink); border-color: var(--line-2); }
+.perm-abrir[hidden] { display: inline-grid; visibility: hidden; }
+.perm-resumo { color: var(--warn); font-size: 11.5px; }
+.perm-resumo:empty { display: none; }
+.perm-subs { display: none; flex-direction: column; margin: 0 0 8px 40px; padding-left: 12px; border-left: 2px solid var(--line); }
+.perm-mod.aberto .perm-subs { display: flex; }
+.perm-sub { padding: 4px 0; }
+.perm-sub:last-child { border-bottom: 0; }
+.perm-sub select:disabled { opacity: .5; }
+.perm-mod select { width: 160px; flex: none; }
+@media (max-width: 600px) { .perm-subs { margin-left: 8px; } .perm-mod > .us-mod { flex-direction: row; flex-wrap: wrap; } .perm-mod > .us-mod select { flex-basis: 100%; } }

@@ -35,15 +35,18 @@ const NAV = [
 ];
 const NAV_ITENS = NAV.flatMap(x => x.itens || [x]);
 const valor = v => typeof v === 'function' ? v() : v;
-// módulo (permissão) de cada item do menu; sem módulo = todos veem
-const NAV_MOD = { impressoras: 'impressoras', suprimentos: 'impressoras', trocas: 'impressoras', intensivo: 'impressoras', estoque: 'estoque',
-  entregas: 'entregas', nova: 'entregas', importar: 'entregas', locais: 'cadastros', selbs: 'cadastros', coletas: 'coletas', laudos: 'laudos', equip: 'laudos', config: 'config', auditoria: 'auditoria', downloads: 'coletas' };
+// permissão ("modulo.subseção") de cada item do menu; sem permissão = todos veem
+const NAV_MOD = { impressoras: 'impressoras.status', suprimentos: 'impressoras.suprimentos', trocas: 'impressoras.trocas', intensivo: 'impressoras.intensivo', estoque: 'estoque',
+  entregas: 'entregas.lista', nova: 'entregas.nova', importar: 'entregas.importar', locais: 'cadastros.locais', selbs: 'cadastros.selbs', coletas: 'coletas.coletas',
+  laudos: 'laudos.laudos', equip: 'laudos.equip', auditoria: ['auditoria.auditoria', 'auditoria.arquivo'], downloads: 'coletas.downloads' };
+// Configurações: aparece com qualquer parte liberada (sistema, textos, códigos, downloads, OCR, modelos, usuários)
+const CFG_PERMS = ['config', 'entregas.treino', 'laudos.modelos', 'usuarios.usuarios', 'usuarios.visitante'];
 const navVisivel = i => {
   if (typeof podeVer !== 'function') return true;
   const u = srv.usuarios && typeof ACESSO !== 'undefined' ? ACESSO.eu : null;
   if (i.k === 'downloads' && u && u.visitante) return !!((u.pacotes || []).length || (u.downloads || []).length); // visitante: se tiver algo liberado
   if (u && u.visitante && i.k === 'config') return false;
-  return i.k === 'config' ? podeVer('config') || ehAdminUI() : podeVer(NAV_MOD[i.k]);
+  return i.k === 'config' ? podeVer(CFG_PERMS) : podeVer(NAV_MOD[i.k]);
 };
 // barra do celular: os 4 mais usados + Mais (abre o menu completo)
 const NAV_CEL = ['inicio', 'impressoras', 'entregas', 'locais'];
@@ -60,23 +63,43 @@ function navChave(hash = location.hash) {
     ?? (NAV_ITENS.some(i => i.k === sub) ? sub : 'entregas'); // id de folha -> Entregas
 }
 
-// permissão exigida pela página aberta (treinamento do OCR é de Recebimentos; códigos por modelo, de Impressoras)
+// permissão exigida pela página aberta ("modulo.sub" ou lista: basta uma)
 function modDaRota(hash = location.hash) {
-  if (/^#receb\/treino/.test(hash)) return 'entregas';
-  if (/^#receb\/codigos/.test(hash)) return 'impressoras';
-  if (/^#config\/usuarios/.test(hash)) return '';
+  if (/^#receb\/treino/.test(hash)) return 'entregas.treino';
+  if (/^#receb\/codigos/.test(hash)) return ['config.codigos', 'impressoras.suprimentos'];
+  if (/^#receb\/textos/.test(hash)) return 'config.textos';
+  if (/^#receb\/relatorio-trocas/.test(hash)) return 'impressoras.trocas';
+  if (/^#modelos?(\/|$)/.test(hash)) return 'laudos.modelos';
+  if (/^#config\/usuarios/.test(hash)) return ['usuarios.usuarios', 'usuarios.visitante'];
+  if (/^#config\/downloads/.test(hash)) return 'config.downloads';
   const k = navChave(hash);
-  return k === 'config' ? (typeof ehAdminUI === 'function' && ehAdminUI() ? '' : 'config') : NAV_MOD[k] || '';
+  return k === 'config' ? CFG_PERMS : NAV_MOD[k] || '';
 }
 // páginas de criação exigem "vê e altera" (as demais, só ver)
 function nivelDaRota(hash = location.hash) { return /^#(receb\/(manual|importar)|receb\/locais~novo|receb\/selbs~novo|laudo\/novo|modelo\/novo)/.test(hash) ? 2 : 1; }
+// seções do menu recolhidas (por aparelho)
+function navRecolhidos() { try { const r = JSON.parse(localStorage.getItem('diagNavRecolhido') || '[]'); return Array.isArray(r) ? r : []; } catch { return []; } }
 function desenharMenu() {
   const nav = document.getElementById('menuMods');
   if (!nav) return;
   const link = i => `<a href="${i.href}" data-nav="${i.k}"${i.ext ? ' class="ext"' : ''}>${IC(i.ic)}<span>${esc(valor(i.t))}</span>${i.alerta ? `<span class="side-alerta" id="${i.alerta}" hidden></span>` : ''}</a>`;
   // guarda o contador (preenchido pelo monitor) ao redesenhar
   const alerta = document.getElementById('sideImp'), cont = alerta && !alerta.hidden ? alerta.textContent : '';
-  nav.innerHTML = NAV.map(x => { if (!x.itens) return link(x); const its = x.itens.filter(navVisivel); return !its.length ? '' : `${valor(x.g) ? `<span class="mods-tit">${esc(valor(x.g))}</span>` : '<span class="mods-sep"></span>'}${its.map(link).join('')}`; }).join('');
+  const rec = navRecolhidos();
+  nav.innerHTML = NAV.map((x, gi) => {
+    if (!x.itens) return link(x);
+    const its = x.itens.filter(navVisivel); if (!its.length) return '';
+    if (!valor(x.g)) return `<span class="mods-sep"></span>${its.map(link).join('')}`;
+    const fechado = rec.includes(gi);
+    // seção recolhível: recolhida, mostra só o item aberto (e o de impressoras com alerta)
+    return `<div class="mods-grupo${fechado ? ' recolhido' : ''}" data-grupo="${gi}"><button type="button" class="mods-tit" aria-expanded="${!fechado}" title="${fechado ? 'Mostrar' : 'Recolher'} esta seção">${esc(valor(x.g))}<span class="mods-seta" aria-hidden="true"></span></button>${its.map(link).join('')}</div>`;
+  }).join('');
+  nav.querySelectorAll('.mods-grupo > .mods-tit').forEach(b => b.onclick = () => {
+    const g = b.parentElement, gi = +g.dataset.grupo, fechar = !g.classList.contains('recolhido');
+    g.classList.toggle('recolhido', fechar); b.setAttribute('aria-expanded', String(!fechar)); b.title = (fechar ? 'Mostrar' : 'Recolher') + ' esta seção';
+    const r = navRecolhidos().filter(x => x !== gi); if (fechar) r.push(gi);
+    try { localStorage.setItem('diagNavRecolhido', JSON.stringify(r)); } catch { /* sem storage */ }
+  });
   if (cont) { const a = document.getElementById('sideImp'); if (a) { a.hidden = false; a.textContent = cont; } } // sem o item (sem permissão): não há contador
   const cel = document.getElementById('barraCel');
   if (cel) cel.innerHTML = NAV_CEL.map(k => NAV_ITENS.find(i => i.k === k)).filter(navVisivel).map(i => `<a href="${i.href}" data-nav="${i.k}">${IC(i.ic)}<span>${esc(i.k === 'impressoras' ? 'Impressoras' : valor(i.t))}</span>${i.k === 'impressoras' ? '<span class="cel-alerta" id="celImp" hidden></span>' : ''}</a>`).join('')
@@ -110,9 +133,9 @@ function copiarAlertaCel() {
 async function renderInicio() {
   const el = $('#inicioConteudo');
   if (!el) return;
-  const atalhos = [['#receb/manual', 'mais', 'Nova entrega', 'assinatura na tela', 'entregas'], ['#receb/importar', 'upload', 'Importar folhas', 'OCR das folhas assinadas', 'entregas'],
-    ['#receb/suprimentos', 'caixa', 'Suprimentos', 'níveis e o que comprar', 'impressoras'], ['#receb/relatorio-trocas', 'doc', 'Relatório de antecipadas', 'imprimir ou planilha', 'impressoras'],
-    ['#receb/locais', 'local', 'Locais e mapa', 'endereço e GPS', 'cadastros'], ['#coletas', 'chip', 'Abrir coleta', 'remoção de hardware', 'coletas']].filter(a => typeof podeVer !== 'function' || podeVer(a[4]));
+  const atalhos = [['#receb/manual', 'mais', 'Nova entrega', 'assinatura na tela', 'entregas.nova'], ['#receb/importar', 'upload', 'Importar folhas', 'OCR das folhas assinadas', 'entregas.importar'],
+    ['#receb/suprimentos', 'caixa', 'Suprimentos', 'níveis e o que comprar', 'impressoras.suprimentos'], ['#receb/relatorio-trocas', 'doc', 'Relatório de antecipadas', 'imprimir ou planilha', 'impressoras.trocas'],
+    ['#receb/locais', 'local', 'Locais e mapa', 'endereço e GPS', 'cadastros.locais'], ['#coletas', 'chip', 'Abrir coleta', 'remoção de hardware', 'coletas.coletas']].filter(a => typeof podeVer !== 'function' || podeVer(a[4]));
   const visitante = typeof ACESSO !== 'undefined' && srv.usuarios && ACESSO.eu && ACESSO.eu.visitante;
   el.innerHTML = `${visitante ? '<div class="panel" id="inicioDownloads"><div class="head-row"><h2>Downloads disponíveis</h2><a class="btn ghost small" href="download/" target="_blank" rel="noopener">Abrir a página Downloads</a></div><div class="atalhos" id="inicioDlLista"><p class="muted">Carregando…</p></div></div>' : ''}
     ${NAV.semPermissao ? `<div class="panel sem-perm"><b>Sem permissão para abrir “${esc(NAV.semPermissao)}”.</b> Peça a um administrador para liberar o módulo.</div>` : ''}
@@ -125,15 +148,15 @@ async function renderInicio() {
   const pega = p => api(p).then(r => r.ok ? r.json() : null).catch(() => null);
   const pode = m => typeof podeVer !== 'function' || podeVer(m);
   const [folhas, al, int, est] = await Promise.all([pode('entregas') ? pega('api/recebimentos?linhas=1') : null, pode('impressoras') ? pega('api/monitor/alertas?dias=7') : null,
-    pode('impressoras') ? pega('api/suprimentos/intensivo') : null, pode('estoque') ? pega('api/estoque?dias=30') : null]);
+    pode('impressoras.intensivo') ? pega('api/suprimentos/intensivo') : null, pode('estoque') ? pega('api/estoque?dias=30') : null]);
   if (!document.body.contains(el) || !$('#inicioStats')) return;
   const conferir = folhas ? folhas.reduce((a, f) => a + f.linhas.filter(l => !l.revisado).length, 0) : null;
   const baixo = est ? (est.itens || []).filter(it => it.minimo > 0 && it.qtd < it.minimo).length : null;
   const alertas = al ? al.alertas || [] : null, ativos = int ? int.ativos.length : null;
   const tile = (v, l, ic, tom, href, mod) => typeof podeVer === 'function' && !podeVer(mod) ? '' : `<a class="stat-link" href="${href}">${statHtml(v ?? '—', l, ic, v ? tom : '')}</a>`;
-  $('#inicioStats').innerHTML = (tile(conferir, 'entregas para conferir', 'lista', 'warn', '#receb', 'entregas')
-    + tile(alertas && alertas.length, 'alertas nos últimos 7 dias', 'alerta', 'bad', '#receb/impressoras', 'impressoras')
-    + tile(ativos, 'em monitoramento intensivo', 'pulso', 'ok', '#receb/intensivo', 'impressoras')
+  $('#inicioStats').innerHTML = (tile(conferir, 'entregas para conferir', 'lista', 'warn', '#receb', 'entregas.lista')
+    + tile(alertas && alertas.length, 'alertas nos últimos 7 dias', 'alerta', 'bad', '#receb/impressoras', 'impressoras.status')
+    + tile(ativos, 'em monitoramento intensivo', 'pulso', 'ok', '#receb/intensivo', 'impressoras.intensivo')
     + tile(baixo, 'itens do estoque abaixo do mínimo', 'pasta', 'warn', '#receb/estoque', 'estoque')) || '<p class="muted">Nada pendente nos módulos liberados para você.</p>';
   if (alertas && alertas.length) {
     const box = $('#inicioAlertas'); box.hidden = false;
@@ -153,29 +176,57 @@ async function desenharDownloadsVisitante() {
   box.querySelectorAll('[data-dl-i]').forEach(b => b.onclick = () => { const x = itens[+b.dataset.dlI]; if (/^api\//.test(x.caminho)) baixarApi(x.caminho, x.arquivo); else location.href = x.caminho; });
 }
 
+// ================================================================== seções recolhíveis
+// painéis com título (.head-row h2) ganham um botão para recolher; o estado fica guardado no aparelho por "chave"
+function lerRecolhidos() { try { return JSON.parse(localStorage.getItem('diagPainelRecolhido') || '{}') || {}; } catch { return {}; } }
+function tornarRecolhivel(raiz, prefixo) {
+  if (!raiz) return;
+  const est = lerRecolhidos();
+  raiz.querySelectorAll('.panel').forEach((p, i) => {
+    const hr = p.querySelector(':scope > .head-row'), h2 = hr && hr.querySelector('h2');
+    if (!h2 || p.querySelector(':scope > .head-row > .rec-btn')) return;
+    const chave = prefixo + ':' + (p.dataset.grupo || p.id || h2.textContent.trim().slice(0, 40) || i);
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'rec-btn'; b.innerHTML = '<span class="rec-seta" aria-hidden="true"></span>';
+    const aplicar = fechado => { p.classList.toggle('recolhido', fechado); b.setAttribute('aria-expanded', String(!fechado)); b.title = fechado ? 'Mostrar esta seção' : 'Minimizar esta seção'; b.setAttribute('aria-label', b.title + ': ' + h2.textContent.trim()); };
+    aplicar(!!est[chave]);
+    p.classList.add('recolhivel');
+    b.onclick = () => { const f = !p.classList.contains('recolhido'); aplicar(f); const e = lerRecolhidos(); if (f) e[chave] = 1; else delete e[chave]; try { localStorage.setItem('diagPainelRecolhido', JSON.stringify(e)); } catch { /* sem storage */ } };
+    h2.addEventListener('click', e => { if (!e.target.closest('a, button, input, select')) b.click(); });
+    hr.prepend(b);
+  });
+}
+// "Minimizar tudo" / "Mostrar tudo" de uma página
+function botoesRecolherTudo(raiz) {
+  const ps = () => [...raiz.querySelectorAll('.panel.recolhivel')];
+  const set = f => ps().forEach(p => { if (p.classList.contains('recolhido') !== f) p.querySelector(':scope > .head-row > .rec-btn').click(); });
+  return { minimizar: () => set(true), mostrar: () => set(false) };
+}
+
 // ================================================================== Configurações
 function renderConfig() {
   const el = $('#mod-config');
-  const card = (href, ic, t, s) => `<a class="atalho" href="${href}"><span class="atalho-ic">${IC(ic)}</span><span><b>${esc(t)}</b><small>${esc(s)}</small></span></a>`;
-  const adm = typeof ehAdminUI !== 'function' || ehAdminUI();
-  el.innerHTML = `${adm ? `<div class="panel"><div class="head-row"><h2>Acesso</h2></div><div class="atalhos">
-      ${card('#config/usuarios', 'cadeado', 'Usuários e permissões', srv.usuarios ? 'quem entra e o que cada um vê ou altera' : 'hoje o acesso é pelo token: crie usuários com login')}</div></div>` : ''}
-    <div class="panel"><div class="head-row"><h2>Recebimentos e impressoras</h2></div><div class="atalhos">
-      ${card('#receb/textos', 'doc', txtAba('textos', 'Personalizar') + ' textos', 'nomes das abas, títulos, ajudas e campos da entrega manual')}
-      ${card('#receb/treino', 'cerebro', txtAba('treino', 'Treinamento') + ' do OCR', 'exemplos de folhas para melhorar a leitura')}
-      ${card('#receb/codigos', 'tag', 'Códigos por modelo', 'código do cartucho de cada modelo e cor')}
-      ${card('#receb/locais', 'local', 'Categorias e endereço padrão', 'na página Locais: botões Categorias e Endereço padrão')}</div></div>
-    <div class="panel"><div class="head-row"><h2>Downloads</h2></div><div class="atalhos">
-      ${card('#config/downloads', 'download', 'Downloads personalizados', 'pacotes .zip para os PCs (ex.: instalador do Office) e trechos editáveis dos .bat')}</div></div>
-    <div class="panel"><div class="head-row"><h2>Laudos</h2></div><div class="atalhos">
-      ${card('#modelos', 'doc', 'Modelos de laudo', 'campos, textos e numeração dos laudos')}</div></div>
-    <div class="panel"><div class="head-row"><h2>Este aparelho</h2></div><div class="atalhos" id="cfgAparelho">
+  const card = (href, ic, t, s, perm) => typeof podeVer === 'function' && perm && !podeVer(perm) ? '' : `<a class="atalho" href="${href}"><span class="atalho-ic">${IC(ic)}</span><span><b>${esc(t)}</b><small>${esc(s)}</small></span></a>`;
+  const painel = (id, t, cards) => cards.trim() ? `<div class="panel" id="${id}"><div class="head-row"><h2>${esc(t)}</h2></div><div class="atalhos">${cards}</div></div>` : '';
+  const sistema = typeof podeVer !== 'function' || podeVer('config.sistema');
+  el.innerHTML = `<div class="filters cfg-rec"><button type="button" class="btn ghost small" id="cfgMinTudo">Minimizar tudo</button><button type="button" class="btn ghost small" id="cfgMaxTudo">Mostrar tudo</button></div>
+    ${painel('cfgAcesso', 'Acesso', card('#config/usuarios', 'cadeado', 'Usuários e permissões', srv.usuarios ? 'quem entra e o que cada um vê ou altera' : 'hoje o acesso é pelo token: crie usuários com login', ['usuarios.usuarios', 'usuarios.visitante']))}
+    ${painel('cfgReceb', 'Recebimentos e impressoras', card('#receb/textos', 'doc', txtAba('textos', 'Personalizar') + ' textos', 'nomes das abas, títulos, ajudas e campos da entrega manual', 'config.textos')
+      + card('#receb/treino', 'cerebro', txtAba('treino', 'Treinamento') + ' do OCR', 'exemplos de folhas para melhorar a leitura', 'entregas.treino')
+      + card('#receb/codigos', 'tag', 'Códigos por modelo', 'código do cartucho de cada modelo e cor', ['config.codigos', 'impressoras.suprimentos'])
+      + card('#receb/locais', 'local', 'Categorias e endereço padrão', 'na página Locais: botões Categorias e Endereço padrão', 'cadastros.locais'))}
+    ${painel('cfgDl', 'Downloads', card('#config/downloads', 'download', 'Downloads personalizados', 'pacotes .zip para os PCs (ex.: instalador do Office) e trechos editáveis dos .bat', 'config.downloads'))}
+    ${painel('cfgLaudos', 'Laudos', card('#modelos', 'doc', 'Modelos de laudo', 'campos, textos e numeração dos laudos', 'laudos.modelos'))}
+    <div class="panel" id="cfgEsteAparelho"><div class="head-row"><h2>Este aparelho</h2></div><div class="atalhos" id="cfgAparelho">
       <button type="button" class="atalho" data-tema-btn-cfg><span class="atalho-ic">${IC('raio')}</span><span><b>Tema claro / escuro</b><small>alterna a aparência</small></span></button>
       ${typeof APP !== 'undefined' && APP ? `<button type="button" class="atalho" id="cfgServidor"><span class="atalho-ic">${IC('raio')}</span><span><b>Servidor do app</b><small>endereço e versão do app</small></span></button>` : ''}
       <a class="atalho" href="download/"><span class="atalho-ic">${IC('download')}</span><span><b>Downloads</b><small>scripts e app Android</small></span></a></div></div>
-    <h2 class="cfg-secao">Sistema</h2><p class="muted cfg-secao-sub">Intervalos, limites, alertas, mapa e envios. Vale na hora, para todos; o salvo aqui passa por cima da variável da stack.</p>
-    <div id="cfgSistema"></div>`;
-  if (typeof renderConfigSistema === 'function') renderConfigSistema(el.querySelector('#cfgSistema'));
+    ${sistema ? `<h2 class="cfg-secao">Sistema</h2><p class="muted cfg-secao-sub">Intervalos, limites, alertas, mapa e envios. Vale na hora, para todos; o salvo aqui passa por cima da variável da stack.</p>
+    <div id="cfgSistema"></div>` : ''}`;
+  tornarRecolhivel(el, 'config');
+  const tudo = botoesRecolherTudo(el);
+  el.querySelector('#cfgMinTudo').onclick = tudo.minimizar; el.querySelector('#cfgMaxTudo').onclick = tudo.mostrar;
+  if (sistema && typeof renderConfigSistema === 'function') renderConfigSistema(el.querySelector('#cfgSistema'));
   const tb = el.querySelector('[data-tema-btn-cfg]');
   if (tb) tb.onclick = () => { const b = document.querySelector('.side [data-tema-btn]'); if (b) b.click(); };
   const sv = el.querySelector('#cfgServidor');

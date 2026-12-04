@@ -312,9 +312,10 @@ function podeRegra(acesso, regra) {
   if (!acesso.ok) return false;
   const u = acesso.usuario;
   if (!u || u.admin || !regra || !regra.mods.length) return true;
-  return regra.mods.some(m => (u.perm[m] || 0) >= regra.nivel);
+  return regra.mods.some(m => contas.nivelDe(u.perm, m) >= regra.nivel);
 }
-const nomeMod = id => (contas.MODULOS.find(m => m[0] === id) || [id, id])[1];
+// "impressoras.intensivo" -> "Impressoras › Monitoramento intensivo"
+const nomeMod = id => { const [m, s] = id.split('.'), mo = contas.MODULOS.find(x => x[0] === m); if (!mo) return id; const su = s && mo[3].find(x => x[0] === s); return su ? `${mo[1]} › ${su[1]}` : mo[1]; };
 // as rotas continuam chamando canRead: o porteiro (no início do pedido) já conferiu login e permissão
 function canRead(req, url) { return req.acesso ? req.acesso.ok : autenticar(req, url).ok; }
 const ehAdmin = req => !!(req.acesso && req.acesso.ok && (!req.acesso.usuario || req.acesso.usuario.admin));
@@ -345,21 +346,34 @@ async function euRoute(req, res, url, sub) {
 }
 // /api/usuarios (administradores): lista, cria; /api/usuarios/:id altera ou exclui. Sem usuários ainda: quem tem
 // acesso cria o primeiro, que é sempre administrador (e já entra com ele)
+// Quem não é administrador (permissão Usuários): só vê/gerencia quem não tem mais acesso do que ele, nunca administradores,
+// nunca a si mesmo, e não dá a ninguém (nem ao visitante) mais do que o próprio acesso. O porteiro já conferiu o nível.
 async function usuariosRoute(req, res, url, id) {
-  if (!ehAdmin(req)) { req.resume(); return json(res, 403, { erro: 'Só administradores gerenciam usuários.' }); }
+  const adm = ehAdmin(req), eu = req.acesso.usuario;
+  const negar = erro => { req.resume(); return json(res, 403, { erro, semPermissao: true }); };
+  const cabe = perm => adm || contas.cabeEm(perm, eu.perm);
   // acesso de visitante: GET configuração; PUT {ativo, senha?, perm, downloads, pacotes, horas}
   if (id === 'visitante') {
     const idsDl = (await fsp.readdir(DL_DIR).catch(() => [])).filter(d => DL_ID.test(d));
     if (req.method === 'GET') { req.resume(); return json(res, 200, { visitante: USU.visitanteConfig(), pacotes: contas.PACOTES, modulos: contas.MODULOS }); }
     if (req.method !== 'PUT') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
     let b; try { b = await readJsonBody(req, 20000); } catch { return json(res, 400, { erro: 'Dados inválidos.' }); }
+    if (!cabe(b.perm)) return json(res, 403, { erro: 'Você não pode dar ao visitante mais acesso do que o seu.', semPermissao: true });
     const r = await USU.salvarVisitante(b, idsDl);
     if (r.erro) return json(res, 400, { erro: r.erro });
     await audit({ acao: 'visitante_alterado', ativo: r.visitante.ativo, comSenha: r.visitante.comSenha, perm: r.visitante.perm, downloads: r.visitante.downloads, pacotes: r.visitante.pacotes, horas: r.visitante.horas, ip: ipOf(req) });
     return json(res, 200, r);
   }
-  if (req.method === 'GET' && !id) { req.resume(); return json(res, 200, { usuarios: USU.lista().map(u => ({ ...u, sessoes: USU.sessoesDe(u.id) })), modulos: contas.MODULOS }); }
+  if (req.method === 'GET' && !id) { req.resume(); return json(res, 200, { usuarios: USU.lista().map(u => ({ ...u, sessoes: USU.sessoesDe(u.id),
+    podeAlterar: adm || (!u.admin && u.id !== eu.id && contas.cabeEm(u.perm, eu.perm)) })), modulos: contas.MODULOS }); }
   if (id && !/^[0-9a-f]{12}$/.test(id)) { req.resume(); return json(res, 400, { erro: 'id inválido' }); }
+  if (!adm && id) {
+    const alvo = USU.usuario(id);
+    if (!alvo) { req.resume(); return json(res, 404, { erro: 'Usuário não encontrado.' }); }
+    if (alvo.admin) return negar('Só administradores alteram ou excluem administradores.');
+    if (alvo.id === eu.id) return negar('Peça a outra pessoa para mudar o seu acesso (sua senha: Minha conta).');
+    if (!cabe(alvo.perm)) return negar(`"${alvo.login}" tem acessos que você não tem: só um administrador pode alterá-lo.`);
+  }
   if (req.method === 'DELETE' && id) {
     req.resume();
     if (req.acesso.usuario && req.acesso.usuario.id === id) return json(res, 400, { erro: 'Você não pode excluir o próprio usuário.' });
@@ -371,6 +385,11 @@ async function usuariosRoute(req, res, url, id) {
   let b; try { b = await readJsonBody(req, 10000); } catch { return json(res, 400, { erro: 'Dados inválidos.' }); }
   const primeiro = !USU.temUsuarios();
   if (primeiro) Object.assign(b, { admin: true, ativo: true });
+  if (!adm && !primeiro) {
+    if (b.admin) return json(res, 403, { erro: 'Só administradores dão acesso geral.', semPermissao: true });
+    b.admin = false;
+    if (b.perm !== undefined && !cabe(b.perm)) return json(res, 403, { erro: 'Você não pode dar mais acesso do que o seu: deixe cada módulo e subseção no máximo no seu nível.', semPermissao: true });
+  }
   if (req.acesso.usuario && req.acesso.usuario.id === id && (b.admin === false || b.ativo === false)) return json(res, 400, { erro: 'Você não pode tirar o próprio acesso geral nem se desativar.' });
   const r = await USU.salvarUsuario(id || null, b);
   if (r.erro) return json(res, r.codigo || 400, { erro: r.erro });
