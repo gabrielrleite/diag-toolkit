@@ -787,6 +787,7 @@ async function api(path, opts = {}) {
     const j = await r.clone().json().catch(() => ({}));
     if (j.login) pedirLogin();
   }
+  if (r && r.status === 403 && typeof atualizarEu === 'function') atualizarEu(true);
   return r;
 }
 

@@ -37,7 +37,7 @@ const NAV_ITENS = NAV.flatMap(x => x.itens || [x]);
 const valor = v => typeof v === 'function' ? v() : v;
 // módulo (permissão) de cada item do menu; sem módulo = todos veem
 const NAV_MOD = { impressoras: 'impressoras', suprimentos: 'impressoras', trocas: 'impressoras', intensivo: 'impressoras', estoque: 'estoque',
-  entregas: 'entregas', nova: 'entregas', importar: 'entregas', locais: 'cadastros', selbs: 'cadastros', coletas: 'coletas', laudos: 'laudos', equip: 'laudos', config: 'config', auditoria: 'auditoria' };
+  entregas: 'entregas', nova: 'entregas', importar: 'entregas', locais: 'cadastros', selbs: 'cadastros', coletas: 'coletas', laudos: 'laudos', equip: 'laudos', config: 'config', auditoria: 'auditoria', downloads: 'coletas' };
 const navVisivel = i => typeof podeVer !== 'function' || (i.k === 'config' ? podeVer('config') || ehAdminUI() : podeVer(NAV_MOD[i.k]));
 // barra do celular: os 4 mais usados + Mais (abre o menu completo)
 const NAV_CEL = ['inicio', 'impressoras', 'entregas', 'locais'];
@@ -69,7 +69,7 @@ function desenharMenu() {
   // guarda o contador (preenchido pelo monitor) ao redesenhar
   const alerta = document.getElementById('sideImp'), cont = alerta && !alerta.hidden ? alerta.textContent : '';
   nav.innerHTML = NAV.map(x => { if (!x.itens) return link(x); const its = x.itens.filter(navVisivel); return !its.length ? '' : `${valor(x.g) ? `<span class="mods-tit">${esc(valor(x.g))}</span>` : '<span class="mods-sep"></span>'}${its.map(link).join('')}`; }).join('');
-  if (cont) { const a = document.getElementById('sideImp'); a.hidden = false; a.textContent = cont; }
+  if (cont) { const a = document.getElementById('sideImp'); if (a) { a.hidden = false; a.textContent = cont; } } // sem o item (sem permissão): não há contador
   const cel = document.getElementById('barraCel');
   if (cel) cel.innerHTML = NAV_CEL.map(k => NAV_ITENS.find(i => i.k === k)).filter(navVisivel).map(i => `<a href="${i.href}" data-nav="${i.k}">${IC(i.ic)}<span>${esc(i.k === 'impressoras' ? 'Impressoras' : valor(i.t))}</span>${i.k === 'impressoras' ? '<span class="cel-alerta" id="celImp" hidden></span>' : ''}</a>`).join('')
     + `<button type="button" id="celMais" aria-label="Mais opções">${IC('menu')}<span>Mais</span></button>`;
@@ -112,7 +112,9 @@ async function renderInicio() {
     <div class="panel" id="inicioAlertas" hidden></div>`;
   if (location.protocol === 'file:') { $('#inicioStats').innerHTML = '<p class="muted">Abra pelo endereço do servidor para ver as pendências.</p>'; return; }
   const pega = p => api(p).then(r => r.ok ? r.json() : null).catch(() => null);
-  const [folhas, al, int, est] = await Promise.all([pega('api/recebimentos?linhas=1'), pega('api/monitor/alertas?dias=7'), pega('api/suprimentos/intensivo'), pega('api/estoque?dias=30')]);
+  const pode = m => typeof podeVer !== 'function' || podeVer(m);
+  const [folhas, al, int, est] = await Promise.all([pode('entregas') ? pega('api/recebimentos?linhas=1') : null, pode('impressoras') ? pega('api/monitor/alertas?dias=7') : null,
+    pode('impressoras') ? pega('api/suprimentos/intensivo') : null, pode('estoque') ? pega('api/estoque?dias=30') : null]);
   if (!document.body.contains(el) || !$('#inicioStats')) return;
   const conferir = folhas ? folhas.reduce((a, f) => a + f.linhas.filter(l => !l.revisado).length, 0) : null;
   const baixo = est ? (est.itens || []).filter(it => it.minimo > 0 && it.qtd < it.minimo).length : null;
