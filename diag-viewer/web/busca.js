@@ -29,7 +29,7 @@ function resolverQr(h) {
     const seguir = () => { NAV.qrConferido = true; try { resolverQr(h); } finally { NAV.qrConferido = false; } };
     api('api/qr-destino/' + (+id)).then(r => r.ok ? r.json() : null).then(j => {
       if (!j || !j.url) return seguir();
-      if (typeof APP !== 'undefined' && APP && window.DiagApp) { DiagApp.abrirNoNavegador(j.url); history.back(); }
+      if (typeof APP !== 'undefined' && APP && window.DiagApp) { DiagApp.abrirNoNavegador(j.url); if (history.length > 1) history.back(); else { history.replaceState(null, '', '#inicio'); route(); } }
       else location.href = j.url;
     }).catch(seguir);
     return;
