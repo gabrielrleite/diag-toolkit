@@ -122,7 +122,7 @@ public class MainActivity extends Activity {
         }
         setContentView(caixa);
         if (salvo != null) web.restoreState(salvo);
-        else web.loadUrl(INICIO);
+        else { String h = hashDoQr(getIntent()); web.loadUrl(h == null ? INICIO : INICIO + "#" + h); }
         // atualização já baixada de outra vez e silenciosa: aplica ao abrir, antes de começar a usar
         if (salvo == null && apkNovo().isFile() && prefs.getInt("apkCodigo", 0) > versaoCodigo() && atualizaSozinho()) instalarAtualizacao();
         else if (prefs.getInt("apkCodigo", 0) <= versaoCodigo()) apkNovo().delete();
@@ -152,6 +152,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
+        // etiqueta QR lida com o app já aberto: vai direto ao item
+        String h = hashDoQr(i);
+        if (h != null) { web.evaluateJavascript("location.hash = " + JSONObject.quote(h), null); return; }
         if (!ACAO_INSTALAR.equals(i.getAction())) return;
         int st = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
         if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) {
@@ -161,6 +164,16 @@ public class MainActivity extends Activity {
             String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
             web.evaluateJavascript("window.appAvisoInstalacao && window.appAvisoInstalacao(" + JSONObject.quote(msg == null ? "não instalado" : msg) + ")", null);
         }
+    }
+
+    // centraldiag://q/tipo/id (vem da página /q/tipo/id do servidor) -> "qr/tipo/id" (a Central escolhe a página)
+    static String hashDoQr(Intent i) {
+        if (i == null || !Intent.ACTION_VIEW.equals(i.getAction()) || i.getData() == null) return null;
+        Uri u = i.getData();
+        if (!"centraldiag".equals(u.getScheme()) || !"q".equals(u.getHost())) return null;
+        java.util.List<String> seg = u.getPathSegments();
+        if (seg.size() != 2 || !seg.get(0).matches("[ilen]") || seg.get(1).isEmpty() || seg.get(1).length() > 80) return null;
+        return "qr/" + seg.get(0) + "/" + Uri.encode(seg.get(1));
     }
 
     @Override

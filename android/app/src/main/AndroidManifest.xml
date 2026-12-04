@@ -31,6 +31,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- etiqueta QR: a página /q/... do servidor (no Chrome) abre centraldiag://q/tipo/id; sem o app, segue no navegador -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="centraldiag" android:host="q" />
+            </intent-filter>
         </activity>
     </application>
 </manifest>
