@@ -25,13 +25,34 @@ function blocosTema(txt) {
   return out;
 }
 const ehGlifo = v => /^(&#x[0-9A-Fa-f]+;)+$/.test(v) || /^\{/.test(v) || !v.trim();
+// textos que o código põe nos campos ao rodar ($ui.Nome.Text = '...'), para a prévia não ficar vazia;
+// variáveis do PC viram exemplos. E o título/subtítulo das páginas ($Pages = @{ PageX = @('Título', 'Sub') }).
+const AMBIENTE = { COMPUTERNAME: 'PC-EXEMPLO', USERDOMAIN: 'EMPRESA', USERNAME: 'usuario' };
+function exemplosDoCodigo(txt) {
+  const ops = {};
+  for (const m of txt.matchAll(/\$ui\.(\w+)\.(?:Text|Content)\s*=\s*([^\r\n]*)/g)) {
+    const resto = m[2], lits = [];
+    for (const l of resto.matchAll(/'((?:[^']|'')*)'|"((?:[^"`]|`.)*)"/g)) lits.push(l[1] != null ? l[1].replace(/''/g, "'") : l[2]);
+    const env = resto.match(/^\$env:(\w+)\s*$/); if (env) lits.push('$env:' + env[1]);
+    for (let v of lits) {
+      v = v.replace(/\$env:(\w+)/g, (t, k) => AMBIENTE[k.toUpperCase()] || k).replace(/\$\(?[\w.:]+\)?/g, '…').replace(/`(.)/g, '$1').trim();
+      if (!/[A-Za-zÀ-ÿ0-9]/.test(v)) continue; // só pontuação/separador (ex.: ', ' de um -join)
+      (ops[m[1]] = ops[m[1]] || []).push(v.slice(0, 200));
+    }
+  }
+  // várias opções: a mais curta costuma ser o estado normal ("Administrador", "64 bits é o recomendado...")
+  const ex = Object.fromEntries(Object.entries(ops).map(([k, l]) => [k, l.sort((a, b) => a.length - b.length)[0]]));
+  const paginas = {}, pg = txt.match(/\$Pages\s*=\s*@\{([\s\S]*?)\n\}/);
+  if (pg) for (const m of pg[1].matchAll(/(\w+)\s*=\s*@\(\s*'([^']*)'\s*,\s*'([^']*)'\s*\)/g)) paginas[m[1]] = [m[2], m[3]];
+  return { exemplos: ex, paginas };
+}
 function analisar(txt) {
   const x = txt.match(XAML_RE);
   if (!x) return null;
   const textos = [];
   for (const m of x[2].matchAll(ATTR_TEXTO)) if (!ehGlifo(m[2]) && !textos.includes(m[2])) textos.push(m[2]);
   const temas = blocosTema(txt);
-  return { xaml: x[2], textos, temas: { claro: (temas[0] || {}).cores || {}, escuro: (temas[1] || {}).cores || {} }, destaqueWindows: !!(temas[0] && temas[0].destaqueWindows) };
+  return { xaml: x[2], textos, ...exemplosDoCodigo(txt), temas: { claro: (temas[0] || {}).cores || {}, escuro: (temas[1] || {}).cores || {} }, destaqueWindows: !!(temas[0] && temas[0].destaqueWindows) };
 }
 const escXml = s => String(s).replace(/&(?!#x?[0-9A-Fa-f]+;|amp;|lt;|gt;|quot;|apos;)/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const okCor = c => /^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$/.test(String(c || ''));

@@ -1250,3 +1250,4 @@ body.com-editor { overflow: hidden; }
 .xp-progress { height: 4px; border-radius: 2px; background: rgba(127,127,127,.3); overflow: hidden; } .xp-progress i { display: block; height: 100%; background: currentColor; }
 .xp-imagem { width: 32px; height: 32px; border-radius: 6px; background: rgba(127,127,127,.25); }
 @media (max-width: 900px) { .xe-corpo { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); } .xe-lado { max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--line); } }
+.xp-exemplo { opacity: .85; }

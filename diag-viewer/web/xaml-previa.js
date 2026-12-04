@@ -48,7 +48,7 @@ function lerEstilos(doc) {
 }
 
 // XAML (com @Chave@ já trocados) -> elemento HTML
-XP.render = function (xaml, { cores = {}, editavel = () => null, imagem = () => '' } = {}) {
+XP.render = function (xaml, { cores = {}, editavel = () => null, imagem = () => '', exemplo = () => '' } = {}) {
   const src = xaml.replace(/@(\w+)@/g, (t, k) => cores[k] || t);
   const doc = new DOMParser().parseFromString(src, 'application/xml');
   if (doc.querySelector('parsererror')) throw new Error('XAML inválido');
@@ -162,9 +162,11 @@ XP.render = function (xaml, { cores = {}, editavel = () => null, imagem = () => 
     } else if (tipo === 'DockPanel') {
       const fs = filhos(el), vertical = fs.some(f => /Top|Bottom/.test(f.getAttribute('DockPanel.Dock') || ''));
       h.style.display = 'flex'; h.style.flexDirection = vertical ? 'column' : 'row';
+      // WPF: cada item encaixado ocupa a borda do espaço que sobrou — no fim (Right/Bottom), o mais novo fica mais para dentro
       fs.forEach((f, i) => { const c = no(f, vertical ? 'col' : 'lin'), d = f.getAttribute('DockPanel.Dock') || 'Left';
-        if (i === fs.length - 1 && el.getAttribute('LastChildFill') !== 'False') c.style.flex = '1';
-        else if (d === 'Right' || d === 'Bottom') { c.style.order = 2; }
+        if (i === fs.length - 1 && el.getAttribute('LastChildFill') !== 'False') { c.style.flex = '1'; c.style.minHeight = '0'; c.style.minWidth = '0'; }
+        else if (d === 'Right' || d === 'Bottom') c.style.order = 1000 - i;
+        else c.style.order = -1000 + i;
         h.appendChild(c); });
     } else if (tipo === 'Border' || tipo === 'ScrollViewer' || tipo === 'Viewbox') {
       h.style.display = 'grid';
@@ -173,7 +175,11 @@ XP.render = function (xaml, { cores = {}, editavel = () => null, imagem = () => 
     } else if (tipo === 'TextBlock' || tipo === 'Label') {
       const runs = [...el.children].filter(c => c.localName === 'Run').map(c => c.getAttribute('Text') || c.textContent).join('');
       const t = String(prop(el, {}, 'Text') ?? el.getAttribute('Content') ?? (runs || el.textContent.trim()) ?? '');
-      h.appendChild(texto(t, el));
+      const nome = el.getAttribute('x:Name') || el.getAttribute('Name');
+      if (!t && nome && exemplo(nome)) {
+        // campo preenchido pelo instalador ao rodar: exemplo tirado do próprio código (não editável aqui)
+        const sp = document.createElement('span'); sp.className = 'xp-exemplo'; sp.textContent = exemplo(nome); sp.title = 'Preenchido pelo instalador ao rodar (exemplo)'; h.appendChild(sp);
+      } else h.appendChild(texto(t, el));
       const wrap = prop(el, est, 'TextWrapping'); h.style.whiteSpace = wrap === 'Wrap' || wrap === 'WrapWithOverflow' ? 'normal' : 'nowrap';
       if (prop(el, est, 'TextTrimming')) { h.style.overflow = 'hidden'; h.style.textOverflow = 'ellipsis'; }
       const ta = prop(el, est, 'TextAlignment'); if (ta) h.style.textAlign = ta.toLowerCase();

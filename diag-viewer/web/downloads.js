@@ -139,6 +139,12 @@ async function editorInterface(d) {
   if (!r || !r.ok) return alert(j.erro || 'Não foi possível abrir a interface (sem conexão?).');
   const E = { tema: 'claro', aba: 'textos', textos: { ...(j.personal.textos || {}) }, cores: { claro: { ...((j.personal.cores || {}).claro || {}) }, escuro: { ...((j.personal.cores || {}).escuro || {}) } }, destaqueFixo: !!j.personal.destaqueFixo, filtro: '' };
   const decod = new Map(j.textos.map(raw => [decAttr(raw), raw])); // texto visível -> como está no arquivo
+  // exemplos dos campos preenchidos ao rodar; título/subtítulo da página visível ($Pages)
+  const exemplos = { ...(j.exemplos || {}) };
+  for (const [pag, [tit, sub]] of Object.entries(j.paginas || {})) {
+    const tag = (j.xaml.match(new RegExp(`<\\w+[^>]*x:Name="${pag}"[^>]*>`)) || [''])[0];
+    if (tag && !/Visibility="(Collapsed|Hidden)"/.test(tag)) { exemplos.PageTitle = tit; exemplos.PageSub = sub; break; }
+  }
   const ov = document.createElement('div');
   ov.className = 'xe'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
   ov.innerHTML = `<div class="xe-cab"><b>${IC('monitor')}Interface do instalador</b><small class="muted mono">${esc(j.arquivo)}</small>
@@ -160,13 +166,14 @@ async function editorInterface(d) {
     let R;
     try {
       R = XP.render(xamlAtual(), { cores: coresTema(), editavel: (t, el) => { const o = el.getAttribute('xpo'); const k = o != null ? o : t; return decod.has(k) ? decod.get(k) : null; },
-        imagem: s => /^[\w ./-]+\.(png|jpe?g|gif|ico)$/i.test(s) ? `api/downloads/${d.id}/arquivo?nome=${encodeURIComponent(s)}&token=${encodeURIComponent(srv.token || '')}` : '' });
+        imagem: s => /^[\w ./-]+\.(png|jpe?g|gif|ico)$/i.test(s) ? `api/downloads/${d.id}/arquivo?nome=${encodeURIComponent(s)}&token=${encodeURIComponent(srv.token || '')}` : '',
+        exemplo: nome => exemplos[nome] || '' });
     } catch (e) { palco.innerHTML = `<p class="err">Não foi possível desenhar a janela: ${esc(e.message)}</p>`; return; }
     const moldura = document.createElement('div'); moldura.className = 'xe-moldura';
-    moldura.innerHTML = `<div class="xe-titulo" style="background:${esc(coresTema().Base || '#f3f3f3')};color:${esc(coresTema().Text || '#000')}">${esc(E.textos[j.textos.find(x => decAttr(x) === R.titulo)] || R.titulo)}<span>— ▢ ✕</span></div>`;
+    // a janela desenha a própria barra de título (WindowChrome): sem moldura extra
     moldura.appendChild(R.el); palco.appendChild(moldura);
     // escala para caber na área
-    const ajustar = () => { const esc2 = Math.min(1, (palco.clientWidth - 8) / R.largura); moldura.style.transform = `scale(${esc2})`; palco.style.height = (R.altura + 34) * esc2 + 'px'; };
+    const ajustar = () => { const esc2 = Math.min(1, (palco.clientWidth - 8) / R.largura); moldura.style.transform = `scale(${esc2})`; palco.style.height = R.altura * esc2 + 'px'; };
     ajustar(); new ResizeObserver(ajustar).observe(palco);
     // editar na prévia
     palco.querySelectorAll('.xp-txt').forEach(sp => {
