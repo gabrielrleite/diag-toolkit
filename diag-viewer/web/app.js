@@ -703,6 +703,13 @@ window.addEventListener('drop', e => {
   if (e.dataTransfer.files.length) { if (typeof showModule === 'function') { history.replaceState(null, '', location.pathname + '#coletas'); showModule('coletas'); } loadFiles(e.dataTransfer.files); }
 });
 
+// Cancelar/Fechar/Depois/Voltar dentro de um formulário nunca exige os campos obrigatórios (senão o navegador
+// valida antes de fechar o diálogo)
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('button');
+  if (b && b.form && b.type === 'submit' && (b.value === 'x' || /^(cancelar|fechar|depois|voltar|agora não)$/i.test(b.textContent.trim()))) b.formNoValidate = true;
+}, true);
+
 // ------------------------------------------------------------------ servidor
 const srv = { ok: false, info: null, list: [], q: '', token: '' };
 // token de leitura: na sessão e, se "lembrar neste aparelho", também no localStorage (o app instalado e o

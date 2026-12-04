@@ -103,7 +103,7 @@ function configurarServidorApp(primeiraVez = false) {
     <label>Endereço do servidor <input id="apSrv" value="${esc(srv.base.replace(/\/$/, ''))}" placeholder="http://192.168.0.2" inputmode="url" autocapitalize="off" autocomplete="off"></label>
     <p class="muted" id="apMsg"></p>
     ${primeiraVez ? '' : `<p class="muted"><small>App versão ${esc(DiagApp.versao())} · <button type="button" class="linklike" id="apVer">procurar atualização</button></small></p>`}
-    <div class="dlg-actions">${primeiraVez ? '' : '<button class="btn ghost" value="x">Cancelar</button>'}<button class="btn" value="ok" id="apOk">Testar e salvar</button></div></form>`;
+    <div class="dlg-actions">${primeiraVez ? '' : '<button class="btn ghost" value="x" formnovalidate>Cancelar</button>'}<button class="btn" value="ok" id="apOk">Testar e salvar</button></div></form>`;
   document.body.appendChild(d);
   d.querySelector('#apOk').addEventListener('click', async e => {
     e.preventDefault();

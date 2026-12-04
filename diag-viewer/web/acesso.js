@@ -43,6 +43,25 @@ async function atualizarEu(forcar = false) {
   if (r && r.ok) aplicarEu(await r.json().catch(() => null));
   else if (r && r.status === 401) pedirLogin('Sua sessão terminou.');
 }
+// "só vê": botões que alteram dados ficam desativados (filtros, exportar, imprimir, verificar e ler continuam)
+const ALTERA = /(salvar|excluir|apagar|remover|registrar|cadastrar|pausar|retomar|unificar|definir|aplicar|^\+?\s*novo|^\+?\s*nova|adicionar|iniciar|^parar|mudar|enviar (via|alerta)|importar|marcar|tirar posi|usar minha localiza|buscar pelo endere|localizar \d|vincular|corrigir|^editar|restaurar|trocar local|criar|preencher|movimentar|monitorar de perto|monitoramento intensivo$|ler folha|detectar|girar|pular|digitar manualmente|assinar|esquecer|^usar|descartar|^categorias$|endereço padrão|completar pela rede|kit completo|testar e salvar|^por \d+ (hora|horas|min|dia|dias)$|^até eu retomar|^[−+]$)/i;
+function bloquearEdicao(raiz) {
+  if (!document.body.classList.contains('somente-leitura') || !raiz || !raiz.querySelectorAll) return;
+  const lista = [...raiz.querySelectorAll('button, input[type=submit], summary')];
+  if (raiz.matches && raiz.matches('button, input[type=submit], summary')) lista.push(raiz);
+  for (const b of lista) {
+    if (b.disabled || b.closest('.side, .barra-cel, .top, .tela-login, .dlg-conta, .off-barra, .aviso-leitura, .app-novo')) continue;
+    const t = (b.textContent || b.value || '').replace(/\s+/g, ' ').trim();
+    if (!ALTERA.test(t)) continue;
+    if (b.tagName === 'SUMMARY') { b.classList.add('bloq-leitura'); b.title = 'Você só pode ver este módulo'; b.tabIndex = -1; b.addEventListener('click', e => e.preventDefault()); continue; } // lista suspensa (ex.: Pausar)
+    b.disabled = true; b.classList.add('bloq-leitura'); b.title = 'Você só pode ver este módulo';
+  }  // marcações que gravam na hora (ex.: "conferida" de cada entrega)
+  raiz.querySelectorAll('input[data-rev]').forEach(i => { i.disabled = true; i.title = 'Você só pode ver este módulo'; });
+}
+new MutationObserver(ms => {
+  if (!document.body.classList.contains('somente-leitura')) return;
+  for (const m of ms) for (const n of m.addedNodes) if (n.nodeType === 1) bloquearEdicao(n);
+}).observe(document.body, { childList: true, subtree: true });
 // "só vê" no módulo da página aberta: aviso no topo (o servidor recusa as alterações)
 function avisoSoLeitura(mod) {
   const so = !!(mod && srv.usuarios && ACESSO.eu && !ACESSO.eu.admin && ((ACESSO.eu.perm || {})[mod] || 0) === 1);
@@ -51,7 +70,8 @@ function avisoSoLeitura(mod) {
   if (!so) { if (a) a.remove(); return; }
   if (!a) { a = document.createElement('div'); a.id = 'avisoLeitura'; a.className = 'aviso-leitura noprint'; document.querySelector('.conteudo > .top').after(a); }
   const nome = ((ACESSO.modulos || []).find(m => m[0] === mod) || [mod, mod])[1];
-  a.innerHTML = `${IC('cadeado')}<span>Você pode <b>só ver</b> ${esc(nome)}: alterações não são salvas.</span>`;
+  a.innerHTML = `${IC('cadeado')}<span>Você pode <b>só ver</b> ${esc(nome)}: os botões de alterar ficam desativados.</span>`;
+  bloquearEdicao(document.querySelector('main'));
 }
 async function entrarComSenha(login, senha, lembrar) {
   if (!String(login || '').trim() || !senha) return { erro: 'Informe usuário e senha.' };

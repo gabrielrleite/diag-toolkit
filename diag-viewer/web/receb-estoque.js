@@ -186,7 +186,7 @@ function dialogoMov(it, idx) {
     <label id="emvSelbL">Para a impressora (SELB) <input id="emvSelb" list="emvDl" autocomplete="off" placeholder="opcional" value="${pr.length === 1 ? esc(pr[0]) : ''}" autocapitalize="characters">
       <datalist id="emvDl">${selbs.map(s => `<option value="${esc(s)}">${pr.includes(s) ? 'precisando agora' : ''}</option>`).join('')}</datalist></label>
     <label>Observação <input id="emvObs" maxlength="300" placeholder="ex.: nota fiscal 123, entregue ao João"></label>
-    <div class="dlg-actions"><button class="btn ghost" value="x">Cancelar</button><button class="btn" value="ok" id="emvOk">Registrar</button></div></form>`;
+    <div class="dlg-actions"><button class="btn ghost" value="x" formnovalidate>Cancelar</button><button class="btn" value="ok" id="emvOk">Registrar</button></div></form>`;
   document.body.appendChild(d);
   const tipo = () => d.querySelector('input[name="emvT"]:checked').value;
   d.querySelectorAll('input[name="emvT"]').forEach(r => r.addEventListener('change', () => {
@@ -219,7 +219,7 @@ function formItemEstoque(it, idx, guardados = []) {
     <label>Guardado em <input id="eiGuard" value="${esc(it.guardado || '')}" maxlength="160" list="eiDlG" placeholder="ex.: Almoxarifado TI, armário 2"><datalist id="eiDlG">${guardados.map(g => `<option value="${esc(g)}">`).join('')}</datalist></label>
     <div class="ei-grade">${novo ? `<label>Quantidade agora <input id="eiQtd" type="number" min="0" value="0" inputmode="numeric"></label>` : ''}
       <label>Mínimo <input id="eiMin" type="number" min="0" value="${it.minimo || 0}" inputmode="numeric" title="Abaixo disso o item aparece como 'abaixo do mínimo'"></label></div>
-    <div class="dlg-actions"><button class="btn ghost" value="x">Cancelar</button><button class="btn" value="ok">Salvar</button></div></form>`;
+    <div class="dlg-actions"><button class="btn ghost" value="x" formnovalidate>Cancelar</button><button class="btn" value="ok">Salvar</button></div></form>`;
   document.body.appendChild(d);
   d.querySelector('#eiCod').addEventListener('input', e => { const x = idx.get(normCod(e.target.value)); if (x) { d.querySelector('#eiItem').value = x.item; if (x.tipo) d.querySelector('#eiTipo').value = x.tipo; } });
   d.addEventListener('close', async () => {

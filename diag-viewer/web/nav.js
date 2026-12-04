@@ -62,6 +62,8 @@ function modDaRota(hash = location.hash) {
   const k = navChave(hash);
   return k === 'config' ? (typeof ehAdminUI === 'function' && ehAdminUI() ? '' : 'config') : NAV_MOD[k] || '';
 }
+// páginas de criação exigem "vê e altera" (as demais, só ver)
+function nivelDaRota(hash = location.hash) { return /^#(receb\/(manual|importar)|receb\/locais~novo|receb\/selbs~novo|laudo\/novo|modelo\/novo)/.test(hash) ? 2 : 1; }
 function desenharMenu() {
   const nav = document.getElementById('menuMods');
   if (!nav) return;
