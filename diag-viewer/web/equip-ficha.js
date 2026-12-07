@@ -15,11 +15,10 @@ const EQ_GRUPOS = [
     ['serie', 'Nº de série / service tag', { max: 60 }], ['nomePc', 'Nome do PC', { pc: 1, ph: 'ex.: ESC-SEC-01', max: 40 }]] },
   { id: 'local', t: 'Local e usuário', aberto: true, campos: [['localNome', 'Local', { list: 'eqfLocais', ph: 'escola, unidade...', max: 160 }], ['setor', 'Setor / sala', { ph: 'ex.: Secretaria', max: 80 }],
     ['responsavel', 'Responsável', { max: 80 }], ['ramal', 'Ramal / contato', { max: 40 }], ['usuarioLogin', 'Usuário (login)', { pc: 1, max: 60 }]] },
-  { id: 'hw', t: 'Hardware', campos: [['processador', 'Processador', { ph: 'ex.: i5-10400', max: 80, pc: 1 }], ['memoria', 'Memória', { ph: 'ex.: 8 GB DDR4', max: 40, pc: 1 }],
-    ['armazenamento', 'Armazenamento', { ph: 'ex.: SSD 256 GB', max: 60, pc: 1 }], ['video', 'Placa de vídeo', { ph: 'integrada ou modelo', max: 80, pc: 1 }],
-    ['monitor', 'Monitor', { ph: 'modelo ou patrimônio do monitor', max: 120, pc: 1 }], ['perifericos', 'Periféricos / acessórios', { ph: 'teclado, mouse, webcam, carregador...', max: 200 }]] },
-  { id: 'rede', t: 'Rede', campos: [['rede', 'Tipo de IP', { opts: 'EQ_REDE' }], ['ip', 'IP', { ph: 'ex.: 192.168.59.25', max: 45 }], ['mac', 'MAC', { ph: 'AA:BB:CC:DD:EE:FF', max: 20 }],
-    ['ponto', 'Ponto de rede / porta do switch', { max: 40 }], ['dominio', 'Domínio / grupo de trabalho', { max: 60, pc: 1 }]] },
+  { id: 'hw', t: 'Hardware', campos: [['processador', 'Processador', { ph: 'ex.: i5-10400', max: 80, pc: 1 }], ['perifericos', 'Periféricos / acessórios', { ph: 'teclado, mouse, webcam, carregador...', max: 200 }],
+    ['memorias', 'Memória', { lista: 1, pc: 1 }], ['discos', 'Armazenamento', { lista: 1, pc: 1 }], ['videos', 'Placa de vídeo', { lista: 1, pc: 1 }], ['monitores', 'Monitores', { lista: 1, pc: 1 }]] },
+  { id: 'rede', t: 'Rede', campos: [['rede', 'Tipo de IP', { opts: 'EQ_REDE' }], ['ip', 'IP', { ph: 'ex.: 192.168.59.25', max: 45 }], 
+    ['ponto', 'Ponto de rede / porta do switch', { max: 40 }], ['dominio', 'Domínio / grupo de trabalho', { max: 60, pc: 1 }], ['redes', 'Placas de rede', { lista: 1 }]] },
   { id: 'sw', t: 'Software', pc: 1, campos: [['sistema', 'Sistema', { list: 'eqfSistemas', ph: 'ex.: Windows 11 Pro', max: 60 }], ['licencaWin', 'Licença do Windows', { list: 'eqfLicencas', max: 60 }],
     ['office', 'Office', { list: 'eqfOffice', max: 60 }], ['antivirus', 'Antivírus', { max: 60 }], ['programas', 'Outros programas', { area: 1, ph: 'sistemas da escola, leitores, navegadores...', max: 500 }]] },
   { id: 'aq', t: 'Aquisição e garantia', campos: [['aquisicao', 'Data de aquisição', { date: 1 }], ['fornecedor', 'Fornecedor', { max: 120 }], ['notaFiscal', 'Nota fiscal', { max: 40 }],
@@ -31,7 +30,69 @@ const EQ_IP_ROT = { '': 'IP', fixo: 'IP fixo', dhcp: 'Último IP visto (muda soz
 const ehIpv4 = s => /^\d{1,3}(\.\d{1,3}){3}$/.test(String(s || '').trim());
 // fichas antigas sem o tipo: deduz pelo que foi escrito no campo IP
 const redeDe = f => f.rede || (/^(dhcp|autom)/i.test(f.ip || '') ? 'dhcp' : '');
-const EQ_CHAVES = EQ_GRUPOS.flatMap(g => g.campos.map(c => c[0])).concat('obs');
+const EQ_CHAVES = EQ_GRUPOS.flatMap(g => g.campos.filter(c => !(c[2] || {}).lista).map(c => c[0])).concat('obs');
+// Componentes que podem ser vários: 2 SSDs, pentes de memória, vídeo integrado + dedicado, 2 monitores, cabo + Wi-Fi.
+// velho: campo de texto das fichas antigas (vira o 1º item ao editar); o servidor grava o resumo nesse campo.
+const EQ_LISTAS = {
+  discos: { velho: 'armazenamento', item: 'SSD / HD', inicial: 1, campos: [['tipo', 'Tipo', { opts: { ssd_nvme: 'SSD NVMe (M.2)', ssd_sata: 'SSD SATA', hd: 'HD', emmc: 'eMMC', outro: 'Outro' } }],
+    ['cap', 'Capacidade', { ph: 'ex.: 256 GB', max: 20, list: 'eqfCapDisco' }], ['modelo', 'Marca / modelo', { ph: 'ex.: Kingston NV2', max: 60 }], ['serie', 'Nº de série', { max: 60 }],
+    ['obs', 'Obs.', { ph: 'ex.: sistema, dados, saúde 90%', max: 80 }]] },
+  memorias: { velho: 'memoria', item: 'pente', inicial: 1, campos: [['cap', 'Capacidade', { ph: 'ex.: 8 GB', max: 20, list: 'eqfCapMem' }],
+    ['tipo', 'Tipo', { opts: { '': '—', ddr3: 'DDR3', ddr4: 'DDR4', ddr5: 'DDR5', lpddr: 'LPDDR (soldada)' } }], ['freq', 'Frequência', { ph: 'ex.: 3200 MHz', max: 20 }],
+    ['obs', 'Slot / obs.', { ph: 'ex.: slot 2, soldada', max: 60 }]] },
+  videos: { velho: 'video', item: 'placa de vídeo', campos: [['tipo', 'Tipo', { opts: { integrada: 'Integrada', dedicada: 'Dedicada' } }],
+    ['modelo', 'Modelo', { ph: 'ex.: Intel UHD 630, GT 1030', max: 80 }], ['mem', 'Memória', { ph: 'ex.: 2 GB', max: 20 }]] },
+  monitores: { velho: 'monitor', item: 'monitor', campos: [['modelo', 'Marca / modelo', { max: 80 }], ['pol', 'Tamanho', { ph: 'ex.: 21,5"', max: 10 }],
+    ['patrimonio', 'Patrimônio', { max: 40 }], ['serie', 'Nº de série', { max: 60 }],
+    ['conexao', 'Conexão', { opts: { '': '—', hdmi: 'HDMI', dp: 'DisplayPort', vga: 'VGA', dvi: 'DVI', usbc: 'USB-C' } }]] },
+  redes: { velho: 'mac', item: 'placa de rede', campos: [['tipo', 'Tipo', { opts: { cabo: 'Cabo (Ethernet)', wifi: 'Wi-Fi', usb: 'Adaptador USB' } }],
+    ['mac', 'MAC', { ph: 'AA:BB:CC:DD:EE:FF', max: 20 }], ['obs', 'Obs.', { max: 60 }]] },
+};
+// "8 GB" / "1 TB" / "512" -> GB
+const eqCapGb = s => { const m = /^\s*(\d+(?:[.,]\d+)?)\s*(tb|gb|mb)?\b/i.exec(s || ''); if (!m) return null; const n = parseFloat(m[1].replace(',', '.')), u = (m[2] || 'gb').toLowerCase(); return u === 'tb' ? n * 1024 : u === 'mb' ? n / 1024 : n; };
+const eqFmtGb = g => (g >= 1024 ? Math.round(g / 1024 * 100) / 100 + ' TB' : Math.round(g * 10) / 10 + ' GB').replace('.', ',');
+// itens da ficha (ou o texto antigo como 1º item)
+function itensLista(f, nome) {
+  const L = EQ_LISTAS[nome];
+  if (Array.isArray(f[nome]) && f[nome].length) return f[nome];
+  const v = f[L.velho];
+  if (!v) return [];
+  const cap = (/(\d+(?:[.,]\d+)?)\s*(gb|tb)\b/i.exec(v) || [])[0] || '';
+  // separa por "+" ou "/" ("SSD 240 GB + HD 1 TB", "2x 4 GB")
+  const partes = v.split(/\s*(?:\+|\/|;| e )\s*/).filter(Boolean);
+  if (nome === 'discos') return partes.map(p => {
+    const c = (/(\d+(?:[.,]\d+)?)\s*(gb|tb)\b/i.exec(p) || [])[0] || '';
+    const tipo = /nvme|m\.2/i.test(p) ? 'ssd_nvme' : /ssd/i.test(p) ? 'ssd_sata' : /\bhdd?\b/i.test(p) ? 'hd' : /emmc/i.test(p) ? 'emmc' : 'outro';
+    const resto = p.replace(c, '').replace(/nvme|m\.2|ssd|\bhdd?\b|emmc|sata/ig, '').replace(/[()·,-]+/g, ' ').trim();
+    return { tipo, cap: c.replace(/\s*(gb|tb)/i, m => ' ' + m.trim().toUpperCase()), modelo: resto.length > 1 ? resto : '' };
+  });
+  if (nome === 'memorias') {
+    const tipo = (/ddr[345]|lpddr/i.exec(v) || [''])[0].toLowerCase(), freq = (/\d{3,4}\s*mhz/i.exec(v) || [''])[0];
+    const vezes = /(\d)\s*[x×]\s*(\d+\s*gb)/i.exec(v);
+    if (vezes) return Array.from({ length: +vezes[1] }, () => ({ cap: vezes[2].toUpperCase().replace(/(\d)\s*GB/, '$1 GB'), tipo, freq }));
+    return cap ? [{ cap: cap.toUpperCase().replace(/(\d)\s*(GB|TB)/, '$1 $2'), tipo, freq }] : [{ obs: v }];
+  }
+  if (nome === 'redes') {
+    const macs = v.match(/([0-9a-f]{2}[:-]){5}[0-9a-f]{2}/ig) || [];
+    return macs.length ? macs.map(mac => ({ tipo: 'cabo', mac: mac.toUpperCase() })) : [{ tipo: 'cabo', obs: v }];
+  }
+  if (nome === 'videos') return partes.map(p => ({ tipo: /integrad|intel|uhd|hd graphics|vega/i.test(p) ? 'integrada' : 'dedicada', modelo: p }));
+  return partes.map(p => ({ modelo: p }));
+}
+// total de capacidade (memória e discos), se todos os itens tiverem número
+function totalLista(itens) {
+  const cs = itens.map(x => eqCapGb(x.cap)).filter(x => x != null);
+  return itens.length > 1 && cs.length === itens.length ? eqFmtGb(cs.reduce((a, b) => a + b, 0)) : '';
+}
+function itemListaTxt(nome, x) {
+  const L = EQ_LISTAS[nome];
+  return L.campos.map(([k, rot, op = {}]) => {
+    const v = x[k]; if (!v) return '';
+    const t = op.opts ? op.opts[v] : v;
+    if (!t || (nome === 'discos' && v === 'outro')) return '';
+    return k === 'serie' ? 'nº ' + t : k === 'patrimonio' ? 'pat. ' + t : t;
+  }).filter(Boolean).join(' · ');
+}
 
 // ---- atendimentos
 const ATD_TIPOS = { cadastro: 'Apenas cadastro (inventário)', manutencao: 'Manutenção preventiva', reparo: 'Reparo / conserto', instalacao: 'Instalação / configuração',
@@ -82,8 +143,15 @@ function fichaResumoHtml(f, { editar = true } = {}) {
     return esc(v);
   };
   const grupos = EQ_GRUPOS.map(g => {
-    const itens = (g.id === 'ident' ? [['patrimonio', 'Patrimônio']] : []).concat(g.campos).filter(([k, , op = {}]) => f[k] && (pc || !op.pc || f[k]))
-      .map(([k, rot, op = {}]) => `<div><dt>${k === 'ip' ? EQ_IP_ROT[redeDe(f)] : rot}</dt><dd>${val(k, op)}</dd></div>`).join('');
+    const itens = (g.id === 'ident' ? [['patrimonio', 'Patrimônio']] : []).concat(g.campos)
+      .filter(([k, , op = {}]) => op.lista ? itensLista(f, k).length : f[k] && (pc || !op.pc || f[k]))
+      .map(([k, rot, op = {}]) => {
+        if (op.lista) {
+          const its = itensLista(f, k), tot = totalLista(its);
+          return `<div class="eqf-dl-lista"><dt>${rot}${its.length > 1 ? ` <small>(${its.length}${tot ? ' · total ' + tot : ''})</small>` : ''}</dt><dd>${its.map(x => `<span>${esc(itemListaTxt(k, x))}</span>`).join('')}</dd></div>`;
+        }
+        return `<div><dt>${k === 'ip' ? EQ_IP_ROT[redeDe(f)] : rot}</dt><dd>${val(k, op)}</dd></div>`;
+      }).join('');
     return itens ? `<div class="eqf-grupo"><h4>${g.t}</h4><dl>${itens}</dl></div>` : '';
   }).join('');
   return `<div class="eqf-resumo">
@@ -141,7 +209,14 @@ function fichaFormHtml(f = {}, { patrFixo = false, semPatr = '', cancelar = true
   const campo = ([k, rot, op = {}]) => op.opts ? `<label>${rot} <select name="${k}">${sel(EQ_REDE, k === 'rede' ? redeDe(f) : f[k] || '')}</select></label>`
     : `<label class="${op.pc ? 'eqf-pc' : ''}${op.area ? ' eqf-larga' : ''}" data-rot="${k}"><span>${k === 'ip' ? EQ_IP_ROT[redeDe(f)] : rot}</span> ${op.area ? `<textarea name="${k}" rows="2" maxlength="${op.max}" placeholder="${esc(op.ph || '')}">${v(k)}</textarea>`
     : `<input name="${k}" ${op.date ? 'type="date"' : `maxlength="${op.max}"`} value="${v(k)}" ${op.list ? `list="${op.list}"` : ''} autocomplete="off" placeholder="${esc(op.ph || '')}">`}</label>`;
-  const preenchido = g => g.campos.some(([k]) => f[k]);
+  const preenchido = g => g.campos.some(([k, , op = {}]) => op.lista ? itensLista(f, k).length : f[k]);
+  const campoLista = ([k, rot, op = {}]) => {
+    const L = EQ_LISTAS[k], its = itensLista(f, k);
+    const lista = its.length ? its : L.inicial && !f.patrimonio ? [{}] : [];
+    return `<div class="eqf-larga eqf-lista${op.pc ? ' eqf-pc' : ''}" data-lista="${k}"><div class="eqf-lista-cab"><b>${rot}</b> <small class="muted" data-lista-tot></small></div>
+      <div class="eqf-itens">${lista.map(x => itemListaHtml(k, x)).join('')}</div>
+      <button type="button" class="btn ghost small" data-lista-add>${IC('mais')}Adicionar ${L.item}</button></div>`;
+  };
   return `<form class="eqf-form" novalidate>
     <div class="eqf-grade">
       <label>Patrimônio ${patrFixo ? `<input name="patrimonio" value="${v('patrimonio')}" readonly>` : `<input name="patrimonio" value="${v('patrimonio')}" maxlength="40" autocomplete="off" placeholder="nº da plaqueta de patrimônio">`}</label>
@@ -149,7 +224,7 @@ function fichaFormHtml(f = {}, { patrFixo = false, semPatr = '', cancelar = true
       <label>Tipo <select name="tipo">${sel(EQ_TIPOS, f.tipo || 'desktop')}</select></label>
       <label>Situação <select name="situacao">${sel(EQ_SIT, f.situacao || 'uso')}</select></label>
     </div>
-    ${EQ_GRUPOS.map(g => `<details class="eqf-sec ${g.pc ? 'eqf-pc' : ''}" ${g.aberto || preenchido(g) ? 'open' : ''}><summary>${g.t}</summary><div class="eqf-grade">${g.campos.map(campo).join('')}</div></details>`).join('')}
+    ${EQ_GRUPOS.map(g => `<details class="eqf-sec ${g.pc ? 'eqf-pc' : ''}" ${g.aberto || preenchido(g) ? 'open' : ''}><summary>${g.t}</summary><div class="eqf-grade">${g.campos.map(c => (c[2] || {}).lista ? campoLista(c) : campo(c)).join('')}</div></details>`).join('')}
     <details class="eqf-sec" open><summary>Foto e observação</summary><div class="eqf-grade">
       <label class="eqf-foto-in">Foto (plaqueta ou equipamento)${f.foto ? ' <small class="muted">— já tem; escolha outra para trocar</small>' : ''} <input type="file" name="foto" accept="image/*" capture="environment"></label>
       <label class="eqf-larga">Observação <textarea name="obs" rows="2" maxlength="1000" placeholder="estado de conservação, avarias, acessórios faltando...">${v('obs')}</textarea></label></div></details>
@@ -158,10 +233,36 @@ function fichaFormHtml(f = {}, { patrFixo = false, semPatr = '', cancelar = true
     <datalist id="eqfMarcas">${['Dell', 'Lenovo', 'HP', 'Positivo', 'Daten', 'Multilaser', 'Acer', 'Samsung', 'LG', 'AOC', 'Philips', 'SMS', 'APC', 'Intelbras', 'TP-Link', 'Epson', 'Brother'].map(m => `<option value="${m}"></option>`).join('')}</datalist>
     <datalist id="eqfSistemas">${['Windows 11 Pro', 'Windows 11 Home', 'Windows 10 Pro', 'Windows 10 Home', 'Windows 7', 'Linux', 'ChromeOS', 'Android'].map(m => `<option value="${m}"></option>`).join('')}</datalist>
     <datalist id="eqfLicencas">${['Ativado (OEM)', 'Ativado (volume/KMS)', 'Ativado (digital)', 'Não ativado', 'Sem licença'].map(m => `<option value="${m}"></option>`).join('')}</datalist>
+    <datalist id="eqfCapDisco">${['120 GB', '128 GB', '240 GB', '256 GB', '480 GB', '500 GB', '512 GB', '1 TB', '2 TB'].map(m => `<option value="${m}"></option>`).join('')}</datalist>
+    <datalist id="eqfCapMem">${['2 GB', '4 GB', '8 GB', '16 GB', '32 GB'].map(m => `<option value="${m}"></option>`).join('')}</datalist>
     <datalist id="eqfOffice">${['Microsoft 365', 'Office 2021', 'Office 2019', 'Office 2016', 'LibreOffice', 'Não tem'].map(m => `<option value="${m}"></option>`).join('')}</datalist>
     <p class="err" data-eqf-erro hidden></p>
     <div class="dlg-actions">${cancelar ? '<button type="button" class="btn ghost" data-eqf-cancelar>Cancelar</button>' : ''}<button type="submit" class="btn">Salvar ficha</button></div>
   </form>`;
+}
+
+// um item de lista (SSD, pente, monitor...) no formulário; os campos usam data-k (não entram em form.elements por nome)
+function itemListaHtml(nome, x = {}) {
+  const L = EQ_LISTAS[nome];
+  return `<div class="eqf-item"><div class="eqf-grade">${L.campos.map(([k, rot, op = {}]) => `<label>${rot} ${op.opts
+    ? `<select data-k="${k}">${Object.entries(op.opts).map(([v, t]) => `<option value="${v}" ${v === (x[k] || Object.keys(op.opts)[0]) ? 'selected' : ''}>${t}</option>`).join('')}</select>`
+    : `<input data-k="${k}" maxlength="${op.max}" value="${esc(x[k] || '')}" placeholder="${esc(op.ph || '')}" ${op.list ? `list="${op.list}"` : ''} autocomplete="off">`}</label>`).join('')}</div>
+    <button type="button" class="btn ghost small eqf-tirar" data-lista-tirar title="Remover ${L.item}" aria-label="Remover ${L.item}">✕</button></div>`;
+}
+function lerLista(box) {
+  return [...box.querySelectorAll('.eqf-item')].map(it => { const o = {}; it.querySelectorAll('[data-k]').forEach(c => { o[c.dataset.k] = c.value.trim(); }); return o; })
+    .filter(o => EQ_LISTAS[box.dataset.lista].campos.some(([k, , op = {}]) => !op.opts && o[k]));
+}
+function ligarListas(form) {
+  form.querySelectorAll('.eqf-lista').forEach(box => {
+    const nome = box.dataset.lista, itens = box.querySelector('.eqf-itens');
+    const total = () => { const t = box.querySelector('[data-lista-tot]'); const its = lerLista(box); const tot = totalLista(its);
+      t.textContent = its.length > 1 ? `${its.length} ${EQ_LISTAS[nome].item === 'pente' ? 'pentes' : 'itens'}${tot ? ' · total ' + tot : ''}` : ''; };
+    box.querySelector('[data-lista-add]').onclick = () => { itens.insertAdjacentHTML('beforeend', itemListaHtml(nome)); const n = itens.lastElementChild.querySelector('input'); if (n) n.focus(); total(); };
+    itens.addEventListener('click', e => { const b = e.target.closest('[data-lista-tirar]'); if (b) { b.closest('.eqf-item').remove(); total(); } });
+    itens.addEventListener('input', total); itens.addEventListener('change', total);
+    total();
+  });
 }
 
 // reduz a foto do celular (12 MP) para ~1600 px em JPG antes de enviar
@@ -179,6 +280,7 @@ function ligarFichaForm(form, { semPatr = '', onCancelar } = {}) {
   const campo = n => form.elements[n];
   const tipoPc = () => { const pc = EQ_COMPUTADOR.includes(campo('tipo').value); form.querySelectorAll('.eqf-pc').forEach(x => { x.hidden = !pc; }); };
   campo('tipo').addEventListener('change', tipoPc); tipoPc();
+  ligarListas(form);
   // tipo de IP: muda o rótulo do campo e só cobra formato quando é fixo
   const rotIp = () => { const s = form.querySelector('[data-rot="ip"] > span'); if (s) s.textContent = EQ_IP_ROT[campo('rede').value]; campo('ip').placeholder = campo('rede').value === 'dhcp' ? 'opcional — ex.: 192.168.59.130' : 'ex.: 192.168.59.25'; };
   campo('rede').addEventListener('change', rotIp); rotIp();
@@ -194,7 +296,10 @@ function ligarFichaForm(form, { semPatr = '', onCancelar } = {}) {
       if (!patr) return erro(semPatr ? 'Informe o patrimônio ou marque "Sem patrimônio".' : 'Informe o patrimônio.');
       const corpo = { tipo: campo('tipo').value, situacao: campo('situacao').value };
       for (const n of EQ_CHAVES) corpo[n] = campo(n).value.trim();
-      if (!EQ_COMPUTADOR.includes(corpo.tipo)) for (const g of EQ_GRUPOS) for (const [k, , op = {}] of g.campos) if (g.pc || op.pc) corpo[k] = '';
+      form.querySelectorAll('.eqf-lista').forEach(box => { corpo[box.dataset.lista] = lerLista(box); });
+      if (!EQ_COMPUTADOR.includes(corpo.tipo)) for (const g of EQ_GRUPOS) for (const [k, , op = {}] of g.campos) if (g.pc || op.pc) corpo[k] = op.lista ? [] : '';
+      const macRuim = (corpo.redes || []).find(r => r.mac && !/^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(r.mac));
+      if (macRuim) return erro(`MAC inválido: ${macRuim.mac}. Use o formato AA:BB:CC:DD:EE:FF.`);
       if (corpo.rede === 'fixo' && !ehIpv4(corpo.ip)) return erro('IP fixo: informe o endereço (ex.: 192.168.59.25) ou escolha "Automático (DHCP)".');
       if (corpo.ip && !ehIpv4(corpo.ip)) return erro('IP inválido. Use o formato 192.168.x.x ou deixe em branco.');
       const L = ((typeof BUSCA !== 'undefined' && BUSCA.todos) || []).find(x => x.tipo === 'local' && semAcento(x.titulo) === semAcento(corpo.localNome));

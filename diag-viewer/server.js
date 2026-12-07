@@ -1346,11 +1346,53 @@ const EQUIP_FOTOS = path.join(DATA, 'equip-fotos');
 const EQUIP_TIPOS = ['desktop', 'notebook', 'allinone', 'monitor', 'impressora', 'nobreak', 'estabilizador', 'rede', 'projetor', 'tablet', 'outro'];
 const EQUIP_SITUACOES = ['uso', 'reserva', 'manutencao', 'baixa'];
 const EQUIP_CAMPOS = { marca: 60, modelo: 80, serie: 60, nomePc: 40, local: 40, localNome: 160, setor: 80, responsavel: 80, ramal: 40, usuarioLogin: 60,
-  processador: 80, memoria: 40, armazenamento: 60, video: 80, monitor: 120, perifericos: 200,
-  rede: 6, ip: 45, mac: 20, ponto: 40, dominio: 60,
+  processador: 80, memoria: 200, armazenamento: 300, video: 200, monitor: 300, perifericos: 200,
+  rede: 6, ip: 45, mac: 200, ponto: 40, dominio: 60,
   sistema: 60, licencaWin: 60, office: 60, antivirus: 60, programas: 500,
   aquisicao: 10, fornecedor: 120, notaFiscal: 40, garantia: 10, obs: 1000 };
 const EQUIP_DATAS = ['aquisicao', 'garantia'];
+// Componentes que podem ser vários (2 SSDs, pentes de memória, 2 monitores, cabo + Wi-Fi...). Cada lista gera um
+// resumo no campo de texto antigo (armazenamento, memoria, video, monitor, mac), usado na busca, na lista e no histórico.
+const EQUIP_LISTAS = {
+  discos: { resumo: 'armazenamento', campos: { tipo: ['ssd_nvme', 'ssd_sata', 'hd', 'emmc', 'outro'], cap: 20, modelo: 60, serie: 60, obs: 80 } },
+  memorias: { resumo: 'memoria', campos: { cap: 20, tipo: ['', 'ddr3', 'ddr4', 'ddr5', 'lpddr'], freq: 20, obs: 60 } },
+  videos: { resumo: 'video', campos: { tipo: ['integrada', 'dedicada'], modelo: 80, mem: 20 } },
+  monitores: { resumo: 'monitor', campos: { modelo: 80, pol: 10, patrimonio: 40, serie: 60, conexao: ['', 'hdmi', 'dp', 'vga', 'dvi', 'usbc'] } },
+  redes: { resumo: 'mac', campos: { tipo: ['cabo', 'wifi', 'usb'], mac: 20, obs: 60 } },
+};
+const EQ_TXT = { ssd_nvme: 'SSD NVMe', ssd_sata: 'SSD SATA', hd: 'HD', emmc: 'eMMC', outro: '', ddr3: 'DDR3', ddr4: 'DDR4', ddr5: 'DDR5', lpddr: 'LPDDR',
+  integrada: 'integrada', dedicada: 'dedicada', hdmi: 'HDMI', dp: 'DisplayPort', vga: 'VGA', dvi: 'DVI', usbc: 'USB-C', cabo: 'cabo', wifi: 'Wi-Fi', usb: 'USB' };
+// "8 GB", "8", "1 TB", "512GB" -> GB (null se não der)
+const capGb = s => { const m = /^\s*(\d+(?:[.,]\d+)?)\s*(tb|gb|mb)?\b/i.exec(s || ''); if (!m) return null; const n = parseFloat(m[1].replace(',', '.')); const u = (m[2] || 'gb').toLowerCase(); return u === 'tb' ? n * 1024 : u === 'mb' ? n / 1024 : n; };
+const fmtGb = g => (g >= 1024 ? Math.round(g / 1024 * 100) / 100 + ' TB' : Math.round(g * 10) / 10 + ' GB').replace('.', ',');
+function limparLista(nome, v) {
+  const def = EQUIP_LISTAS[nome];
+  return (Array.isArray(v) ? v : []).slice(0, 16).map(x => {
+    const o = {};
+    for (const [k, r] of Object.entries(def.campos)) {
+      const val = txt(x && x[k], Array.isArray(r) ? 20 : r).replace(/[\r\n\t]+/g, ' ').trim();
+      o[k] = Array.isArray(r) ? (r.includes(val) ? val : r[0]) : val;
+    }
+    if (o.mac) o.mac = o.mac.toUpperCase().replace(/-/g, ':');
+    return o;
+  }).filter(o => Object.entries(o).some(([k, val]) => val && !Array.isArray(def.campos[k])));
+}
+function resumoLista(nome, l) {
+  if (!l.length) return '';
+  const j = (...p) => p.filter(Boolean).join(' ');
+  if (nome === 'discos') return l.map(d => j(EQ_TXT[d.tipo], d.cap, d.modelo && `(${d.modelo})`) || d.obs || d.serie).join(' + ');
+  if (nome === 'memorias') {
+    const caps = l.map(m => capGb(m.cap)), tot = caps.every(c => c != null) ? caps.reduce((a, c) => a + c, 0) : null;
+    const pecas = l.map(m => j(m.cap, EQ_TXT[m.tipo], m.freq) || m.obs);
+    const iguais = pecas.every(x => x === pecas[0]);
+    const det = iguais && l.length > 1 ? `${l.length}× ${pecas[0]}` : pecas.join(' + ');
+    return tot != null && l.length > 1 ? `${fmtGb(tot)} (${det})` : det;
+  }
+  if (nome === 'videos') return l.map(v => j(v.modelo || (v.tipo === 'integrada' ? 'Integrada' : 'Dedicada'), v.mem, v.modelo && `(${EQ_TXT[v.tipo]})`)).join(' + ');
+  if (nome === 'monitores') return l.map(m => j(m.modelo, m.pol, m.patrimonio && `pat. ${m.patrimonio}`) || m.serie).join(' + ');
+  if (nome === 'redes') return l.filter(r => r.mac).map(r => `${r.mac} (${EQ_TXT[r.tipo]})`).join(', ');
+  return '';
+}
 const EQUIP_ROTULOS = { tipo: 'tipo', situacao: 'situação', marca: 'marca', modelo: 'modelo', serie: 'série', nomePc: 'nome do PC', localNome: 'local', setor: 'setor', responsavel: 'responsável',
   ramal: 'ramal', usuarioLogin: 'usuário', processador: 'processador', memoria: 'memória', armazenamento: 'armazenamento', video: 'vídeo', monitor: 'monitor', perifericos: 'periféricos',
   rede: 'tipo de IP', ip: 'IP', mac: 'MAC', ponto: 'ponto de rede', dominio: 'domínio', sistema: 'sistema', licencaWin: 'licença do Windows', office: 'Office', antivirus: 'antivírus', programas: 'programas',
@@ -1427,6 +1469,12 @@ async function equipamentosRoute(req, res, url, patr, acao, sid) {
       const f = { patrimonio: patr, tipo: EQUIP_TIPOS.includes(b.tipo) ? b.tipo : 'outro', situacao: EQUIP_SITUACOES.includes(b.situacao) ? b.situacao : 'uso' };
       for (const [k, max] of Object.entries(EQUIP_CAMPOS)) f[k] = txt(b[k], max).replace(k === 'obs' ? /\r/g : /[\r\n\t]+/g, k === 'obs' ? '' : ' ').trim();
       f.nomePc = f.nomePc.toUpperCase(); f.mac = f.mac.toUpperCase();
+      // listas de componentes: quando vêm, o texto antigo passa a ser o resumo delas
+      for (const [nome, def] of Object.entries(EQUIP_LISTAS)) {
+        if (!(nome in b)) { if (atual && atual[nome]) f[nome] = atual[nome]; continue; }
+        f[nome] = limparLista(nome, b[nome]);
+        f[def.resumo] = txt(resumoLista(nome, f[nome]), EQUIP_CAMPOS[def.resumo]);
+      }
       // PC nem sempre tem IP fixo: rede = 'fixo' | 'dhcp' | '' (não informado); "DHCP" escrito no campo IP vira rede automática
       if (/^(dhcp|autom[aá]tico)$/i.test(f.ip)) { f.rede = 'dhcp'; f.ip = ''; }
       if (!['dhcp', 'fixo'].includes(f.rede)) f.rede = '';
