@@ -954,7 +954,7 @@ async function renderEquip(sel) {
       ${ficha ? '' : linhas.length ? simpleTable(['Data', 'Registro', 'Descrição', ''], linhas.map(x => [fmt(new Date(x.t)), x.tipo, x.desc, x.acao]), true) : '<p class="muted">Nenhuma coleta, laudo ou reparo registrado ainda.</p>'}
     </div>
     ${ficha ? `<div class="panel" id="eqAtd"></div>${linhas.length ? `<div class="panel"><div class="head-row"><h2>Coletas e laudos</h2></div>${simpleTable(['Data', 'Registro', 'Descrição', ''], linhas.map(x => [fmt(new Date(x.t)), x.tipo, x.desc, x.acao]), true)}</div>` : ''}` : ''}`;
-    if (o.patrimonio) blocoFicha($('#eqFicha'), o.patrimonio, { ficha, aoSalvar: () => renderEquip(sel) });
+    if (o.patrimonio) blocoFicha($('#eqFicha'), o.patrimonio, { ficha, coletas: o.coletas, aoSalvar: () => renderEquip(sel) });
     if (ficha) blocoAtendimentos($('#eqAtd'), ficha, { outros, aoMudar: () => renderEquip(sel) });
     $('#eqNovo').addEventListener('click', () => {
       const ult = o.coletas.slice().sort((a, b) => b.recebidoEm.localeCompare(a.recebidoEm))[0];

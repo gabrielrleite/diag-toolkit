@@ -1425,10 +1425,11 @@ async function equipamentosRoute(req, res, url, patr, acao, sid) {
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=60' }); return res.end(buf);
     }
     const e = await lerEquipamentos();
-    if (!patr) return json(res, 200, Object.values(e.itens).map(({ servicos, ...f }) => { const sv = (servicos || []).filter(x => !x.sistema); return { ...f, nServicos: sv.length, ultimoServico: sv.slice(-1)[0] || null }; }));
+    if (!patr) return json(res, 200, Object.values(e.itens).map(({ servicos, consulta, ...f }) => { const sv = (servicos || []).filter(x => !x.sistema); return { ...f, nServicos: sv.length, ultimoServico: sv.slice(-1)[0] || null, consultaEm: consulta ? consulta.em : null }; }));
     return e.itens[patr] ? json(res, 200, e.itens[patr]) : json(res, 404, { erro: 'Equipamento sem ficha.' });
   }
   let b = {};
+  if (acao === 'consulta') return consultaEquipRoute(req, res, patr, por, ip);
   if (req.method !== 'DELETE') { try { b = await readJsonBody(req, acao === 'foto' ? 4 * 1048576 : 40000); } catch { return json(res, 400, { erro: 'Dados inválidos (foto grande demais?).' }); } } else req.resume();
   if (!patr) return json(res, 405, { erro: 'Método não permitido.' });
   const out = await withLock('equipamentos', async () => {
@@ -1483,6 +1484,7 @@ async function equipamentosRoute(req, res, url, patr, acao, sid) {
       let atd = null;
       if (b.atendimento) { atd = limparAtendimento(b.atendimento, por, agora); if (atd && atd.erro) return { code: 400, erro: atd.erro }; }
       const item = { ...f, foto: !!(atual && atual.foto), servicos: (atual && atual.servicos) || [], criadoEm: atual ? atual.criadoEm : agora, criadoPor: atual ? atual.criadoPor : por, atualizadoEm: agora, atualizadoPor: por };
+      if (atual && atual.consulta) item.consulta = b.consultaAplicada ? { ...atual.consulta, aplicadaEm: agora, aplicadaPor: por } : atual.consulta;
       // histórico: o cadastro e cada alteração da ficha (campo: antes → depois)
       if (novo) addServico(item, { id: crypto.randomBytes(5).toString('hex'), t: agora, tipo: 'cadastro', sistema: true, feitos: [], texto: 'Ficha criada', por, registradoEm: agora });
       else {
@@ -1509,6 +1511,104 @@ async function equipamentosRoute(req, res, url, patr, acao, sid) {
   });
   if (out.audit) await audit({ ...out.audit, ip });
   return json(res, out.code, out.erro ? { erro: out.erro } : out.obj);
+}
+
+// ------------------------------------------------------------------ consulta da configuração do PC (consulta-pc.js)
+// Código de uso único (30 min) gerado na ficha; o PC baixa o script em /pc/CODIGO e envia a configuração de volta.
+// Ficha sem hardware preenchido recebe a configuração direto; ficha já preenchida guarda para "Aplicar na ficha".
+const consultaPc = require('./consulta-pc');
+const CONSULTAS = new Map(); // codigo -> { patr, expira, por }
+const CONSULTA_MIN = 30;
+const novoCodigoConsulta = () => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let c = ''; for (const x of crypto.randomBytes(10)) c += A[x % 32]; return c; };
+const limparConsultas = () => { const t = Date.now(); for (const [c, v] of CONSULTAS) if (v.expira < t) CONSULTAS.delete(c); };
+const fichaSemHardware = f => !f || !(f.processador || (f.discos && f.discos.length) || (f.memorias && f.memorias.length) || f.armazenamento || f.memoria);
+
+async function aplicarConsulta(patr, dados, por, via) {
+  return withLock('equipamentos', async () => {
+    const e = await lerEquipamentos(), agora = new Date().toISOString();
+    const sug = consultaPc.sugestao(dados);
+    let item = e.itens[patr];
+    const novo = !item;
+    if (novo) {
+      item = { patrimonio: patr, tipo: sug.tipo || 'desktop', situacao: 'uso', foto: false, servicos: [], criadoEm: agora, criadoPor: por, atualizadoEm: agora, atualizadoPor: por };
+      for (const k of Object.keys(EQUIP_CAMPOS)) item[k] = '';
+      addServico(item, { id: crypto.randomBytes(5).toString('hex'), t: agora, tipo: 'cadastro', sistema: true, feitos: [], texto: 'Ficha criada', por, registradoEm: agora });
+    }
+    const direto = fichaSemHardware(item);
+    item.consulta = { em: agora, origem: dados.origem, via, por, computador: dados.computador, sugestao: sug, dados, ...(direto ? { aplicadaEm: agora, aplicadaPor: por } : {}) };
+    if (direto) {
+      // ficha ainda sem hardware: preenche o que veio (sem apagar o que já foi digitado)
+      if (EQUIP_TIPOS.includes(sug.tipo) && (novo || !item.marca)) item.tipo = sug.tipo;
+      for (const [k, max] of Object.entries(EQUIP_CAMPOS)) if (sug[k] && !item[k] && typeof sug[k] === 'string') item[k] = txt(sug[k], max);
+      if (!['dhcp', 'fixo'].includes(item.rede)) item.rede = '';
+      for (const [nome, def] of Object.entries(EQUIP_LISTAS)) if (sug[nome] && !(item[nome] && item[nome].length)) {
+        item[nome] = limparLista(nome, sug[nome]); item[def.resumo] = txt(resumoLista(nome, item[nome]), EQUIP_CAMPOS[def.resumo]);
+      }
+      item.atualizadoEm = agora; item.atualizadoPor = por;
+      addServico(item, { id: crypto.randomBytes(5).toString('hex'), t: agora, tipo: 'ficha', sistema: true, feitos: [],
+        texto: `Configuração preenchida pela ${via === 'coleta' ? 'coleta de diagnóstico' : 'consulta do PC'}${dados.computador ? ' (' + dados.computador + ')' : ''}`, por, registradoEm: agora });
+    }
+    e.itens[patr] = item;
+    await writeJsonAtomic(EQUIP_FILE, e);
+    return { item, direto };
+  });
+}
+
+// POST /api/equipamentos/:patr/consulta  {gerar:true} -> código e comando | {coleta: id} -> usa a coleta | DELETE descarta
+async function consultaEquipRoute(req, res, patr, por, ip) {
+  if (req.method === 'DELETE') {
+    req.resume();
+    const ok = await withLock('equipamentos', async () => { const e = await lerEquipamentos(); const it = e.itens[patr]; if (!it || !it.consulta) return false; delete it.consulta; await writeJsonAtomic(EQUIP_FILE, e); return true; });
+    return json(res, ok ? 200 : 404, ok ? { ok: true } : { erro: 'Nada para descartar.' });
+  }
+  if (req.method !== 'POST') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
+  let b; try { b = await readJsonBody(req, 4000); } catch { return json(res, 400, { erro: 'Dados inválidos.' }); }
+  if (b.gerar) {
+    limparConsultas();
+    for (const [c, v] of CONSULTAS) if (v.patr === patr) CONSULTAS.delete(c); // um código válido por equipamento
+    const codigo = novoCodigoConsulta(), expira = Date.now() + CONSULTA_MIN * 60000;
+    CONSULTAS.set(codigo, { patr, expira, por });
+    await audit({ acao: 'equip_consulta_gerada', patrimonio: patr, ip });
+    return json(res, 200, { codigo, expira: new Date(expira).toISOString(), minutos: CONSULTA_MIN });
+  }
+  if (b.coleta) {
+    const id = String(b.coleta);
+    if (!ID_RE.test(id)) return json(res, 400, { erro: 'Coleta inválida.' });
+    const buf = await fsp.readFile(path.join(DIR, id + '.zip')).catch(() => null);
+    if (!buf) return json(res, 404, { erro: 'Coleta não encontrada.' });
+    let dados;
+    try { dados = consultaPc.dadosDaColeta(zipler.lerZip(buf, { maxTotal: 300 * 1048576 })); } catch (x) { return json(res, 422, { erro: x.message }); }
+    const r = await aplicarConsulta(patr, dados, por, 'coleta');
+    await audit({ acao: 'equip_consulta_coleta', patrimonio: patr, coleta: id, ip, direto: r.direto });
+    return json(res, 200, { ...r.item, direto: r.direto });
+  }
+  return json(res, 400, { erro: 'Pedido inválido.' });
+}
+
+// rotas públicas do PC (protegidas pelo código de uso único)
+async function pcConsultaRoute(req, res, codigo, bat) {
+  limparConsultas();
+  const c = CONSULTAS.get(codigo);
+  const txtRes = (code, corpo, tipo = 'text/plain; charset=utf-8', extra = {}) => { res.writeHead(code, { ...SEC, 'Content-Type': tipo, 'Cache-Control': 'no-store', ...extra }); res.end(corpo); };
+  if (req.method === 'GET') {
+    req.resume();
+    if (!c) return txtRes(200, "Write-Host ''; Write-Host '  Codigo invalido ou vencido. Gere outro na ficha do equipamento (Consultar config do PC).' -ForegroundColor Red; Start-Sleep 10\r\n");
+    if (bat) {
+      // endereço como o navegador vê (proxy com subpasta): ?base=... vindo da ficha; senão o do pedido
+      const base = (new URL(req.url, 'http://x').searchParams.get('base') || '').trim();
+      const url = /^https?:\/\/[^\s'"`$;&|<>]+$/.test(base) ? base.replace(/\/?$/, '/') + 'pc/' + codigo : `${baseUrl(req)}/pc/${codigo}`;
+      return txtRes(200, consultaPc.batDe(url), 'application/x-bat', { 'Content-Disposition': `attachment; filename="consultar-pc-${c.patr.replace(/[^\w-]+/g, '_')}.bat"` });
+    }
+    return txtRes(200, consultaPc.scriptPs1());
+  }
+  if (req.method !== 'POST') { req.resume(); return txtRes(405, ''); }
+  if (!c) { req.resume(); await audit({ acao: 'equip_consulta_recusada', ip: ipOf(req), motivo: 'código inválido ou vencido' }); return json(res, 404, { erro: 'Codigo invalido ou vencido. Gere outro na ficha do equipamento.' }); }
+  let b; try { b = await readJsonBody(req, 256 * 1024); } catch { return json(res, 400, { erro: 'Dados invalidos.' }); }
+  CONSULTAS.delete(codigo); // uso único
+  const dados = consultaPc.limparDados(b);
+  const r = await quem.run({ login: c.por }, () => aplicarConsulta(c.patr, dados, c.por, 'consulta'));
+  await audit({ acao: 'equip_consulta_recebida', patrimonio: c.patr, computador: dados.computador, ip: ipOf(req), direto: r.direto, por: c.por });
+  return json(res, 200, { mensagem: `Pronto! Configuracao de ${dados.computador || 'este PC'} enviada para a ficha do patrimonio ${c.patr}.` + (r.direto ? '' : ' Revise e aplique na ficha.') });
 }
 
 // ------------------------------------------------------------------ QR -> app Android (quando instalado)
@@ -3570,6 +3670,8 @@ const server = http.createServer(async (req, res) => {
     }
   }
   try {
+    const pcq = p.match(/^\/pc\/([A-Z2-9]{10})(\.bat)?$/);
+    if (pcq) return await pcConsultaRoute(req, res, pcq[1], !!pcq[2]);
     if (p === '/app/manifesto.json' && req.method === 'GET') return json(res, 200, await manifestoApp());
     const tl = p.match(/^\/mapa\/ruas\/(\d{1,2})\/(\d{1,7})\/(\d{1,7})\.png$/);
     if (tl && req.method === 'GET') return await ruasMapa(req, res, +tl[1], +tl[2], +tl[3]);
@@ -3637,7 +3739,7 @@ const server = http.createServer(async (req, res) => {
     if (qd && req.method === 'GET') { req.resume(); return json(res, 200, { url: await linkSecretoEtq(qd[1]) || null }); }
     const en = p.match(/^\/api\/etiquetas-num(?:\/(lote)|\/(\d{1,6})(?:\/(servicos)(?:\/([0-9a-f]{10}))?)?)?$/);
     if (en) return await etiquetasNumRoute(req, res, url, en[2], en[1] || en[3], en[4]);
-    const eqf = p.match(/^\/api\/equipamentos(?:\/([^/]{1,120})(?:\/(foto|servicos)(?:\/([0-9a-f]{10}))?)?)?$/);
+    const eqf = p.match(/^\/api\/equipamentos(?:\/([^/]{1,120})(?:\/(foto|servicos|consulta)(?:\/([0-9a-f]{10}))?)?)?$/);
     if (eqf) return await equipamentosRoute(req, res, url, eqf[1], eqf[2], eqf[3]);
     const es = p.match(/^\/api\/estoque(?:\/([0-9a-f]{10}))?(?:\/(mov))?$/);
     if (es) return await estoqueRoute(req, res, url, es[1], es[2]);

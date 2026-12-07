@@ -203,17 +203,18 @@ function lerAtendimento(raiz) {
 }
 
 // formulário da ficha; patrFixo: editando (o patrimônio é a chave e não muda); atendimento: cadastro novo pergunta o que foi feito
-function fichaFormHtml(f = {}, { patrFixo = false, semPatr = '', cancelar = true, atendimento = !patrFixo } = {}) {
+function fichaFormHtml(f = {}, { patrFixo = false, semPatr = '', cancelar = true, atendimento = !patrFixo, destacar = [] } = {}) {
+  const mud = k => destacar.includes(k) ? ' eqf-mudou' : '';
   const v = k => esc(k === 'ip' && /^(dhcp|autom)/i.test(f.ip || '') ? '' : f[k] || ''), sel = (o, atual) => Object.entries(o).map(([k, t]) => `<option value="${k}" ${k === atual ? 'selected' : ''}>${t}</option>`).join('');
   const locais = ((typeof BUSCA !== 'undefined' && BUSCA.todos) || []).filter(x => x.tipo === 'local');
-  const campo = ([k, rot, op = {}]) => op.opts ? `<label>${rot} <select name="${k}">${sel(EQ_REDE, k === 'rede' ? redeDe(f) : f[k] || '')}</select></label>`
-    : `<label class="${op.pc ? 'eqf-pc' : ''}${op.area ? ' eqf-larga' : ''}" data-rot="${k}"><span>${k === 'ip' ? EQ_IP_ROT[redeDe(f)] : rot}</span> ${op.area ? `<textarea name="${k}" rows="2" maxlength="${op.max}" placeholder="${esc(op.ph || '')}">${v(k)}</textarea>`
+  const campo = ([k, rot, op = {}]) => op.opts ? `<label class="${mud(k).trim()}">${rot} <select name="${k}">${sel(EQ_REDE, k === 'rede' ? redeDe(f) : f[k] || '')}</select></label>`
+    : `<label class="${op.pc ? 'eqf-pc' : ''}${op.area ? ' eqf-larga' : ''}${mud(k)}" data-rot="${k}"><span>${k === 'ip' ? EQ_IP_ROT[redeDe(f)] : rot}</span> ${op.area ? `<textarea name="${k}" rows="2" maxlength="${op.max}" placeholder="${esc(op.ph || '')}">${v(k)}</textarea>`
     : `<input name="${k}" ${op.date ? 'type="date"' : `maxlength="${op.max}"`} value="${v(k)}" ${op.list ? `list="${op.list}"` : ''} autocomplete="off" placeholder="${esc(op.ph || '')}">`}</label>`;
-  const preenchido = g => g.campos.some(([k, , op = {}]) => op.lista ? itensLista(f, k).length : f[k]);
+  const preenchido = g => g.campos.some(([k, , op = {}]) => destacar.includes(k) || (op.lista ? itensLista(f, k).length : f[k]));
   const campoLista = ([k, rot, op = {}]) => {
     const L = EQ_LISTAS[k], its = itensLista(f, k);
     const lista = its.length ? its : L.inicial && !f.patrimonio ? [{}] : [];
-    return `<div class="eqf-larga eqf-lista${op.pc ? ' eqf-pc' : ''}" data-lista="${k}"><div class="eqf-lista-cab"><b>${rot}</b> <small class="muted" data-lista-tot></small></div>
+    return `<div class="eqf-larga eqf-lista${op.pc ? ' eqf-pc' : ''}${mud(k)}" data-lista="${k}"><div class="eqf-lista-cab"><b>${rot}</b> <small class="muted" data-lista-tot></small></div>
       <div class="eqf-itens">${lista.map(x => itemListaHtml(k, x)).join('')}</div>
       <button type="button" class="btn ghost small" data-lista-add>${IC('mais')}Adicionar ${L.item}</button></div>`;
   };
@@ -221,7 +222,7 @@ function fichaFormHtml(f = {}, { patrFixo = false, semPatr = '', cancelar = true
     <div class="eqf-grade">
       <label>Patrimônio ${patrFixo ? `<input name="patrimonio" value="${v('patrimonio')}" readonly>` : `<input name="patrimonio" value="${v('patrimonio')}" maxlength="40" autocomplete="off" placeholder="nº da plaqueta de patrimônio">`}</label>
       ${!patrFixo && semPatr ? `<label class="eqf-check"><input type="checkbox" name="semPatr"> Sem patrimônio (usar ${esc(semPatr)})</label>` : ''}
-      <label>Tipo <select name="tipo">${sel(EQ_TIPOS, f.tipo || 'desktop')}</select></label>
+      <label class="${mud('tipo').trim()}">Tipo <select name="tipo">${sel(EQ_TIPOS, f.tipo || 'desktop')}</select></label>
       <label>Situação <select name="situacao">${sel(EQ_SIT, f.situacao || 'uso')}</select></label>
     </div>
     ${EQ_GRUPOS.map(g => `<details class="eqf-sec ${g.pc ? 'eqf-pc' : ''}" ${g.aberto || preenchido(g) ? 'open' : ''}><summary>${g.t}</summary><div class="eqf-grade">${g.campos.map(c => (c[2] || {}).lista ? campoLista(c) : campo(c)).join('')}</div></details>`).join('')}
@@ -297,6 +298,7 @@ function ligarFichaForm(form, { semPatr = '', onCancelar } = {}) {
       const corpo = { tipo: campo('tipo').value, situacao: campo('situacao').value };
       for (const n of EQ_CHAVES) corpo[n] = campo(n).value.trim();
       form.querySelectorAll('.eqf-lista').forEach(box => { corpo[box.dataset.lista] = lerLista(box); });
+      if (form.dataset.consulta) corpo.consultaAplicada = true;
       if (!EQ_COMPUTADOR.includes(corpo.tipo)) for (const g of EQ_GRUPOS) for (const [k, , op = {}] of g.campos) if (g.pc || op.pc) corpo[k] = op.lista ? [] : '';
       const macRuim = (corpo.redes || []).find(r => r.mac && !/^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(r.mac));
       if (macRuim) return erro(`MAC inválido: ${macRuim.mac}. Use o formato AA:BB:CC:DD:EE:FF.`);
@@ -336,18 +338,97 @@ function ligarAmpliarFoto(raiz) {
   });
 }
 
-// bloco da ficha (resumo + editar); f: ficha já carregada (undefined = buscar)
-async function blocoFicha(box, patr, { ficha, aoSalvar } = {}) {
+// ---- consulta da configuração do PC (servidor: consulta-pc.js)
+// O que a consulta mudaria na ficha: [chave, rótulo]
+const EQ_ROT_CONSULTA = { tipo: 'Tipo', marca: 'Marca', modelo: 'Modelo', serie: 'Série', nomePc: 'Nome do PC', usuarioLogin: 'Usuário', processador: 'Processador',
+  memorias: 'Memória', discos: 'Armazenamento', videos: 'Vídeo', monitores: 'Monitores', redes: 'Placas de rede', rede: 'Tipo de IP', ip: 'IP', dominio: 'Domínio',
+  sistema: 'Sistema', licencaWin: 'Licença do Windows', office: 'Office', antivirus: 'Antivírus' };
+function difConsulta(f, sug) {
+  const lst = (k, v) => (v || []).map(x => itemListaTxt(k, x)).join(' | ');
+  return Object.keys(EQ_ROT_CONSULTA).filter(k => sug[k] != null && sug[k] !== '' &&
+    (EQ_LISTAS[k] ? lst(k, sug[k]) !== lst(k, itensLista(f, k)) : k === 'rede' ? sug.rede !== redeDe(f) : String(sug[k]) !== String(f[k] || '')));
+}
+const quandoBr = t => { const d = new Date(t); return isNaN(d) ? '' : d.toLocaleDateString('pt-BR') + ' ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); };
+function consultaAvisoHtml(f) {
+  const c = f.consulta; if (!c || !podeFicha()) return '';
+  const orig = c.via === 'coleta' ? 'coleta de diagnóstico' : 'consulta do PC';
+  if (c.aplicadaEm) return `<p class="eqf-consulta-ok muted"><small>${IC('check')}Configuração da ${orig}${c.computador ? ' (' + esc(c.computador) + ')' : ''} em ${quandoBr(c.em)} — aplicada</small></p>`;
+  const dif = difConsulta(f, c.sugestao || {});
+  return `<div class="eqf-consulta">${IC('monitor')}<div><b>Configuração recebida da ${orig}${c.computador ? ' (' + esc(c.computador) + ')' : ''}</b> <small class="muted">${quandoBr(c.em)}</small><br>
+    <span class="muted">${dif.length ? `Diferente da ficha: ${dif.map(k => EQ_ROT_CONSULTA[k]).join(', ')}.` : 'Igual ao que já está na ficha.'}</span></div>
+    <div class="eqf-consulta-acoes">${dif.length ? '<button type="button" class="btn small" data-consulta-aplicar>Aplicar na ficha…</button>' : ''}<button type="button" class="btn ghost small" data-consulta-descartar>${dif.length ? 'Descartar' : 'OK'}</button></div></div>`;
+}
+// ficha + sugestão da consulta (o formulário mostra marcado o que mudou)
+function fichaComConsulta(f) {
+  const sug = (f.consulta && f.consulta.sugestao) || {}, mud = difConsulta(f, sug), out = { ...f };
+  for (const k of mud) out[k] = sug[k];
+  return { ficha: out, mudou: mud };
+}
+// janela "Consultar config do PC": comando de uso único + coletas de diagnóstico já recebidas
+async function dialogoConsulta(patr, { coletas = [], aoReceber } = {}) {
+  let j;
+  try { j = await jsonApi('api/equipamentos/' + encodeURIComponent(patr) + '/consulta', 'POST', { gerar: true }); } catch (x) { return alert(x.message); }
+  const base = new URL((typeof srv !== 'undefined' && srv.base) || '', location.href.split('#')[0]).href.replace(/[^/]*$/, '');
+  const url = base + 'pc/' + j.codigo;
+  const cmd = `powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol=3072; $u='${url}'; irm $u | iex"`;
+  const diag = coletas.filter(c => c.tipo === 'diagnostico').sort((a, b) => String(b.recebidoEm).localeCompare(String(a.recebidoEm)));
+  const d = document.createElement('dialog'); d.className = 'dlg eqf-consulta-dlg';
+  d.innerHTML = `<h2>${IC('monitor')}Consultar config do PC</h2>
+    <p>No PC do patrimônio <b>${esc(patr)}</b>, aperte <kbd>Win</kbd>+<kbd>R</kbd>, cole o comando abaixo e dê <kbd>Enter</kbd>. Em poucos segundos a configuração (processador, memória, discos, vídeo, monitores, placas de rede, IP, Windows, Office, antivírus) chega aqui.</p>
+    <div class="eqf-cmd"><textarea readonly rows="3" spellcheck="false" aria-label="Comando">${esc(cmd)}</textarea><button type="button" class="btn" data-copiar>${IC('copiar')}Copiar</button></div>
+    <p class="muted"><small>Não instala nada e não precisa de administrador. O código vale <b>uma vez</b> por ${j.minutos} min. Sem como colar? <a href="${esc(url)}.bat?base=${encodeURIComponent(base)}" download>baixe o .bat</a> e abra no PC.
+    O servidor não acessa o PC: é o PC que envia.</small></p>
+    <p class="eqf-espera" data-status>${IC('relogio')}Aguardando o PC…</p>
+    ${diag.length ? `<div class="eqf-coletas"><b>Ou use uma coleta de diagnóstico já recebida:</b>${diag.slice(0, 3).map(c => `<button type="button" class="btn ghost small" data-coleta="${esc(c.id)}">${esc(c.computador || '')} · ${quandoBr(c.recebidoEm)}</button>`).join('')}</div>` : ''}
+    <div class="dlg-actions"><button type="button" class="btn ghost" data-fechar>Fechar</button></div>`;
+  document.body.appendChild(d);
+  let vivo = true;
+  const fim = nova => { vivo = false; d.close(); if (nova && aoReceber) aoReceber(nova); };
+  d.addEventListener('close', () => { vivo = false; d.remove(); });
+  d.querySelector('[data-fechar]').onclick = () => fim();
+  d.querySelector('[data-copiar]').onclick = async e => { const t = d.querySelector('textarea'); try { await navigator.clipboard.writeText(t.value); } catch { t.select(); document.execCommand && document.execCommand('copy'); } e.currentTarget.lastChild.textContent = 'Copiado'; };
+  d.querySelector('textarea').onfocus = e => e.target.select();
+  d.querySelectorAll('[data-coleta]').forEach(b => b.onclick = async () => {
+    b.disabled = true; d.querySelector('[data-status]').textContent = 'Lendo a coleta…';
+    try { fim(await jsonApi('api/equipamentos/' + encodeURIComponent(patr) + '/consulta', 'POST', { coleta: b.dataset.coleta })); }
+    catch (x) { b.disabled = false; d.querySelector('[data-status]').textContent = x.message; }
+  });
+  d.showModal();
+  // espera o PC enviar (a ficha ganha consulta.em mais nova)
+  const ini = Date.now() - 5000, limite = Date.parse(j.expira);
+  while (vivo && Date.now() < limite) {
+    await new Promise(r => setTimeout(r, 3000));
+    if (!vivo) return;
+    const f = await lerFicha(patr).catch(() => null);
+    if (f && f.consulta && Date.parse(f.consulta.em) >= ini) { d.querySelector('[data-status]').innerHTML = `${IC('check')}Recebido de ${esc(f.consulta.computador || 'PC')}!`; setTimeout(() => fim(f), 900); return; }
+  }
+  if (vivo) d.querySelector('[data-status]').textContent = 'O código venceu. Feche e gere outro.';
+}
+
+// bloco da ficha (resumo + editar); f: ficha já carregada (undefined = buscar); coletas: coletas do equipamento
+async function blocoFicha(box, patr, { ficha, aoSalvar, coletas = [] } = {}) {
   const f = ficha === undefined ? await lerFicha(patr) : ficha;
+  const btnConsulta = `<button type="button" class="btn ghost small" data-eq-consultar title="Puxa processador, memória, discos, rede, Windows... direto do PC">${IC('monitor')}Consultar config do PC</button>`;
   const mostrar = fc => {
-    if (!fc) box.innerHTML = podeFicha() ? `<div class="eqf-vazia"><span class="muted">Este equipamento ainda não tem ficha (tipo, modelo, série, local, hardware, software, foto).</span> <button type="button" class="btn small" data-eq-editar>${IC('mais')}Preencher ficha</button></div>` : '';
-    else { box.innerHTML = fichaResumoHtml(fc); mostrarFotoFicha(box); ligarAmpliarFoto(box); }
+    if (!fc) box.innerHTML = podeFicha() ? `<div class="eqf-vazia"><span class="muted">Este equipamento ainda não tem ficha (tipo, modelo, série, local, hardware, software, foto).</span> <button type="button" class="btn small" data-eq-editar>${IC('mais')}Preencher ficha</button>${btnConsulta}</div>` : '';
+    else {
+      box.innerHTML = consultaAvisoHtml(fc) + fichaResumoHtml(fc); mostrarFotoFicha(box); ligarAmpliarFoto(box);
+      const tit = box.querySelector('[data-eq-editar]'); if (tit && podeFicha()) tit.insertAdjacentHTML('beforebegin', btnConsulta);
+    }
     const ed = box.querySelector('[data-eq-editar]');
     if (ed) ed.onclick = () => editar(fc);
+    const cq = box.querySelector('[data-eq-consultar]');
+    if (cq) cq.onclick = () => dialogoConsulta(patr, { coletas, aoReceber: nova => { mostrar(nova); if (aoSalvar) aoSalvar(nova); } });
+    const ap = box.querySelector('[data-consulta-aplicar]');
+    if (ap) ap.onclick = () => editar(fc, true);
+    const ds = box.querySelector('[data-consulta-descartar]');
+    if (ds) ds.onclick = async () => { try { await jsonApi('api/equipamentos/' + encodeURIComponent(patr) + '/consulta', 'DELETE'); } catch { /* já não tinha */ } const { consulta, ...sem } = fc; mostrar(sem); };
   };
-  const editar = async fc => {
-    box.innerHTML = fichaFormHtml(fc || { patrimonio: patr }, { patrFixo: true, atendimento: !fc });
+  const editar = async (fc, daConsulta) => {
+    const { ficha: base, mudou } = daConsulta ? fichaComConsulta(fc) : { ficha: fc, mudou: [] };
+    box.innerHTML = fichaFormHtml(base || { patrimonio: patr }, { patrFixo: true, atendimento: !fc, destacar: mudou });
     const form = box.querySelector('form'); form.dataset.editando = fc ? '1' : '';
+    if (daConsulta) { form.dataset.consulta = '1'; form.insertAdjacentHTML('afterbegin', `<p class="eqf-consulta-nota">${IC('monitor')}Campos marcados vieram da consulta do PC (${mudou.map(k => EQ_ROT_CONSULTA[k]).join(', ')}). Revise e salve.</p>`); }
     form.scrollIntoView({ block: 'start', behavior: 'smooth' });
     const nova = await ligarFichaForm(form, { onCancelar: () => mostrar(fc) });
     mostrar(nova); if (aoSalvar) aoSalvar(nova);
