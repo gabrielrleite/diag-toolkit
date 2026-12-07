@@ -889,6 +889,26 @@ function chaveEquip(patr, comp) {
   const p = String(patr || '').trim();
   return p && !/^NAO /i.test(p) ? 'P:' + p : 'C:' + String(comp || '?').trim().toUpperCase();
 }
+// "Organizar por" da lista de equipamentos (lembrado no aparelho); sem o dado vai para o fim
+const EQ_ORDENS = { atividade: 'Última atividade', patrimonio: 'Patrimônio', tipo: 'Tipo / modelo', local: 'Local / setor', pc: 'Nome do PC', ip: 'IP', situacao: 'Situação', atendimento: 'Último atendimento' };
+const EQ_ORD = (() => { let o = {}; try { o = JSON.parse(localStorage.getItem('diagEqOrdem') || '{}'); } catch { /* sem armazenamento */ } return { ordem: EQ_ORDENS[o.ordem] ? o.ordem : 'atividade', inv: !!o.inv }; })();
+function ordenarEquips(lista) {
+  const ipk = ip => /^\d+\.\d+\.\d+\.\d+$/.test(ip || '') ? ip.split('.').map(n => n.padStart(3, '0')).join('.') : null;
+  const val = {
+    atividade: o => o.ultima || null, patrimonio: o => o.patrimonio || null, pc: o => [...o.computadores][0] || null,
+    tipo: o => o.ficha ? tituloFicha(o.ficha).toLowerCase() : null, local: o => o.ficha ? [o.ficha.localNome, o.ficha.setor].filter(Boolean).join(' ').toLowerCase() || null : null,
+    ip: o => o.ficha ? ipk(o.ficha.ip) : null, situacao: o => o.ficha ? Object.keys(EQ_SIT).indexOf(o.ficha.situacao) : null,
+    atendimento: o => o.ficha && o.ficha.ultimoServico ? o.ficha.ultimoServico.t : null,
+  }[EQ_ORD.ordem];
+  const recentes = EQ_ORD.ordem === 'atividade' || EQ_ORD.ordem === 'atendimento'; // mais recente primeiro
+  return [...lista].sort((a, b) => {
+    const x = val(a), y = val(b);
+    if (x == null || y == null) return x == null && y == null ? 0 : x == null ? 1 : -1;
+    let c = typeof x === 'number' ? x - y : String(x).localeCompare(String(y), 'pt-BR', { numeric: true });
+    if (recentes) c = -c; if (EQ_ORD.inv) c = -c;
+    return c;
+  });
+}
 async function renderEquip(sel) {
   const el = $('#mod-equip');
   el.innerHTML = '<div class="panel">Carregando...</div>';
@@ -943,7 +963,9 @@ async function renderEquip(sel) {
     return;
   }
   el.innerHTML = `<div class="panel"><div class="head-row"><h2>Todos os equipamentos</h2>
-      <div class="filters" style="margin:0"><input type="search" id="eqQ" placeholder="patrimônio, PC, modelo, série, local">${podeFicha() ? `<button class="btn" id="eqNovoCad">${IC('mais')}Cadastrar equipamento</button>` : ''}</div></div>
+      <div class="filters" style="margin:0"><input type="search" id="eqQ" placeholder="patrimônio, PC, modelo, série, local">
+        <label>Organizar por <select id="eqOrdem">${Object.entries(EQ_ORDENS).map(([v, t]) => `<option value="${v}" ${EQ_ORD.ordem === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <button type="button" class="btn ghost small" id="eqInv" title="Inverter a ordem">${EQ_ORD.inv ? '↑ invertida' : '↓ normal'}</button>${podeFicha() ? `<button class="btn" id="eqNovoCad">${IC('mais')}Cadastrar equipamento</button>` : ''}</div></div>
       <p class="muted">Equipamentos com ficha, coleta, laudo ou etiqueta. Para cadastrar sem rodar script: escaneie uma etiqueta numerada com o celular e preencha a ficha, ou use <i>Cadastrar equipamento</i>.</p>
       <div id="eqCad" hidden></div><div id="eqTable"></div></div>`;
   if ($('#eqNovoCad')) $('#eqNovoCad').onclick = async () => {
@@ -956,7 +978,7 @@ async function renderEquip(sel) {
   const draw = q => {
     q = (q || '').trim().toLowerCase();
     const textoEq = o => { const f = o.ficha || {}; return semAcento([o.patrimonio, ...o.computadores, f.marca, f.modelo, f.serie, f.localNome, f.setor, f.responsavel, EQ_TIPOS[f.tipo], ...o.etiquetas.map(t => String(t.n).padStart(6, '0'))].join(' ')); };
-    const rows = equips.filter(o => !q || textoEq(o).includes(semAcento(q)));
+    const rows = ordenarEquips(equips.filter(o => !q || textoEq(o).includes(semAcento(q))));
     $('#eqTable').innerHTML = !equips.length ? vazioHtml('monitor', 'Nenhum equipamento ainda', 'Cadastre pelo botão acima ou escaneando uma etiqueta numerada; coletas e laudos também aparecem aqui.') : `<div class="tablewrap"><table class="clickable"><thead><tr><th class="nosort">Patrimônio</th><th class="nosort">Equipamento</th><th class="nosort">Local</th><th class="nosort">Computador</th><th class="nosort">Coletas</th><th class="nosort">Laudos</th><th class="nosort">Último laudo</th><th class="nosort">Última atividade</th></tr></thead><tbody>
       ${rows.map(o => { const ul = o.laudos.slice().sort((a, b) => String(b.criadoEm).localeCompare(String(a.criadoEm)))[0];
         const f = o.ficha;
@@ -969,6 +991,9 @@ async function renderEquip(sel) {
     $('#eqTable').querySelectorAll('[data-eq]').forEach(tr => tr.addEventListener('click', () => { location.hash = 'equip/' + encodeURIComponent(tr.dataset.eq); }));
   };
   $('#eqQ').addEventListener('input', e => draw(e.target.value));
+  const guardar = () => { try { localStorage.setItem('diagEqOrdem', JSON.stringify(EQ_ORD)); } catch { /* sem armazenamento */ } };
+  $('#eqOrdem').addEventListener('change', e => { EQ_ORD.ordem = e.target.value; guardar(); draw($('#eqQ').value); });
+  $('#eqInv').addEventListener('click', e => { EQ_ORD.inv = !EQ_ORD.inv; e.currentTarget.textContent = EQ_ORD.inv ? '↑ invertida' : '↓ normal'; guardar(); draw($('#eqQ').value); });
   draw('');
 }
 

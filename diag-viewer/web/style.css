@@ -1521,3 +1521,6 @@ dialog.leitor.leu .leitor-mira { box-shadow: 0 0 0 100vmax rgba(0,0,0,.6), inset
 .etqn-sec-form { display: flex; gap: 8px; flex-wrap: wrap; }
 .etqn-sec-form input { flex: 1 1 260px; min-width: 0; }
 .etqn-secreto a { overflow-wrap: anywhere; }
+.imp-ordem { margin: 4px 0 10px; }
+.imp-ordem input[type=search] { flex: 1 1 220px; min-width: 0; max-width: 340px; }
+.imp-ordem label, #mod-equip .filters label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); font-weight: 600; }
