@@ -518,7 +518,7 @@ async function renderImpressoras(arg = '') {
         <button type="button" class="btn ghost small" id="impInv" aria-pressed="${IMP_ORD.inv}" title="Inverter a ordem">${IMP_ORD.inv ? '↑ invertida' : '↓ normal'}</button>
         <span class="muted" id="impConta"></span></div>
       ${legendaStatus()}
-      <div class="tablewrap"><table class="clickable" id="impTabela"><thead><tr><th class="nosort">Impressora</th><th class="nosort">Situação</th><th class="nosort">Tinta / toner / caixa</th><th class="nosort">Últimas 24 h</th><th class="nosort">24 h</th><th class="nosort">7 dias</th><th class="nosort">Quedas (7 d)</th><th class="nosort"></th></tr></thead><tbody id="impCorpo"></tbody></table></div>`}
+      <div class="tablewrap"><table class="clickable" id="impTabela" data-sem-ordem><thead><tr><th class="nosort">Impressora</th><th class="nosort">Situação</th><th class="nosort">Tinta / toner / caixa</th><th class="nosort">Últimas 24 h</th><th class="nosort">24 h</th><th class="nosort">7 dias</th><th class="nosort">Quedas (7 d)</th><th class="nosort"></th></tr></thead><tbody id="impCorpo"></tbody></table></div>`}
     </div>
     <div class="panel" data-recolher="imp-alertas">
       <div class="head-row"><h2>${TX('impressoras.alertas')}</h2><div class="filters" style="margin:0">
