@@ -1953,6 +1953,8 @@ async function rodadaMonitor({ forcar = false } = {}) {
   monitorRodando = (async () => {
     if (limparPausasVencidas()) await salvarMonitor();
     if (monitor.pausa.geral && !forcar) return; // monitoramento pausado
+    // Só impressoras (cadastro de SELBs). IP de PC/equipamento (fichas) NUNCA é pingado nem consultado:
+    // é só informação da ficha — muitos são DHCP e PC desligado não é queda.
     const cads = (await lerSelbsCad()).selbs.filter(c => ipOk(c.ip));
     // IP é verificado se ao menos um SELB dele não estiver pausado
     const porIp = new Map();
