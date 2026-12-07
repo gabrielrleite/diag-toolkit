@@ -18,13 +18,19 @@ const EQ_GRUPOS = [
   { id: 'hw', t: 'Hardware', campos: [['processador', 'Processador', { ph: 'ex.: i5-10400', max: 80, pc: 1 }], ['memoria', 'Memória', { ph: 'ex.: 8 GB DDR4', max: 40, pc: 1 }],
     ['armazenamento', 'Armazenamento', { ph: 'ex.: SSD 256 GB', max: 60, pc: 1 }], ['video', 'Placa de vídeo', { ph: 'integrada ou modelo', max: 80, pc: 1 }],
     ['monitor', 'Monitor', { ph: 'modelo ou patrimônio do monitor', max: 120, pc: 1 }], ['perifericos', 'Periféricos / acessórios', { ph: 'teclado, mouse, webcam, carregador...', max: 200 }]] },
-  { id: 'rede', t: 'Rede', campos: [['ip', 'IP', { ph: 'ex.: 192.168.0.25 ou DHCP', max: 45 }], ['mac', 'MAC', { ph: 'AA:BB:CC:DD:EE:FF', max: 20 }],
+  { id: 'rede', t: 'Rede', campos: [['rede', 'Tipo de IP', { opts: 'EQ_REDE' }], ['ip', 'IP', { ph: 'ex.: 192.168.59.25', max: 45 }], ['mac', 'MAC', { ph: 'AA:BB:CC:DD:EE:FF', max: 20 }],
     ['ponto', 'Ponto de rede / porta do switch', { max: 40 }], ['dominio', 'Domínio / grupo de trabalho', { max: 60, pc: 1 }]] },
   { id: 'sw', t: 'Software', pc: 1, campos: [['sistema', 'Sistema', { list: 'eqfSistemas', ph: 'ex.: Windows 11 Pro', max: 60 }], ['licencaWin', 'Licença do Windows', { list: 'eqfLicencas', max: 60 }],
     ['office', 'Office', { list: 'eqfOffice', max: 60 }], ['antivirus', 'Antivírus', { max: 60 }], ['programas', 'Outros programas', { area: 1, ph: 'sistemas da escola, leitores, navegadores...', max: 500 }]] },
   { id: 'aq', t: 'Aquisição e garantia', campos: [['aquisicao', 'Data de aquisição', { date: 1 }], ['fornecedor', 'Fornecedor', { max: 120 }], ['notaFiscal', 'Nota fiscal', { max: 40 }],
     ['garantia', 'Garantia até', { date: 1 }]] },
 ];
+// PC nem sempre tem IP fixo (impressora tem): '' não informado, fixo, ou automático (DHCP), que muda sozinho
+const EQ_REDE = { '': 'Não informado', fixo: 'Fixo', dhcp: 'Automático (DHCP)' };
+const EQ_IP_ROT = { '': 'IP', fixo: 'IP fixo', dhcp: 'Último IP visto (muda sozinho)' };
+const ehIpv4 = s => /^\d{1,3}(\.\d{1,3}){3}$/.test(String(s || '').trim());
+// fichas antigas sem o tipo: deduz pelo que foi escrito no campo IP
+const redeDe = f => f.rede || (/^(dhcp|autom)/i.test(f.ip || '') ? 'dhcp' : '');
 const EQ_CHAVES = EQ_GRUPOS.flatMap(g => g.campos.map(c => c[0])).concat('obs');
 
 // ---- atendimentos
@@ -71,12 +77,13 @@ function fichaResumoHtml(f, { editar = true } = {}) {
   const pc = EQ_COMPUTADOR.includes(f.tipo);
   const val = (k, op = {}) => {
     const v = f[k]; if (!v) return '';
+    if (k === 'rede') return `<span class="badge ${v === 'fixo' ? 'ok' : ''}">${EQ_REDE[v] || esc(v)}</span>`;
     if (op.date) { const venc = k === 'garantia' && v < eqHoje(); return esc(dataBr(v)) + (k === 'garantia' ? ` <span class="badge ${venc ? 'err' : 'ok'}">${venc ? 'vencida' : 'em garantia'}</span>` : ''); }
     return esc(v);
   };
   const grupos = EQ_GRUPOS.map(g => {
     const itens = (g.id === 'ident' ? [['patrimonio', 'Patrimônio']] : []).concat(g.campos).filter(([k, , op = {}]) => f[k] && (pc || !op.pc || f[k]))
-      .map(([k, rot, op = {}]) => `<div><dt>${rot}</dt><dd>${val(k, op)}</dd></div>`).join('');
+      .map(([k, rot, op = {}]) => `<div><dt>${k === 'ip' ? EQ_IP_ROT[redeDe(f)] : rot}</dt><dd>${val(k, op)}</dd></div>`).join('');
     return itens ? `<div class="eqf-grupo"><h4>${g.t}</h4><dl>${itens}</dl></div>` : '';
   }).join('');
   return `<div class="eqf-resumo">
@@ -129,9 +136,10 @@ function lerAtendimento(raiz) {
 
 // formulário da ficha; patrFixo: editando (o patrimônio é a chave e não muda); atendimento: cadastro novo pergunta o que foi feito
 function fichaFormHtml(f = {}, { patrFixo = false, semPatr = '', cancelar = true, atendimento = !patrFixo } = {}) {
-  const v = k => esc(f[k] || ''), sel = (o, atual) => Object.entries(o).map(([k, t]) => `<option value="${k}" ${k === atual ? 'selected' : ''}>${t}</option>`).join('');
+  const v = k => esc(k === 'ip' && /^(dhcp|autom)/i.test(f.ip || '') ? '' : f[k] || ''), sel = (o, atual) => Object.entries(o).map(([k, t]) => `<option value="${k}" ${k === atual ? 'selected' : ''}>${t}</option>`).join('');
   const locais = ((typeof BUSCA !== 'undefined' && BUSCA.todos) || []).filter(x => x.tipo === 'local');
-  const campo = ([k, rot, op = {}]) => `<label class="${op.pc ? 'eqf-pc' : ''}${op.area ? ' eqf-larga' : ''}">${rot} ${op.area ? `<textarea name="${k}" rows="2" maxlength="${op.max}" placeholder="${esc(op.ph || '')}">${v(k)}</textarea>`
+  const campo = ([k, rot, op = {}]) => op.opts ? `<label>${rot} <select name="${k}">${sel(EQ_REDE, k === 'rede' ? redeDe(f) : f[k] || '')}</select></label>`
+    : `<label class="${op.pc ? 'eqf-pc' : ''}${op.area ? ' eqf-larga' : ''}" data-rot="${k}"><span>${k === 'ip' ? EQ_IP_ROT[redeDe(f)] : rot}</span> ${op.area ? `<textarea name="${k}" rows="2" maxlength="${op.max}" placeholder="${esc(op.ph || '')}">${v(k)}</textarea>`
     : `<input name="${k}" ${op.date ? 'type="date"' : `maxlength="${op.max}"`} value="${v(k)}" ${op.list ? `list="${op.list}"` : ''} autocomplete="off" placeholder="${esc(op.ph || '')}">`}</label>`;
   const preenchido = g => g.campos.some(([k]) => f[k]);
   return `<form class="eqf-form" novalidate>
@@ -171,6 +179,9 @@ function ligarFichaForm(form, { semPatr = '', onCancelar } = {}) {
   const campo = n => form.elements[n];
   const tipoPc = () => { const pc = EQ_COMPUTADOR.includes(campo('tipo').value); form.querySelectorAll('.eqf-pc').forEach(x => { x.hidden = !pc; }); };
   campo('tipo').addEventListener('change', tipoPc); tipoPc();
+  // tipo de IP: muda o rótulo do campo e só cobra formato quando é fixo
+  const rotIp = () => { const s = form.querySelector('[data-rot="ip"] > span'); if (s) s.textContent = EQ_IP_ROT[campo('rede').value]; campo('ip').placeholder = campo('rede').value === 'dhcp' ? 'opcional — ex.: 192.168.59.130' : 'ex.: 192.168.59.25'; };
+  campo('rede').addEventListener('change', rotIp); rotIp();
   if (campo('semPatr')) campo('semPatr').addEventListener('change', e => { campo('patrimonio').disabled = e.target.checked; campo('patrimonio').value = e.target.checked ? semPatr : ''; });
   const atd = form.querySelector('.eqf-atd'); if (atd) ligarAtendimento(atd);
   const cancelar = form.querySelector('[data-eqf-cancelar]');
@@ -184,6 +195,8 @@ function ligarFichaForm(form, { semPatr = '', onCancelar } = {}) {
       const corpo = { tipo: campo('tipo').value, situacao: campo('situacao').value };
       for (const n of EQ_CHAVES) corpo[n] = campo(n).value.trim();
       if (!EQ_COMPUTADOR.includes(corpo.tipo)) for (const g of EQ_GRUPOS) for (const [k, , op = {}] of g.campos) if (g.pc || op.pc) corpo[k] = '';
+      if (corpo.rede === 'fixo' && !ehIpv4(corpo.ip)) return erro('IP fixo: informe o endereço (ex.: 192.168.59.25) ou escolha "Automático (DHCP)".');
+      if (corpo.ip && !ehIpv4(corpo.ip)) return erro('IP inválido. Use o formato 192.168.x.x ou deixe em branco.');
       const L = ((typeof BUSCA !== 'undefined' && BUSCA.todos) || []).find(x => x.tipo === 'local' && semAcento(x.titulo) === semAcento(corpo.localNome));
       corpo.local = L ? L.id : '';
       if (atd) { corpo.atendimento = lerAtendimento(atd); if (corpo.atendimento.tipo !== 'cadastro' && !corpo.atendimento.texto && !corpo.atendimento.feitos.length && !corpo.atendimento.pecas) return erro('Diga o que foi feito: marque os serviços ou escreva a descrição (ou escolha "Apenas cadastro").'); }

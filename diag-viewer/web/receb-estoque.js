@@ -122,7 +122,7 @@ async function renderEstoque() {
           <td>${u && u.selbs.size ? `<button class="linklike" data-uso="${esc(it.codigo)}">${u.selbs.size} impressora${u.selbs.size > 1 ? 's' : ''}</button><br><small class="muted">${esc([...u.modelos].slice(0, 3).join(', '))}</small>` : '<span class="muted">—</span>'}
             ${pr.length ? `<br><span class="badge ${it.qtd >= pr.length ? 'warn' : 'bad'}" title="${esc(pr.join(', '))}">${pr.length} precisando agora</span>` : ''}</td>
           <td>${esc(it.guardado || '—')}</td>
-          <td class="t"><span class="es-qtd"><button type="button" data-q="-1" aria-label="Saída de 1" title="Saída de 1">−</button><b class="es-num ${st}">${it.qtd}</b><button type="button" data-q="1" aria-label="Entrada de 1" title="Entrada de 1">+</button></span></td>
+          <td class="t" data-v="${it.qtd}"><span class="es-qtd"><button type="button" data-q="-1" aria-label="Saída de 1" title="Saída de 1">−</button><b class="es-num ${st}">${it.qtd}</b><button type="button" data-q="1" aria-label="Entrada de 1" title="Entrada de 1">+</button></span></td>
           <td class="t">${it.minimo || '—'}</td>
           <td class="acoes"><button class="btn ghost small" data-mov="${esc(it.id)}">Movimentar…</button>
             <details class="menu-acoes"><summary class="btn ghost small" title="Mais ações">⋯</summary><div>

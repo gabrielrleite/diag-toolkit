@@ -598,7 +598,7 @@ function drawTable() {
     });
   }
   $('#tbCount').textContent = `${rows.length} linhas`;
-  $('#tbTable').innerHTML = `<table><thead><tr>${def.cols.map(([k, l]) => `<th data-k="${k}">${esc(l)}${tb.sort === k ? (tb.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead>
+  $('#tbTable').innerHTML = `<table data-sem-ordem><thead><tr>${def.cols.map(([k, l]) => `<th data-k="${k}">${esc(l)}${tb.sort === k ? (tb.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead>
     <tbody>${rows.slice(0, 5000).map(r => `<tr class="${tb.name === 'dispositivos' && !r.presente ? 'inwin' : ''}">${def.cols.map(([k, , f, cls]) => `<td class="${cls || ''}">${f ? f(r[k]) : esc(r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   $('#tbTable').querySelectorAll('th[data-k]').forEach(th => th.addEventListener('click', () => {
     if (tb.sort === th.dataset.k) tb.dir = -tb.dir; else { tb.sort = th.dataset.k; tb.dir = 1; }
