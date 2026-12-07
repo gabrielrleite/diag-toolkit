@@ -1514,7 +1514,8 @@ async function equipamentosRoute(req, res, url, patr, acao, sid) {
 }
 
 // ------------------------------------------------------------------ consulta da configuração do PC (consulta-pc.js)
-// Código de uso único (30 min) gerado na ficha; o PC baixa o script em /pc/CODIGO e envia a configuração de volta.
+// Código de uso único (30 min) gerado na ficha; o PC roda o consultar-pc.bat (zip em /pc/CODIGO.zip, já com o código,
+// ou o do pacote de diagnóstico, digitando o código) e envia a configuração (POST /pc/CODIGO).
 // Ficha sem hardware preenchido recebe a configuração direto; ficha já preenchida guarda para "Aplicar na ficha".
 const consultaPc = require('./consulta-pc');
 const CONSULTAS = new Map(); // codigo -> { patr, expira, por }
@@ -1586,20 +1587,19 @@ async function consultaEquipRoute(req, res, patr, por, ip) {
 }
 
 // rotas públicas do PC (protegidas pelo código de uso único)
-async function pcConsultaRoute(req, res, codigo, bat) {
+async function pcConsultaRoute(req, res, codigo, zip) {
   limparConsultas();
   const c = CONSULTAS.get(codigo);
   const txtRes = (code, corpo, tipo = 'text/plain; charset=utf-8', extra = {}) => { res.writeHead(code, { ...SEC, 'Content-Type': tipo, 'Cache-Control': 'no-store', ...extra }); res.end(corpo); };
   if (req.method === 'GET') {
     req.resume();
-    if (!c) return txtRes(200, "Write-Host ''; Write-Host '  Codigo invalido ou vencido. Gere outro na ficha do equipamento (Consultar config do PC).' -ForegroundColor Red; Start-Sleep 10\r\n");
-    if (bat) {
-      // endereço como o navegador vê (proxy com subpasta): ?base=... vindo da ficha; senão o do pedido
-      const base = (new URL(req.url, 'http://x').searchParams.get('base') || '').trim();
-      const url = /^https?:\/\/[^\s'"`$;&|<>]+$/.test(base) ? base.replace(/\/?$/, '/') + 'pc/' + codigo : `${baseUrl(req)}/pc/${codigo}`;
-      return txtRes(200, consultaPc.batDe(url), 'application/x-bat', { 'Content-Disposition': `attachment; filename="consultar-pc-${c.patr.replace(/[^\w-]+/g, '_')}.bat"` });
-    }
-    return txtRes(200, consultaPc.scriptPs1());
+    if (!zip) return txtRes(404, 'Use o consultar-pc.bat (ficha do equipamento > Consultar config do PC).');
+    if (!c) return txtRes(404, 'Código inválido ou vencido. Gere outro na ficha do equipamento (Consultar config do PC).');
+    // endereço como o navegador vê (proxy com subpasta): ?base=... vindo da ficha; senão o do pedido
+    const base = (new URL(req.url, 'http://x').searchParams.get('base') || '').trim();
+    const servidor = /^https?:\/\/[^\s'"`$;&|<>%^]+$/.test(base) ? base.replace(/\/+$/, '') : baseUrl(req);
+    const z = criarZip(consultaPc.arquivosConsulta(servidor, codigo));
+    return txtRes(200, z, 'application/zip', { 'Content-Length': z.length, 'Content-Disposition': `attachment; filename="consultar-pc-${c.patr.replace(/[^\w-]+/g, '_')}.zip"` });
   }
   if (req.method !== 'POST') { req.resume(); return txtRes(405, ''); }
   if (!c) { req.resume(); await audit({ acao: 'equip_consulta_recusada', ip: ipOf(req), motivo: 'código inválido ou vencido' }); return json(res, 404, { erro: 'Codigo invalido ou vencido. Gere outro na ficha do equipamento.' }); }
@@ -3304,7 +3304,7 @@ async function pacoteColeta(req, res, url) {
     const diag = url.searchParams.get('tipo') === 'diagnostico';
     const cfg = `SERVIDOR=${baseUrl(req)}\r\nTOKEN=${UPLOAD_TOKEN}\r\n`;
     const arquivos = [];
-    const lista = diag ? [['diagnostico.bat'], ['diagnostico.ps1'], ['baixar-sensores.ps1'], ['LEIA-ME-diagnostico.txt', 'LEIA-ME.txt']]
+    const lista = diag ? [['diagnostico.bat'], ['diagnostico.ps1'], ['baixar-sensores.ps1'], ['consultar-pc.bat'], ['consultar-pc.ps1'], ['LEIA-ME-diagnostico.txt', 'LEIA-ME.txt']]
                        : [['diag-hardware.bat'], ['diag-hardware.ps1'], ['LEIA-ME.txt']];
     for (const [n, nomeZip] of lista) {
       const f = path.join(SCRIPTS_DIR, n);
@@ -3670,7 +3670,7 @@ const server = http.createServer(async (req, res) => {
     }
   }
   try {
-    const pcq = p.match(/^\/pc\/([A-Z2-9]{10})(\.bat)?$/);
+    const pcq = p.match(/^\/pc\/([A-Z2-9]{10})(\.zip)?$/);
     if (pcq) return await pcConsultaRoute(req, res, pcq[1], !!pcq[2]);
     if (p === '/app/manifesto.json' && req.method === 'GET') return json(res, 200, await manifestoApp());
     const tl = p.match(/^\/mapa\/ruas\/(\d{1,2})\/(\d{1,7})\/(\d{1,7})\.png$/);

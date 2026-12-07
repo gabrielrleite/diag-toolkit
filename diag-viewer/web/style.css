@@ -1567,11 +1567,12 @@ dialog.leitor.leu .leitor-mira { box-shadow: 0 0 0 100vmax rgba(0,0,0,.6), inset
 .eqf-tit [data-eq-consultar] { margin-left: auto; }
 .eqf-tit [data-eq-consultar] + [data-eq-editar] { margin-left: 0; }
 .eqf-consulta-dlg h2 { display: flex; align-items: center; gap: 8px; margin-top: 0; }
-.eqf-cmd { display: flex; gap: 8px; align-items: stretch; }
-.eqf-cmd textarea { flex: 1; min-width: 0; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; resize: none; }
+.eqf-passos { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; }
+.eqf-passos li::marker { font-weight: 700; color: var(--muted); }
+.eqf-codigo { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.eqf-codigo .mono { font-size: 26px; font-weight: 700; letter-spacing: .12em; padding: 6px 14px; border: 1px dashed var(--line-2); border-radius: 10px; background: var(--panel-2); user-select: all; }
 .eqf-espera { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .eqf-coletas { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding-top: 8px; border-top: 1px solid var(--line); }
 .eqf-coletas b { flex: 1 1 100%; font-weight: 600; }
 kbd { font-family: inherit; font-size: .85em; padding: 1px 5px; border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 4px; background: var(--panel-2); }
-@media (max-width: 600px) { .eqf-cmd { flex-direction: column; } }
 .eqf-consulta-ok small { display: inline-flex; align-items: center; gap: 6px; }
