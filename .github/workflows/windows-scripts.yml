@@ -1,0 +1,61 @@
+name: Scripts do Windows
+
+# Confere, num Windows de verdade, os scripts PowerShell (diagnóstico, remoção e a consulta da config do PC)
+# e faz a consulta da config do PC de ponta a ponta no Windows PowerShell 5.1 (o mesmo dos PCs).
+on:
+  pull_request:
+    paths:
+      - 'diag-viewer/consulta-pc.js'
+      - 'diag-viewer/server.js'
+      - 'diag-scripts/**'
+      - 'diag-viewer/web/coleta/**'
+      - '.github/workflows/windows-scripts.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Sintaxe dos scripts PowerShell
+        shell: powershell
+        run: |
+          node -e "process.stdout.write(require('./diag-viewer/consulta-pc').scriptPs1())" | Set-Content -Encoding ASCII "$env:TEMP\consulta-pc.ps1"
+          $arqs = @(Get-ChildItem diag-scripts, diag-viewer\web\coleta -Filter *.ps1 -Recurse) + @(Get-Item "$env:TEMP\consulta-pc.ps1")
+          $falhou = $false
+          foreach ($a in $arqs) {
+            $erros = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($a.FullName, [ref]$null, [ref]$erros)
+            if ($erros) { $falhou = $true; foreach ($e in $erros) { Write-Host "::error file=$($a.Name),line=$($e.Extent.StartLineNumber)::$($e.Message)" } }
+            else { Write-Host "ok  $($a.Name)" }
+          }
+          if ($falhou) { exit 1 }
+
+      - name: Consulta da config do PC de ponta a ponta (PowerShell 5.1)
+        shell: powershell
+        run: |
+          $env:DATA_DIR = "$env:TEMP\dados-ci"; $env:PORT = '8799'; $env:READ_TOKEN = 'token-ci'
+          $srv = Start-Process node -ArgumentList 'diag-viewer/server.js' -PassThru -NoNewWindow -RedirectStandardOutput "$env:TEMP\srv.log" -RedirectStandardError "$env:TEMP\srv.err"
+          $h = @{ 'X-Token' = 'token-ci' }
+          foreach ($i in 1..20) { try { Invoke-RestMethod http://127.0.0.1:8799/api/info | Out-Null; break } catch { Start-Sleep 1 } }
+          $c = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8799/api/equipamentos/CI-1/consulta -Headers $h -ContentType 'application/json' -Body '{"gerar":true}'
+          $u = "http://127.0.0.1:8799/pc/$($c.codigo)"
+          # o mesmo comando que a ficha mostra (Win+R)
+          powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol=3072; `$u='$u'; irm `$u | iex"
+          $f = Invoke-RestMethod -Uri http://127.0.0.1:8799/api/equipamentos/CI-1 -Headers $h
+          $f | Select-Object tipo, marca, modelo, serie, nomePc, processador, memoria, armazenamento, video, monitor, mac, rede, ip, dominio, sistema, licencaWin, office, antivirus | Format-List | Out-String | Write-Host
+          # uso único: o mesmo código não serve de novo
+          $de2 = $null; try { Invoke-RestMethod -Method Post -Uri $u -ContentType 'application/json' -Body '{}' | Out-Null } catch { $de2 = $_.Exception.Response.StatusCode.value__ }
+          Stop-Process $srv.Id -Force
+          Get-Content "$env:TEMP\srv.err" -ErrorAction SilentlyContinue | Write-Host
+          if (-not $f.consulta -or -not $f.nomePc -or -not $f.processador -or -not $f.memoria -or -not $f.armazenamento) { Write-Host '::error::a consulta nao preencheu a ficha'; exit 1 }
+          if ($de2 -ne 404) { Write-Host "::error::o codigo deveria valer uma vez so (status $de2)"; exit 1 }
+          Write-Host 'Consulta ok.'

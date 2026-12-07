@@ -1542,3 +1542,36 @@ dialog.leitor.leu .leitor-mira { box-shadow: 0 0 0 100vmax rgba(0,0,0,.6), inset
 .imp-faixa[hidden] { display: none; }
 .imp-faixa input { width: 96px; font-family: ui-monospace, Consolas, monospace; }
 .imp-faixa input.invalido { border-color: var(--bad, #dc2626); }
+/* ficha: componentes em lista (vários SSDs, pentes, monitores, placas de rede) */
+.eqf-lista { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.eqf-lista-cab { display: flex; align-items: baseline; gap: 8px; }
+.eqf-lista > [data-lista-add] { align-self: flex-start; }
+.eqf-itens { display: flex; flex-direction: column; gap: 8px; }
+.eqf-itens:empty { display: none; }
+.eqf-item { display: flex; gap: 8px; align-items: flex-start; padding: 8px; border: 1px dashed var(--line-2); border-radius: 8px; }
+.eqf-item > .eqf-grade { flex: 1; min-width: 0; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.eqf-item .eqf-tirar { flex: none; margin-top: 18px; }
+.eqf-dados .eqf-dl-lista { grid-column: span 2; }
+.eqf-dados .eqf-dl-lista dd { display: flex; flex-direction: column; gap: 2px; }
+.eqf-dados .eqf-dl-lista dd span::before { content: '• '; color: var(--muted); }
+@media (max-width: 600px) { .eqf-dados .eqf-dl-lista { grid-column: 1 / -1; } .eqf-item { padding: 6px; } .eqf-item > .eqf-grade { grid-template-columns: 1fr 1fr; gap: 8px; } .eqf-item .eqf-tirar { margin-top: 0; } }
+/* ficha: consulta da configuração do PC */
+.eqf-consulta { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; padding: 10px 12px; margin-bottom: 10px; border: 1px solid var(--accent); border-radius: 10px; background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
+.eqf-consulta > div:first-of-type { flex: 1 1 260px; min-width: 0; }
+.eqf-consulta-acoes { display: flex; gap: 8px; flex-wrap: wrap; }
+.eqf-consulta-ok { margin: 0 0 8px; }
+.eqf-consulta-nota { margin: 0; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
+.eqf-form .eqf-mudou { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+.eqf-consulta-dlg { max-width: min(96vw, 640px); padding: 20px 22px; }
+.eqf-consulta-dlg > * + * { margin-top: 12px; }
+.eqf-tit [data-eq-consultar] { margin-left: auto; }
+.eqf-tit [data-eq-consultar] + [data-eq-editar] { margin-left: 0; }
+.eqf-consulta-dlg h2 { display: flex; align-items: center; gap: 8px; margin-top: 0; }
+.eqf-cmd { display: flex; gap: 8px; align-items: stretch; }
+.eqf-cmd textarea { flex: 1; min-width: 0; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; resize: none; }
+.eqf-espera { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.eqf-coletas { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding-top: 8px; border-top: 1px solid var(--line); }
+.eqf-coletas b { flex: 1 1 100%; font-weight: 600; }
+kbd { font-family: inherit; font-size: .85em; padding: 1px 5px; border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 4px; background: var(--panel-2); }
+@media (max-width: 600px) { .eqf-cmd { flex-direction: column; } }
+.eqf-consulta-ok small { display: inline-flex; align-items: center; gap: 6px; }
