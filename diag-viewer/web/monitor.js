@@ -210,7 +210,7 @@ function desenharSuprStatus() {
 }
 
 // ================================================================== Recebimentos › Suprimentos (resumo de todas)
-const SR = { q: '', filtro: 'todas', ordem: 'nivel', cat: '' };
+const SR = { q: '', filtro: 'todas', ordem: (() => { try { return localStorage.getItem('diagSrOrdem') || 'nivel'; } catch { return 'nivel'; } })(), cat: '' };
 const ORDEM_SUP = ['preto', 'azul', 'magenta', 'amarelo', 'caixa'];
 // menor nível entre tintas/toners e caixa (para ordenar; sem leitura vai para o fim)
 const menorNivel = s => s && s.ok ? Math.min(101, ...s.itens.filter(i => i.item !== 'outro' && i.pct != null).map(i => i.pct)) : 102;
@@ -290,7 +290,7 @@ async function renderSuprimentosResumo() {
         <label>Buscar <input type="search" id="srQ" value="${esc(SR.q)}" placeholder="SELB, local, modelo, código" style="min-width:240px"></label>
         <div class="seg2">${[['todas', 'Todas'], ['alerta', 'Com alerta'], ['sem', 'Sem leitura']].map(([v, t]) => `<label class="seg-op"><input type="radio" name="srF" value="${v}" ${SR.filtro === v ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>
         ${CAD.categorias.length ? `<label>Categoria ${selectCategoria('srCat', SR.cat)}</label>` : ''}
-        <label>Ordenar <select id="srOrdem">${[['nivel', 'menor nível primeiro'], ['selb', 'SELB'], ['local', 'local']].map(([v, t]) => `<option value="${v}" ${SR.ordem === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <label>Ordenar <select id="srOrdem">${[['nivel', 'menor nível primeiro'], ['selb', 'SELB'], ['nome', 'nome / modelo'], ['ip', 'IP'], ['local', 'local']].map(([v, t]) => `<option value="${v}" ${SR.ordem === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <span class="muted" id="srN"></span></div>
       <div id="srGrade"></div>
       <p class="muted"><small>${TX('suprimentos.rodape')}</small></p>
@@ -307,6 +307,8 @@ async function renderSuprimentosResumo() {
       const cods = s && s.ok ? s.itens.map(x => (codigoSup(x, i.selb) || {}).cod || '') : [];
       return nrm([i.selb, localImp(i), nomeImp(i), i.ip, c && c.obs, ...cods].join(' ')).includes(q) || (normCod(SR.q).length >= 3 && codigosDoSelb(i.selb, idxCod).some(x => normCod(x).includes(normCod(SR.q))));
     }).sort((a, b) => SR.ordem === 'selb' ? a.selb.localeCompare(b.selb, 'pt', { numeric: true })
+      : SR.ordem === 'ip' ? (ipNum(a.ip) ?? Infinity) - (ipNum(b.ip) ?? Infinity) || a.selb.localeCompare(b.selb, 'pt', { numeric: true })
+      : SR.ordem === 'nome' ? (nomeImp(a) || '~').localeCompare(nomeImp(b) || '~', 'pt', { numeric: true }) || a.selb.localeCompare(b.selb, 'pt', { numeric: true })
       : SR.ordem === 'local' ? (localImp(a) || '~').localeCompare(localImp(b) || '~', 'pt') || a.selb.localeCompare(b.selb, 'pt', { numeric: true })
       : menorNivel(supDe(a.selb)) - menorNivel(supDe(b.selb)));
     $('#srN').textContent = `${lista.length} de ${imps.length}`;
@@ -320,7 +322,7 @@ async function renderSuprimentosResumo() {
   desenhar();
   $('#srQ').addEventListener('input', e => { SR.q = e.target.value; desenhar(); });
   el.querySelectorAll('input[name="srF"]').forEach(r => r.addEventListener('change', () => { SR.filtro = r.value; desenhar(); }));
-  $('#srOrdem').addEventListener('change', e => { SR.ordem = e.target.value; desenhar(); });
+  $('#srOrdem').addEventListener('change', e => { SR.ordem = e.target.value; try { localStorage.setItem('diagSrOrdem', SR.ordem); } catch { /* sem armazenamento */ } desenhar(); });
   if ($('#srCat')) $('#srCat').addEventListener('change', e => { SR.cat = e.target.value; desenhar(); });
   ligarRecolhiveis(el);
   $('#srLer').addEventListener('click', async e => { const b = e.currentTarget; b.disabled = true; b.textContent = 'Lendo…'; await lerSuprimentosAgora(); renderSuprimentosResumo(); });
