@@ -369,15 +369,19 @@ async function dialogoConsulta(patr, { coletas = [], aoReceber } = {}) {
   let j;
   try { j = await jsonApi('api/equipamentos/' + encodeURIComponent(patr) + '/consulta', 'POST', { gerar: true }); } catch (x) { return alert(x.message); }
   const base = new URL((typeof srv !== 'undefined' && srv.base) || '', location.href.split('#')[0]).href.replace(/[^/]*$/, '');
-  const url = base + 'pc/' + j.codigo;
-  const cmd = `powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol=3072; $u='${url}'; irm $u | iex"`;
+  const cod = j.codigo.slice(0, 5) + '-' + j.codigo.slice(5);
+  const zip = `${base}pc/${j.codigo}.zip?base=${encodeURIComponent(base.replace(/\/$/, ''))}`;
   const diag = coletas.filter(c => c.tipo === 'diagnostico').sort((a, b) => String(b.recebidoEm).localeCompare(String(a.recebidoEm)));
   const d = document.createElement('dialog'); d.className = 'dlg eqf-consulta-dlg';
   d.innerHTML = `<h2>${IC('monitor')}Consultar config do PC</h2>
-    <p>No PC do patrimônio <b>${esc(patr)}</b>, aperte <kbd>Win</kbd>+<kbd>R</kbd>, cole o comando abaixo e dê <kbd>Enter</kbd>. Em poucos segundos a configuração (processador, memória, discos, vídeo, monitores, placas de rede, IP, Windows, Office, antivírus) chega aqui.</p>
-    <div class="eqf-cmd"><textarea readonly rows="3" spellcheck="false" aria-label="Comando">${esc(cmd)}</textarea><button type="button" class="btn" data-copiar>${IC('copiar')}Copiar</button></div>
-    <p class="muted"><small>Não instala nada e não precisa de administrador. O código vale <b>uma vez</b> por ${j.minutos} min. Sem como colar? <a href="${esc(url)}.bat?base=${encodeURIComponent(base)}" download>baixe o .bat</a> e abra no PC.
-    O servidor não acessa o PC: é o PC que envia.</small></p>
+    <p>No PC do patrimônio <b>${esc(patr)}</b>:</p>
+    <ol class="eqf-passos">
+      <li><a class="btn" href="${esc(zip)}" download>${IC('download')}Baixar consultar-pc.zip</a> <span class="muted">(já vem com o código)</span></li>
+      <li>Extraia e dê dois cliques em <b>consultar-pc.bat</b>.</li>
+    </ol>
+    <p class="muted"><small>Já tem a pasta do <b>diagnóstico</b> no pendrive ou na rede? Rode o <b>consultar-pc.bat</b> de lá e digite o código:</small></p>
+    <div class="eqf-codigo"><span class="mono" aria-label="Código">${cod}</span><button type="button" class="btn ghost small" data-copiar>${IC('copiar')}Copiar</button></div>
+    <p class="muted"><small>Lê processador, memória, discos, vídeo, monitores, placas de rede, IP, Windows, Office e antivírus — só leitura, sem instalar nada e sem administrador. O código vale <b>uma vez</b> por ${j.minutos} min. O servidor não acessa o PC: é o PC que envia.</small></p>
     <p class="eqf-espera" data-status>${IC('relogio')}Aguardando o PC…</p>
     ${diag.length ? `<div class="eqf-coletas"><b>Ou use uma coleta de diagnóstico já recebida:</b>${diag.slice(0, 3).map(c => `<button type="button" class="btn ghost small" data-coleta="${esc(c.id)}">${esc(c.computador || '')} · ${quandoBr(c.recebidoEm)}</button>`).join('')}</div>` : ''}
     <div class="dlg-actions"><button type="button" class="btn ghost" data-fechar>Fechar</button></div>`;
@@ -386,8 +390,7 @@ async function dialogoConsulta(patr, { coletas = [], aoReceber } = {}) {
   const fim = nova => { vivo = false; d.close(); if (nova && aoReceber) aoReceber(nova); };
   d.addEventListener('close', () => { vivo = false; d.remove(); });
   d.querySelector('[data-fechar]').onclick = () => fim();
-  d.querySelector('[data-copiar]').onclick = async e => { const t = d.querySelector('textarea'); try { await navigator.clipboard.writeText(t.value); } catch { t.select(); document.execCommand && document.execCommand('copy'); } e.currentTarget.lastChild.textContent = 'Copiado'; };
-  d.querySelector('textarea').onfocus = e => e.target.select();
+  d.querySelector('[data-copiar]').onclick = async e => { const b = e.currentTarget; try { await navigator.clipboard.writeText(cod); b.lastChild.textContent = 'Copiado'; } catch { prompt('Código:', cod); } };
   d.querySelectorAll('[data-coleta]').forEach(b => b.onclick = async () => {
     b.disabled = true; d.querySelector('[data-status]').textContent = 'Lendo a coleta…';
     try { fim(await jsonApi('api/equipamentos/' + encodeURIComponent(patr) + '/consulta', 'POST', { coleta: b.dataset.coleta })); }

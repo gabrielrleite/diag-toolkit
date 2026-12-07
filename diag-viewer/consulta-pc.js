@@ -1,9 +1,9 @@
 'use strict';
 /*
   Consulta da configuração do PC para a ficha do equipamento.
-  - Consulta rápida: a ficha gera um código de uso único (30 min); no PC, Win+R com o comando mostrado
-    baixa este script (GET /pc/CODIGO), que lê a configuração (sem instalar nada, sem administrador)
-    e envia de volta (POST /pc/CODIGO). Leva poucos segundos.
+  - Consulta rápida: a ficha gera um código de uso único (30 min) e oferece o consultar-pc.zip já configurado
+    (GET /pc/CODIGO.zip); no PC, dois cliques no consultar-pc.bat (ou o da pasta do diagnóstico, digitando o
+    código) lê a configuração (sem instalar nada, sem administrador) e envia (POST /pc/CODIGO). Poucos segundos.
   - Coleta de diagnóstico já recebida: lê 06_saude.json + 01_maquina.txt + 08_programas.csv do .zip.
   Os dois viram o mesmo formato ("dados") e daí uma sugestão de ficha (sugestao), que a pessoa revisa.
   O servidor nunca acessa o PC: é o PC que envia (PCs não são pingados nem consultados pela rede).
@@ -17,56 +17,19 @@ const s = (v, max = 120) => String(v == null ? '' : v).replace(/[\u0000-\u001f]+
 const arr = v => (Array.isArray(v) ? v : v == null || v === '' ? [] : [v]);
 const num = v => (v == null || v === '' || !isFinite(+v) ? null : +v);
 
-// ------------------------------------------------------------------ script do PC (PowerShell 5.1, só ASCII)
-function scriptPs1() {
-  return `# Central diag - consulta da configuracao deste PC para a ficha do equipamento.
-# Le processador, memoria, discos, video, monitores, rede, Windows, Office e antivirus e envia para a Central.
-# Nao instala nada e nao precisa de administrador. Uso: $u = '<endereco>/pc/CODIGO'; irm $u | iex
-$ErrorActionPreference = 'SilentlyContinue'; $ProgressPreference = 'SilentlyContinue'
-if (-not $u) { Write-Host 'Use o comando mostrado na ficha do equipamento.' -ForegroundColor Red; Start-Sleep 8; return }
-Write-Host ''; Write-Host '  Central diag - consultando a configuracao deste PC...' -ForegroundColor Cyan
-$cs = Get-CimInstance Win32_ComputerSystem; $bios = Get-CimInstance Win32_BIOS; $os = Get-CimInstance Win32_OperatingSystem
-$csp = Get-CimInstance Win32_ComputerSystemProduct; $enc = Get-CimInstance Win32_SystemEnclosure | Select-Object -First 1
-$cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
-$d = [ordered]@{ versao = 1; origem = 'consulta'; computador = $env:COMPUTERNAME; fabricante = "$($cs.Manufacturer)"; modelo = "$($cs.Model)"
-  modeloVersao = "$($csp.Version)"; serie = "$($bios.SerialNumber)"; chassi = @($enc.ChassisTypes); usuario = "$($cs.UserName)"
-  noDominio = [bool]$cs.PartOfDomain; dominio = "$($cs.Domain)"; sistema = "$($os.Caption)"; build = "$($os.Version)"
-  edicao = "$((Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion').DisplayVersion)"; cpu = "$($cpu.Name)" }
-$d.memoria = @(Get-CimInstance Win32_PhysicalMemory | ForEach-Object { [ordered]@{ slot = "$($_.DeviceLocator)"; gb = [math]::Round($_.Capacity / 1GB, 1)
-  mhz = $(if ($_.ConfiguredClockSpeed) { $_.ConfiguredClockSpeed } else { $_.Speed }); smbios = $_.SMBIOSMemoryType; fabricante = "$($_.Manufacturer)".Trim(); modelo = "$($_.PartNumber)".Trim() } })
-$d.discos = @(Get-PhysicalDisk | Where-Object { "$($_.BusType)" -ne 'USB' } | ForEach-Object { [ordered]@{ nome = "$($_.FriendlyName)"; tipo = "$($_.MediaType)"
-  barramento = "$($_.BusType)"; gb = [math]::Round($_.Size / 1GB, 1); serial = "$($_.SerialNumber)".Trim(); saude = "$($_.HealthStatus)" } })
-if (-not $d.discos.Count) { $d.discos = @(Get-CimInstance Win32_DiskDrive | Where-Object { $_.InterfaceType -ne 'USB' -and $_.Size -gt 0 } | ForEach-Object {
-  [ordered]@{ nome = "$($_.Model)"; tipo = ''; barramento = "$($_.InterfaceType)"; gb = [math]::Round($_.Size / 1GB, 1); serial = "$($_.SerialNumber)".Trim() } }) }
-$d.video = @(Get-CimInstance Win32_VideoController | ForEach-Object { [ordered]@{ nome = "$($_.Name)"; ramMb = [math]::Round($_.AdapterRAM / 1MB) } })
-$dec = { param($a) if ($a) { (-join ($a | Where-Object { $_ } | ForEach-Object { [char]$_ })).Trim() } }
-$d.monitores = @(Get-CimInstance -Namespace root\\wmi -ClassName WmiMonitorID | ForEach-Object { [ordered]@{ fabricante = & $dec $_.ManufacturerName; modelo = & $dec $_.UserFriendlyName; serial = & $dec $_.SerialNumberID } })
-$d.rede = @(Get-NetAdapter -Physical | ForEach-Object { $c = Get-NetIPConfiguration -InterfaceIndex $_.ifIndex
-  [ordered]@{ nome = "$($_.Name)"; descricao = "$($_.InterfaceDescription)"; mac = "$($_.MacAddress)"; status = "$($_.Status)"; midia = "$($_.PhysicalMediaType)"
-    ip = (@($c.IPv4Address.IPAddress) -join ', '); dhcp = "$((Get-NetIPInterface -InterfaceIndex $_.ifIndex -AddressFamily IPv4).Dhcp)" } })
-$lic = Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL" | Select-Object -First 1
-if ($lic) { $d.ativacao = [ordered]@{ ativado = ($lic.LicenseStatus -eq 1); canal = "$($lic.ProductKeyChannel)" } }
-$d.antivirus = @(Get-CimInstance -Namespace root\\SecurityCenter2 -ClassName AntiVirusProduct | ForEach-Object { "$($_.displayName)" } | Select-Object -Unique)
-$chaves = 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*', 'HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'
-$d.programas = @(Get-ItemProperty $chaves | Where-Object { $_.DisplayName -match '^(Microsoft (365|Office)|LibreOffice|WPS Office|OnlyOffice)' } | ForEach-Object { "$($_.DisplayName)" } | Select-Object -Unique)
-$corpo = [Text.Encoding]::UTF8.GetBytes(($d | ConvertTo-Json -Depth 5 -Compress))
-try {
-  $r = Invoke-RestMethod -Uri $u -Method Post -Body $corpo -ContentType 'application/json; charset=utf-8' -ErrorAction Stop
-  Write-Host ''; Write-Host ('  ' + $r.mensagem) -ForegroundColor Green
-} catch {
-  $m = $_.Exception.Message; try { $m = ($_.ErrorDetails.Message | ConvertFrom-Json).erro } catch { }
-  Write-Host ''; Write-Host ('  ERRO: ' + $m) -ForegroundColor Red
+// ------------------------------------------------------------------ script do PC
+// web/coleta/consultar-pc.bat + consultar-pc.ps1, rodados como ARQUIVO (o Defender barra "baixar e executar"
+// direto da memória, irm | iex). Vão no zip da ficha (já com servidor e código) e no pacote de diagnóstico.
+const fs = require('fs'), path = require('path');
+const DIR_SCRIPTS = path.join(__dirname, 'web', 'coleta');
+const ARQS = ['consultar-pc.bat', 'consultar-pc.ps1'];
+const scriptPs1 = () => fs.readFileSync(path.join(DIR_SCRIPTS, 'consultar-pc.ps1'), 'utf8');
+// arquivos do zip da ficha: .bat, .ps1 e o diag-servidor.cfg com SERVIDOR e CODIGO
+function arquivosConsulta(servidor, codigo) {
+  return ARQS.map(n => ({ nome: n, dados: fs.readFileSync(path.join(DIR_SCRIPTS, n)) }))
+    .concat({ nome: 'diag-servidor.cfg', dados: Buffer.from(`SERVIDOR=${servidor}\r\nCODIGO=${codigo}\r\n`) });
 }
-Write-Host ''; Write-Host '  Esta janela fecha sozinha.'; Start-Sleep 8
-`;
-}
-// .bat para quem prefere baixar e dar dois cliques (mesmo comando)
-function batDe(url) {
-  return `@echo off\r\nrem Central diag - consulta da configuracao deste PC (uso unico)\r\n${comandoDe(url)}\r\n`;
-}
-function comandoDe(url) {
-  return `powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol=3072; $u='${url}'; irm $u | iex"`;
-}
+const fmtCodigo = c => c.slice(0, 5) + '-' + c.slice(5);
 
 // ------------------------------------------------------------------ normalização
 // dados enviados pelo script (desconfia de tudo: limita tamanhos e quantidades)
@@ -175,4 +138,4 @@ function sugestao(d) {
 const PNP = { DEL: 'Dell', AOC: 'AOC', LGD: 'LG', GSM: 'LG', SAM: 'Samsung', SEC: 'Samsung', PHL: 'Philips', LEN: 'Lenovo', HWP: 'HP', HPN: 'HP', ACR: 'Acer', AUS: 'ASUS', BNQ: 'BenQ', VSC: 'ViewSonic', ENV: 'Envision', AOU: 'AOC', SNY: 'Sony', TSB: 'Toshiba', CMN: 'Chimei', BOE: 'BOE', AUO: 'AUO', IVM: 'Iiyama', NEC: 'NEC' };
 const marcaMonitor = f => (f ? PNP[f.toUpperCase()] || f : '');
 
-module.exports = { scriptPs1, batDe, comandoDe, limparDados, dadosDaColeta, sugestao, capDisco };
+module.exports = { scriptPs1, arquivosConsulta, fmtCodigo, ARQS, limparDados, dadosDaColeta, sugestao, capDisco };

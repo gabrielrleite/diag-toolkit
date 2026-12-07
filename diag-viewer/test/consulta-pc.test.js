@@ -70,9 +70,12 @@ assert.strictEqual(sc.office, 'LibreOffice 7.6');
 assert.deepStrictEqual(sc.discos.map(x => [x.tipo, x.cap]), [['ssd_sata', '240 GB']]);
 assert.throws(() => C.dadosDaColeta([arq('x/02_dispositivos.csv', '')]), /06_saude\.json/);
 
-// o comando cabe no Executar (Win+R aceita até 259 caracteres)
-assert.ok(C.comandoDe('http://192.168.100.200:8080/central-diag/pc/ABCDEFGHJK').length < 259);
-// script só ASCII (PowerShell 5.1 lê sem BOM como ANSI)
-assert.ok(![...C.scriptPs1()].some(ch => ch.charCodeAt(0) > 126));
+// zip da ficha: .bat + .ps1 + cfg com servidor e código; script só ASCII (PowerShell 5.1 lê sem BOM como ANSI)
+const zs = C.arquivosConsulta('http://192.168.59.5:8080', 'ABCDEFGHJK');
+assert.deepStrictEqual(zs.map(a => a.nome), ['consultar-pc.bat', 'consultar-pc.ps1', 'diag-servidor.cfg']);
+assert.ok(/SERVIDOR=http:\/\/192\.168\.59\.5:8080\r\nCODIGO=ABCDEFGHJK/.test(zs[2].dados.toString()));
+assert.ok(!zs.slice(0, 2).some(a => a.dados.some(b => b > 126)));
+assert.ok(!/\birm\b|\biex\b|Invoke-Expression|DownloadString|EncodedCommand/i.test(zs[0].dados + zs[1].dados)); // nada de "baixar e executar"
+assert.strictEqual(C.fmtCodigo('ABCDEFGHJK'), 'ABCDE-FGHJK');
 
 console.log('consulta-pc: ok');
