@@ -897,7 +897,9 @@ function ordenarEquips(lista) {
   const val = {
     atividade: o => o.ultima || null, patrimonio: o => o.patrimonio || null, pc: o => [...o.computadores][0] || null,
     tipo: o => o.ficha ? tituloFicha(o.ficha).toLowerCase() : null, local: o => o.ficha ? [o.ficha.localNome, o.ficha.setor].filter(Boolean).join(' ').toLowerCase() || null : null,
-    ip: o => o.ficha ? ipk(o.ficha.ip) : null, situacao: o => o.ficha ? Object.keys(EQ_SIT).indexOf(o.ficha.situacao) : null,
+    // IP: fixos (ou informados) em ordem numérica, depois os automáticos (DHCP), sem IP no fim
+    ip: o => { const f = o.ficha; if (!f) return null; const k = ipk(f.ip), d = redeDe(f) === 'dhcp';
+      return k ? (d ? '1 ' : '0 ') + k : d ? '1 ~' : null; }, situacao: o => o.ficha ? Object.keys(EQ_SIT).indexOf(o.ficha.situacao) : null,
     atendimento: o => o.ficha && o.ficha.ultimoServico ? o.ficha.ultimoServico.t : null,
   }[EQ_ORD.ordem];
   const recentes = EQ_ORD.ordem === 'atividade' || EQ_ORD.ordem === 'atendimento'; // mais recente primeiro
@@ -977,14 +979,14 @@ async function renderEquip(sel) {
   };
   const draw = q => {
     q = (q || '').trim().toLowerCase();
-    const textoEq = o => { const f = o.ficha || {}; return semAcento([o.patrimonio, ...o.computadores, f.marca, f.modelo, f.serie, f.localNome, f.setor, f.responsavel, EQ_TIPOS[f.tipo], ...o.etiquetas.map(t => String(t.n).padStart(6, '0'))].join(' ')); };
+    const textoEq = o => { const f = o.ficha || {}; return semAcento([o.patrimonio, ...o.computadores, f.marca, f.modelo, f.serie, f.localNome, f.setor, f.responsavel, f.ip, f.nomePc, redeDe(f) === 'dhcp' ? 'dhcp' : '', EQ_TIPOS[f.tipo], ...o.etiquetas.map(t => String(t.n).padStart(6, '0'))].join(' ')); };
     const rows = ordenarEquips(equips.filter(o => !q || textoEq(o).includes(semAcento(q))));
     $('#eqTable').innerHTML = !equips.length ? vazioHtml('monitor', 'Nenhum equipamento ainda', 'Cadastre pelo botão acima ou escaneando uma etiqueta numerada; coletas e laudos também aparecem aqui.') : `<div class="tablewrap"><table class="clickable" data-sem-ordem><thead><tr><th class="nosort">Patrimônio</th><th class="nosort">Equipamento</th><th class="nosort">Local</th><th class="nosort">Computador</th><th class="nosort">Coletas</th><th class="nosort">Laudos</th><th class="nosort">Último laudo</th><th class="nosort">Última atividade</th></tr></thead><tbody>
       ${rows.map(o => { const ul = o.laudos.slice().sort((a, b) => String(b.criadoEm).localeCompare(String(a.criadoEm)))[0];
         const f = o.ficha;
         return `<tr data-eq="${esc(o.k)}"><td><b>${esc(o.patrimonio || '—')}</b>${o.etiquetas.length ? `<br><small class="muted">etq. ${o.etiquetas.map(t => fmtNumEtq(t.n)).join(', ')}</small>` : ''}</td>
         <td>${f ? `${esc(tituloFicha(f))}${f.situacao && f.situacao !== 'uso' ? ` <span class="badge ${EQ_SIT_CLS[f.situacao]}">${EQ_SIT[f.situacao]}</span>` : ''}${f.ultimoServico ? `<br><small class="muted">${esc(ATD_TXT[f.ultimoServico.tipo] || f.ultimoServico.tipo)} em ${dataBr(f.ultimoServico.t)}</small>` : ''}` : '<span class="muted">sem ficha</span>'}</td>
-        <td>${f ? esc([f.localNome, f.setor].filter(Boolean).join(' · ')) || '—' : '—'}</td><td>${[...o.computadores].map(esc).join('<br>')}</td><td>${o.coletas.length}</td><td>${o.laudos.length}</td>
+        <td>${f ? esc([f.localNome, f.setor].filter(Boolean).join(' · ')) || '—' : '—'}</td><td>${[...o.computadores].map(esc).join('<br>')}${f && (f.ip || redeDe(f)) ? `${o.computadores.size ? '<br>' : ''}<small class="muted mono">${redeDe(f) === 'dhcp' ? `DHCP${f.ip ? ' · ' + esc(f.ip) : ''}` : esc(f.ip)}</small>` : ''}</td><td>${o.coletas.length}</td><td>${o.laudos.length}</td>
         <td>${ul ? `${esc(ul.numero)} ${ul.conclusao ? `<span class="badge ${CONCLUSAO_CLS[ul.conclusao] || ''}">${esc(CONCLUSAO_TXT[ul.conclusao].split(' –')[0])}</span>` : ''}` : '—'}</td>
         <td class="t">${o.ultima ? fmt(new Date(o.ultima)).slice(0, 10) : '—'}</td></tr>`; }).join('')}
       </tbody></table></div>`;

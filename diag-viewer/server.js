@@ -1347,13 +1347,13 @@ const EQUIP_TIPOS = ['desktop', 'notebook', 'allinone', 'monitor', 'impressora',
 const EQUIP_SITUACOES = ['uso', 'reserva', 'manutencao', 'baixa'];
 const EQUIP_CAMPOS = { marca: 60, modelo: 80, serie: 60, nomePc: 40, local: 40, localNome: 160, setor: 80, responsavel: 80, ramal: 40, usuarioLogin: 60,
   processador: 80, memoria: 40, armazenamento: 60, video: 80, monitor: 120, perifericos: 200,
-  ip: 45, mac: 20, ponto: 40, dominio: 60,
+  rede: 6, ip: 45, mac: 20, ponto: 40, dominio: 60,
   sistema: 60, licencaWin: 60, office: 60, antivirus: 60, programas: 500,
   aquisicao: 10, fornecedor: 120, notaFiscal: 40, garantia: 10, obs: 1000 };
 const EQUIP_DATAS = ['aquisicao', 'garantia'];
 const EQUIP_ROTULOS = { tipo: 'tipo', situacao: 'situação', marca: 'marca', modelo: 'modelo', serie: 'série', nomePc: 'nome do PC', localNome: 'local', setor: 'setor', responsavel: 'responsável',
   ramal: 'ramal', usuarioLogin: 'usuário', processador: 'processador', memoria: 'memória', armazenamento: 'armazenamento', video: 'vídeo', monitor: 'monitor', perifericos: 'periféricos',
-  ip: 'IP', mac: 'MAC', ponto: 'ponto de rede', dominio: 'domínio', sistema: 'sistema', licencaWin: 'licença do Windows', office: 'Office', antivirus: 'antivírus', programas: 'programas',
+  rede: 'tipo de IP', ip: 'IP', mac: 'MAC', ponto: 'ponto de rede', dominio: 'domínio', sistema: 'sistema', licencaWin: 'licença do Windows', office: 'Office', antivirus: 'antivírus', programas: 'programas',
   aquisicao: 'aquisição', fornecedor: 'fornecedor', notaFiscal: 'nota fiscal', garantia: 'garantia', obs: 'observação' };
 // atendimentos (o que foi feito no equipamento): "cadastro" = só inventário; "ficha" = alteração da ficha (automático)
 const ATD_TIPOS = ['cadastro', 'manutencao', 'reparo', 'instalacao', 'upgrade', 'movimentacao', 'obs'];
@@ -1427,6 +1427,9 @@ async function equipamentosRoute(req, res, url, patr, acao, sid) {
       const f = { patrimonio: patr, tipo: EQUIP_TIPOS.includes(b.tipo) ? b.tipo : 'outro', situacao: EQUIP_SITUACOES.includes(b.situacao) ? b.situacao : 'uso' };
       for (const [k, max] of Object.entries(EQUIP_CAMPOS)) f[k] = txt(b[k], max).replace(k === 'obs' ? /\r/g : /[\r\n\t]+/g, k === 'obs' ? '' : ' ').trim();
       f.nomePc = f.nomePc.toUpperCase(); f.mac = f.mac.toUpperCase();
+      // PC nem sempre tem IP fixo: rede = 'fixo' | 'dhcp' | '' (não informado); "DHCP" escrito no campo IP vira rede automática
+      if (/^(dhcp|autom[aá]tico)$/i.test(f.ip)) { f.rede = 'dhcp'; f.ip = ''; }
+      if (!['dhcp', 'fixo'].includes(f.rede)) f.rede = '';
       for (const k of EQUIP_DATAS) if (!/^\d{4}-\d{2}-\d{2}$/.test(f[k])) f[k] = '';
       const novo = !atual;
       let atd = null;
@@ -1436,7 +1439,11 @@ async function equipamentosRoute(req, res, url, patr, acao, sid) {
       if (novo) addServico(item, { id: crypto.randomBytes(5).toString('hex'), t: agora, tipo: 'cadastro', sistema: true, feitos: [], texto: 'Ficha criada', por, registradoEm: agora });
       else {
         const mud = Object.keys(EQUIP_ROTULOS).filter(k => String(atual[k] || '') !== String(f[k] || ''))
-          .map(k => k === 'obs' || k === 'programas' ? EQUIP_ROTULOS[k] + ' alterado(a)' : `${EQUIP_ROTULOS[k]}: ${atual[k] || '—'} → ${f[k] || '—'}`);
+          .map(k => {
+            if (k === 'obs' || k === 'programas') return EQUIP_ROTULOS[k] + ' alterado(a)';
+            const v = x => (k === 'rede' ? { dhcp: 'automático (DHCP)', fixo: 'fixo' }[x] : x) || '—';
+            return `${EQUIP_ROTULOS[k]}: ${v(atual[k])} → ${v(f[k])}`;
+          });
         if (mud.length) addServico(item, { id: crypto.randomBytes(5).toString('hex'), t: agora, tipo: 'ficha', sistema: true, feitos: [], texto: 'Ficha alterada — ' + mud.join('; '), por, registradoEm: agora });
       }
       if (atd && !(novo && atd.tipo === 'cadastro' && !atd.texto)) addServico(item, atd);
