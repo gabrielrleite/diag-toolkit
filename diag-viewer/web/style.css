@@ -280,8 +280,13 @@ th.ord-col::after { content: '↕'; margin-left: 5px; opacity: .3; font-size: 10
 th.ord-asc::after { content: '▲'; opacity: .9; }
 th.ord-desc::after { content: '▼'; opacity: .9; }
 tr.ord-oculta { display: none; }
-.ord-filtro { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; }
-.ord-filtro input { flex: 1 1 auto; max-width: 340px; min-width: 0; }
+.ord-barra { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 10px; }
+.ord-barra label { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-weight: 500; }
+.ord-barra select { max-width: 220px; }
+.ord-barra .ord-faixa { width: 170px; }
+.ord-barra .ord-faixa.invalido { border-color: var(--bad, #dc2626); }
+.ord-barra .ord-q { flex: 1 1 200px; max-width: 320px; min-width: 0; }
+@media (max-width: 640px) { .ord-barra label { flex: 1 1 100%; } .ord-barra select, .ord-barra .ord-faixa { flex: 1; max-width: none; width: auto; } }
 tbody tr { transition: background-color .12s; }
 tbody tr:hover td { background: color-mix(in srgb, var(--accent-soft) 45%, transparent); }
 tbody tr:last-child td { border-bottom: 0; }

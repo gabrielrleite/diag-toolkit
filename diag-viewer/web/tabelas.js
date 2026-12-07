@@ -2,7 +2,9 @@
 // Toda tabela de lista (dentro de .tablewrap, sem campos de edição) ganha
 // cabeçalhos clicáveis: 1º clique ordena crescente, 2º decrescente, 3º volta
 // à ordem original. A escolha fica salva por lista (localStorage).
-// Listas grandes sem busca própria ganham uma caixa "Filtrar nesta lista".
+// Acima de cada lista, barra "Organizar por" com as colunas e IP (mesmo quando o IP
+// aparece junto do nome/SELB), inverter, faixa de IP (192.168.X.x) e, nas listas
+// grandes sem busca própria, "Filtrar nesta lista".
 // Para ficar de fora: <table data-sem-ordem> (listas com ordenação própria).
 (() => {
   const CHAVE = 'diagTabOrdem';
@@ -72,22 +74,36 @@
     return COL.compare(a.s, b.s);
   }
 
+  // IP em qualquer parte da linha (muitas listas mostram o IP junto do nome/SELB)
+  const IP_RE = /\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/;
+  const ipDe = txt => { const m = IP_RE.exec(txt || ''); return m && m.slice(1).every(x => +x <= 255) ? ((+m[1] * 256 + +m[2]) * 256 + +m[3]) * 256 + +m[4] : null; };
+  const temIps = t => linhas(t).some(r => ipDe(r.textContent) != null);
+  // faixa: "59" (sub-rede inteira), "59.1-59.100", "192.168.59.10-192.168.59.20"
+  function faixaDe(txt) {
+    const v = String(txt || '').trim(); if (!v) return null;
+    const ponta = (x, fim) => { x = x.trim().replace(/^192\.168\./, ''); if (!/^\d{1,3}(\.\d{1,3})?$/.test(x)) return undefined; const p = x.split('.');
+      return ipDe('192.168.' + p[0] + '.' + (p[1] != null ? p[1] : fim ? 255 : 0)); };
+    const [x, y] = v.split(/\s*(?:-|–|a|até)\s*/);
+    const de = ponta(x, false), ate = ponta(y != null ? y : x, true);
+    return de == null || ate == null ? undefined : [Math.min(de, ate), Math.max(de, ate)];
+  }
+
   function aplicar(t) {
-    const st = salvos[t.dataset.ordenavel];
+    const k = t.dataset.ordenavel, st = salvos[k];
     const ths = cabecalhos(t);
     ths.forEach((th, i) => {
       if (!th.classList.contains('ord-col')) return;
       const ativo = st && st.c === i;
-      th.classList.toggle('ord-asc', ativo && !st.d);
-      th.classList.toggle('ord-desc', ativo && !!st.d);
+      th.classList.toggle('ord-asc', !!ativo && !st.d);
+      th.classList.toggle('ord-desc', !!ativo && !!st.d);
       th.setAttribute('aria-sort', ativo ? (st.d ? 'descending' : 'ascending') : 'none');
     });
     const tb = t.tBodies[0];
     const rs = linhas(t);
     rs.forEach((r, i) => { if (r.dataset.ordOrig == null) r.dataset.ordOrig = i; });
     let nova;
-    if (st && st.c < ths.length) {
-      const vs = new Map(rs.map(r => [r, valor(r.cells[st.c])]));
+    if (st && (st.c === 'ip' || (typeof st.c === 'number' && st.c < ths.length))) {
+      const vs = new Map(rs.map(r => { if (st.c !== 'ip') return [r, valor(r.cells[st.c])]; const n = ipDe(r.textContent); return [r, n == null ? null : { n }]; }));
       nova = rs.slice().sort((x, y) => {
         const a = vs.get(x), b = vs.get(y);
         if (a === null || b === null) return comparar(a, b) || (x.dataset.ordOrig - y.dataset.ordOrig);
@@ -101,42 +117,83 @@
       tb.appendChild(fr);
       Promise.resolve().then(() => { ocupado = false; });
     }
+    sincronizarBarra(t);
     filtrar(t);
   }
 
+  function barraDe(t) { const w = t.closest('.tablewrap'), b = w && w.previousElementSibling; return b && b.classList.contains('ord-barra') && b._tabela === t ? b : null; }
+
   function filtrar(t) {
-    const q = sem(filtros[t.dataset.ordenavel] || '').trim();
+    const k = t.dataset.ordenavel;
+    const q = sem(filtros[k] || '').trim();
     const palavras = q ? q.split(/\s+/) : [];
+    const fx = salvos[k] && salvos[k].f ? faixaDe(salvos[k].f) : null;
     let vistos = 0;
     const rs = linhas(t);
     rs.forEach(r => {
-      const ok = !palavras.length || palavras.every(p => sem(r.textContent).includes(p));
+      let ok = !palavras.length || palavras.every(p => sem(r.textContent).includes(p));
+      if (ok && fx) { const n = ipDe(r.textContent); ok = n != null && n >= fx[0] && n <= fx[1]; }
       r.classList.toggle('ord-oculta', !ok);
       if (ok) vistos++;
     });
-    const caixa = t.closest('.tablewrap').previousElementSibling;
-    if (caixa && caixa.classList.contains('ord-filtro')) {
-      const n = caixa.querySelector('.ord-n');
-      if (n) n.textContent = palavras.length ? `${vistos} de ${rs.length}` : `${rs.length} ${rs.length === 1 ? "item" : "itens"}`;
+    const b = barraDe(t);
+    if (b) {
+      b.querySelector('.ord-n').textContent = vistos < rs.length ? `${vistos} de ${rs.length}` : `${rs.length} ${rs.length === 1 ? 'item' : 'itens'}`;
+      const fi = b.querySelector('.ord-faixa'); if (fi) fi.classList.toggle('invalido', fx === undefined);
     }
   }
 
-  function caixaFiltro(t) {
-    const wrap = t.closest('.tablewrap');
-    if (wrap.previousElementSibling && wrap.previousElementSibling.classList.contains('ord-filtro')) return;
-    if (linhas(t).length < 8 || temGrupos(t)) return;
-    // Já existe busca própria visível neste módulo? Então não duplica.
-    const mod = t.closest('[id^="mod-"]') || t.closest('main');
-    const temBusca = [...mod.querySelectorAll('input[type=search]')].some(i => i.offsetParent !== null);
-    if (temBusca) return;
+  function sincronizarBarra(t) {
+    const b = barraDe(t); if (!b) return;
+    const st = salvos[t.dataset.ordenavel];
+    const sel = b.querySelector('select');
+    sel.value = st && st.c != null ? String(st.c) : '';
+    const inv = b.querySelector('.ord-inv');
+    inv.disabled = !st || st.c == null;
+    inv.textContent = st && st.d ? '↑ invertida' : '↓ normal';
+  }
+
+  // Barra "Organizar por" (colunas + IP), inverter, faixa de IP e filtro — em toda lista com 2+ linhas
+  function montarBarra(t) {
+    const wrap = t.closest('.tablewrap'); if (!wrap) return;
+    const velha = wrap.previousElementSibling;
+    if (velha && velha.classList.contains('ord-barra')) { if (velha._tabela === t) return; velha.remove(); }
+    if (linhas(t).length < 2 || temGrupos(t)) return;
     const k = t.dataset.ordenavel;
+    const cols = cabecalhos(t).map((th, i) => th.classList.contains('ord-col') ? [String(i), th.textContent.trim()] : null).filter(Boolean);
+    const ips = temIps(t);
+    // coluna que é só IP já resolve; senão oferece "IP" extraído da linha
+    const colSoIp = cols.some(([i, nome]) => /^ip$/i.test(nome));
+    const opcoes = [['', 'Ordem original'], ...cols, ...(ips && !colSoIp ? [['ip', 'IP']] : [])];
+    // busca própria visível neste módulo? então não duplica o filtro de texto
+    const mod = t.closest('[id^="mod-"]') || t.closest('main');
+    const temBusca = [...mod.querySelectorAll('input[type=search]')].some(i => i.offsetParent !== null && !i.closest('.ord-barra'));
+    const comFiltro = !temBusca && linhas(t).length >= 8;
     const d = document.createElement('div');
-    d.className = 'ord-filtro noprint';
-    d.innerHTML = `<input type="search" placeholder="Filtrar nesta lista…" aria-label="Filtrar nesta lista" autocomplete="off"><span class="muted ord-n"></span>`;
-    const inp = d.querySelector('input');
-    inp.value = filtros[k] || '';
-    inp.addEventListener('input', () => { filtros[k] = inp.value; filtrar(t); });
+    d.className = 'ord-barra noprint';
+    d._tabela = t;
+    d.innerHTML = `<label>Organizar por <select aria-label="Organizar por">${opcoes.map(([v, n]) => `<option value="${v}">${n.replace(/[<&]/g, c => c === '<' ? '&lt;' : '&amp;')}</option>`).join('')}</select></label>
+      <button type="button" class="btn ghost small ord-inv" title="Inverter a ordem">↓ normal</button>
+      ${ips ? `<label>Faixa de IP <input class="ord-faixa" placeholder="ex.: 59 ou 59.1-59.100" autocomplete="off" inputmode="decimal" title="192.168.X.x — só a sub-rede (59) ou de/até (59.1-59.100)"></label>` : ''}
+      ${comFiltro ? '<input type="search" class="ord-q" placeholder="Filtrar nesta lista…" aria-label="Filtrar nesta lista" autocomplete="off">' : ''}
+      <span class="muted ord-n"></span>`;
+    const sel = d.querySelector('select');
+    sel.addEventListener('change', () => {
+      const f = salvos[k] && salvos[k].f;
+      if (!sel.value) { salvos[k] = f ? { f } : undefined; if (!f) delete salvos[k]; }
+      else salvos[k] = { c: sel.value === 'ip' ? 'ip' : +sel.value, d: salvos[k] && salvos[k].d || 0, ...(f ? { f } : {}) };
+      guardar(); aplicar(t);
+    });
+    d.querySelector('.ord-inv').addEventListener('click', () => { const st = salvos[k]; if (!st || st.c == null) return; st.d = st.d ? 0 : 1; guardar(); aplicar(t); });
+    const fi = d.querySelector('.ord-faixa');
+    if (fi) {
+      fi.value = (salvos[k] && salvos[k].f) || '';
+      fi.addEventListener('input', () => { const st = salvos[k] || (salvos[k] = {}); if (fi.value.trim()) st.f = fi.value.trim(); else delete st.f; if (!Object.keys(st).length) delete salvos[k]; guardar(); filtrar(t); });
+    }
+    const q = d.querySelector('.ord-q');
+    if (q) { q.value = filtros[k] || ''; q.addEventListener('input', () => { filtros[k] = q.value; filtrar(t); }); }
     wrap.parentNode.insertBefore(d, wrap);
+    sincronizarBarra(t);
     filtrar(t);
   }
 
@@ -152,10 +209,13 @@
       th.tabIndex = 0;
       th.title = 'Clique para ordenar';
       const clicar = () => {
-        const st = salvos[k];
-        if (!st || st.c !== i) salvos[k] = { c: i, d: 0 };
-        else if (!st.d) st.d = 1;
-        else delete salvos[k];
+        const st = salvos[k] || {};
+        const f = st.f;
+        if (st.c !== i) salvos[k] = { c: i, d: 0 };
+        else if (!st.d) salvos[k] = { c: i, d: 1 };
+        else salvos[k] = {};
+        if (f) salvos[k].f = f;
+        if (!Object.keys(salvos[k]).length) delete salvos[k];
         guardar();
         aplicar(t);
       };
@@ -163,7 +223,7 @@
       th.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); clicar(); } });
     });
     aplicar(t);
-    requestAnimationFrame(() => { if (t.isConnected) caixaFiltro(t); });
+    requestAnimationFrame(() => { if (t.isConnected) montarBarra(t); });
   }
 
   // Observa a página: tabelas novas são preparadas; linhas trocadas são reordenadas.
@@ -177,7 +237,7 @@
         // Linhas novas (corpo redesenhado): reinicia a ordem original e reaplica.
         if (linhas(t).some(r => r.dataset.ordOrig == null)) linhas(t).forEach((r, i) => { r.dataset.ordOrig = i; });
         aplicar(t);
-        requestAnimationFrame(() => { if (t.isConnected) caixaFiltro(t); });
+        requestAnimationFrame(() => { if (t.isConnected) montarBarra(t); });
       } else preparar(t);
     });
   }

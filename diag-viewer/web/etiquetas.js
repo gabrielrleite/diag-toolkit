@@ -73,6 +73,15 @@ function imprimirPaginasEtq({ css, paginas }) {
 }
 const faixa = (de, ate) => Array.from({ length: Math.max(0, ate - de + 1) }, (_, i) => de + i);
 
+// "Organizar por" da lista de itens das etiquetas (lembrado no aparelho); sem IP vai para o fim
+const etqOrdem = () => { try { return localStorage.getItem('diagEtqOrdem') || 'nome'; } catch { return 'nome'; } };
+const etqIp = x => { const m = /\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b/.exec([x.ip, x.sub, x.titulo].filter(Boolean).join(' ')); return m ? ((+m[1] * 256 + +m[2]) * 256 + +m[3]) * 256 + +m[4] : null; };
+function ordenarEtq(a, b) {
+  const o = etqOrdem(), nome = a.titulo.localeCompare(b.titulo, 'pt', { numeric: true });
+  if (o === 'ip') { const x = etqIp(a), y = etqIp(b); return x == null || y == null ? (x == null) - (y == null) || nome : x - y || nome; }
+  if (o === 'detalhe') return String(a.sub || '~').localeCompare(String(b.sub || '~'), 'pt', { numeric: true }) || nome;
+  return nome;
+}
 async function renderEtiquetas(arg) {
   const el = $('#mod-etiquetas');
   el.innerHTML = '<div class="panel">Carregando...</div>';
@@ -101,6 +110,7 @@ async function renderEtiquetas(arg) {
         ${num.lotes.length ? `<details class="etq-lotes"><summary>Lotes gerados (${num.lotes.length})</summary><ul>${num.lotes.slice(0, 30).map(l => `<li>${fmtNumEtq(l.de)} a ${fmtNumEtq(l.ate)} · ${l.qtd} etiqueta(s) · ${new Date(l.criadoEm).toLocaleDateString('pt-BR')}${l.por ? ' · ' + esc(l.por) : ''} <button type="button" class="btn ghost small" data-relote="${l.de}-${l.ate}">Reimprimir</button></li>`).join('')}</ul></details>` : ''}
       </div>` : ''}
       <div id="etqItensBox"><div class="filters"><input type="search" id="etqFiltro" placeholder="Filtrar: SELB, local, IP, patrimônio…" value="${esc(ETQ.filtro)}">
+        <label>Organizar por <select id="etqOrdem">${[['nome', 'nome / SELB'], ['ip', 'IP'], ['detalhe', 'local / detalhe']].map(([v, t]) => `<option value="${v}" ${etqOrdem() === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <button type="button" class="btn ghost small" id="etqTodos">Marcar os mostrados</button><button type="button" class="btn ghost small" id="etqNenhum">Desmarcar todos</button></div>
       <div class="etq-lista" id="etqLista"></div></div>
     </div>
@@ -123,7 +133,7 @@ async function renderEtiquetas(arg) {
   const escolhidos = () => todos.filter(x => ETQ.sel.has(chave(x)));
   const lista = () => {
     const f = semAcento(ETQ.filtro).split(/\s+/).filter(Boolean);
-    const vis = todos.filter(x => x.qr[0] === ETQ.tipo && f.every(t => x.n.includes(t))).sort((a, b) => a.titulo.localeCompare(b.titulo, 'pt', { numeric: true }));
+    const vis = todos.filter(x => x.qr[0] === ETQ.tipo && f.every(t => x.n.includes(t))).sort(ordenarEtq);
     $('#etqLista').innerHTML = vis.length ? vis.slice(0, 500).map(x => `<label class="chk etq-item"><input type="checkbox" data-etq="${esc(chave(x))}" ${ETQ.sel.has(chave(x)) ? 'checked' : ''}><span><b>${esc(x.titulo)}</b><small class="muted">${esc(x.sub)}</small></span></label>`).join('')
       + (vis.length > 500 ? `<p class="muted">Mostrando 500 de ${vis.length}: use o filtro.</p>` : '') : '<p class="muted">Nada aqui.</p>';
     $('#etqLista').querySelectorAll('[data-etq]').forEach(c => c.onchange = () => { if (c.checked) ETQ.sel.add(c.dataset.etq); else ETQ.sel.delete(c.dataset.etq); previa(); });
@@ -164,6 +174,7 @@ async function renderEtiquetas(arg) {
   el.querySelectorAll('input[name="etqNumModo"], #etqQtd, #etqDe, #etqAte').forEach(i => i.addEventListener(i.type === 'radio' ? 'change' : 'input', previa));
   el.querySelectorAll('[data-relote]').forEach(b => b.onclick = () => { const [de, ate] = b.dataset.relote.split('-'); el.querySelector('input[name="etqNumModo"][value="reimprimir"]').checked = true; $('#etqDe').value = de; $('#etqAte').value = ate; previa(); $('#etqPrevia').scrollIntoView({ behavior: 'smooth' }); });
   let t = null;
+  $('#etqOrdem').onchange = e => { try { localStorage.setItem('diagEtqOrdem', e.target.value); } catch { /* sem armazenamento */ } lista(); };
   $('#etqFiltro').oninput = () => { clearTimeout(t); t = setTimeout(() => { ETQ.filtro = $('#etqFiltro').value; lista(); }, 200); };
   $('#etqTodos').onclick = () => { lista().slice(0, 500).forEach(x => ETQ.sel.add(chave(x))); lista(); previa(); };
   $('#etqNenhum').onclick = () => { ETQ.sel.clear(); lista(); previa(); };
