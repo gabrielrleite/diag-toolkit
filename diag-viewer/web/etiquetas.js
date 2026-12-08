@@ -51,7 +51,12 @@ async function etiquetaHtml(x, o) {
 // páginas (A4 com grade, ou uma etiqueta por página)
 // etiqueta numerada (em branco, para vincular depois): QR e o número embaixo, legível sem escanear
 const fmtNumEtq = n => String(n).padStart(6, '0');
-async function etiquetaNumHtml(n, o) {
+// etiqueta numerada já vinculada (reimpressão): QR à esquerda, o número e os dados do que ela identifica (local, impressora, patrimônio)
+async function etiquetaNumHtml(n, o, v) {
+  if (v) return `<div class="etq etq-numv"><div class="etq-qrbox">${await qrSvg(urlEtiqueta('n', n))}</div><div class="etq-txt">
+    <b class="etq-nlin">Nº ${fmtNumEtq(n)}</b>${v.tit ? `<small class="etq-tit">${esc(v.tit)}</small>` : ''}${principalHtml(v.principal)}
+    ${(v.linhas || []).filter(Boolean).map(l => `<span class="${classeLinha(null, l)}">${esc(l)}</span>`).join('')}
+    ${o.rodape ? `<small class="etq-rodape">${esc(o.rodape)}</small>` : ''}</div></div>`;
   return `<div class="etq etq-num"><div class="etq-qrbox">${await qrSvg(urlEtiqueta('n', n))}</div>
     <b class="etq-numero">${fmtNumEtq(n)}</b>${o.rodape ? `<small class="etq-rodape">${esc(o.rodape)}</small>` : ''}</div>`;
 }
@@ -111,6 +116,7 @@ async function renderEtiquetas(arg) {
           <label data-modo="novo">Quantidade <input type="number" id="etqQtd" min="1" max="1000" value="${ETQ.numQtd || 21}"></label>
           <label data-modo="reimprimir">Do número <input type="number" id="etqDe" min="1" max="${Math.max(1, num.prox - 1)}" value="${ETQ.numDe || 1}"></label>
           <label data-modo="reimprimir">Até <input type="number" id="etqAte" min="1" max="${Math.max(1, num.prox - 1)}" value="${ETQ.numAte || Math.max(1, num.prox - 1)}"></label></div>
+        <label class="chk" data-modo="reimprimir" style="margin-top:8px"><input type="checkbox" id="etqVinc" ${o.vinc !== false ? 'checked' : ''}> imprimir a que cada etiqueta está vinculada (local, impressora, patrimônio — conforme <i>Mostrar</i> abaixo)</label>
         ${num.lotes.length ? `<details class="etq-lotes"><summary>Lotes gerados (${num.lotes.length})</summary><ul>${num.lotes.slice(0, 30).map(l => `<li>${fmtNumEtq(l.de)} a ${fmtNumEtq(l.ate)} · ${l.qtd} etiqueta(s) · ${new Date(l.criadoEm).toLocaleDateString('pt-BR')}${l.por ? ' · ' + esc(l.por) : ''} <button type="button" class="btn ghost small" data-relote="${l.de}-${l.ate}">Reimprimir</button></li>`).join('')}</ul></details>` : ''}
       </div>` : ''}
       <div id="etqItensBox"><div class="filters"><input type="search" id="etqFiltro" placeholder="Filtrar: SELB, local, IP, patrimônio…" value="${esc(ETQ.filtro)}">
@@ -133,8 +139,20 @@ async function renderEtiquetas(arg) {
     </div>
     <div class="panel noprint"><div class="head-row"><h2>Prévia</h2><span class="muted" id="etqPrevN"></span></div><div class="etq-previa" id="etqPrevia"></div></div>`;
   const lerOpc = () => ({ formato: $('#etqFormato').value, w: +$('#etqW').value || 60, h: +$('#etqH').value || 40, pular: Math.max(0, +$('#etqPular').value || 0),
-    rodape: $('#etqRodape').value.trim(), local: $('#etqLocal').checked, ip: $('#etqIp').checked, modelo: $('#etqModelo').checked });
+    rodape: $('#etqRodape').value.trim(), vinc: $('#etqVinc') ? $('#etqVinc').checked : true, local: $('#etqLocal').checked, ip: $('#etqIp').checked, modelo: $('#etqModelo').checked });
   const escolhidos = () => todos.filter(x => ETQ.sel.has(chave(x)));
+  // reimpressão: dados do item a que a etiqueta numerada está vinculada (o que estiver marcado em Mostrar)
+  const tagsN = new Map(((num && num.tags) || []).map(t => [t.n, t]));
+  const ETQ_TIT = { i: '', l: 'Local', e: 'Patrimônio' };
+  const vincNum = (n, o2) => {
+    const v = modoNum() === 'reimprimir' && o2.vinc && (tagsN.get(n) || {}).vinculo;
+    if (!v) return null;
+    if (v.tipo === 'livre') return v.texto ? { principal: v.texto } : null;
+    const x = todos.find(y => y.qr && y.qr[0] === v.tipo && String(y.qr[1]) === String(v.id));
+    if (!x) return { tit: ETQ_TIT[v.tipo], principal: v.id || v.texto, linhas: [v.id && v.texto && v.texto !== v.id ? v.texto : ''] };
+    return { tit: ETQ_TIT[v.tipo], principal: x.et.principal || x.qr[1], linhas: linhasEtq(x, o2) };
+  };
+  const gerarNum = (n, o2) => etiquetaNumHtml(n, o2, vincNum(n, o2));
   const lista = () => {
     const f = semAcento(ETQ.filtro).split(/\s+/).filter(Boolean);
     const vis = todos.filter(x => x.qr[0] === ETQ.tipo && f.every(t => x.n.includes(t))).sort(ordenarEtq);
@@ -158,7 +176,7 @@ async function renderEtiquetas(arg) {
     if (ETQ.tipo === 'n') {
       const ns = numeros(), minha = ++vez;
       $('#etqN').textContent = `${ns.length} etiqueta(s) numerada(s)`;
-      const { paginas } = await paginasEtq(ns.slice(0, f.a4 ? f.col * f.lin : 6), o2, etiquetaNumHtml);
+      const { paginas } = await paginasEtq(ns.slice(0, f.a4 ? f.col * f.lin : 6), o2, gerarNum);
       if (minha !== vez) return;
       const nPag = f.a4 ? Math.ceil((ns.length + Math.min(o2.pular, f.col * f.lin - 1)) / (f.col * f.lin)) : ns.length;
       $('#etqPrevN').textContent = `${fmtNumEtq(ns[0])} a ${fmtNumEtq(ns[ns.length - 1])} · ` + (f.a4 ? `${nPag} folha(s) — mostrando a primeira` : `${ns.length} etiqueta(s)${ns.length > 6 ? ' — mostrando 6' : ''}`);
@@ -175,7 +193,7 @@ async function renderEtiquetas(arg) {
     $('#etqPrevia').innerHTML = `<div class="etq-prev-pags${f.a4 ? ' a4' : ''}">${paginas.join('')}</div>`;
   };
   el.querySelectorAll('[data-etq-tipo]').forEach(b => b.onclick = () => { ETQ.tipo = b.dataset.etqTipo; el.querySelectorAll('[data-etq-tipo]').forEach(x => x.classList.toggle('on', x === b)); if (ETQ.tipo !== 'n') lista(); previa(); });
-  el.querySelectorAll('input[name="etqNumModo"], #etqQtd, #etqDe, #etqAte').forEach(i => i.addEventListener(i.type === 'radio' ? 'change' : 'input', previa));
+  el.querySelectorAll('input[name="etqNumModo"], #etqQtd, #etqDe, #etqAte, #etqVinc').forEach(i => i.addEventListener(i.type === 'radio' ? 'change' : 'input', previa));
   el.querySelectorAll('[data-relote]').forEach(b => b.onclick = () => { const [de, ate] = b.dataset.relote.split('-'); el.querySelector('input[name="etqNumModo"][value="reimprimir"]').checked = true; $('#etqDe').value = de; $('#etqAte').value = ate; previa(); $('#etqPrevia').scrollIntoView({ behavior: 'smooth' }); });
   let t = null;
   $('#etqOrdem').onchange = e => { try { localStorage.setItem('diagEtqOrdem', e.target.value); } catch { /* sem armazenamento */ } lista(); };
@@ -196,7 +214,7 @@ async function renderEtiquetas(arg) {
         setTimeout(() => renderEtiquetas(''), 1500);
         return;
       }
-      return imprimirPaginasEtq(await paginasEtq(ns, lerOpc(), etiquetaNumHtml));
+      return imprimirPaginasEtq(await paginasEtq(ns, lerOpc(), gerarNum));
     }
     const its = escolhidos(); if (!its.length) return alert('Marque pelo menos um item.');
     imprimirPaginasEtq(await paginasEtq(its, lerOpc()));
