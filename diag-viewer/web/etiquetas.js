@@ -116,7 +116,9 @@ async function renderEtiquetas(arg) {
           <label data-modo="novo">Quantidade <input type="number" id="etqQtd" min="1" max="1000" value="${ETQ.numQtd || 21}"></label>
           <label data-modo="reimprimir">Do número <input type="number" id="etqDe" min="1" max="${Math.max(1, num.prox - 1)}" value="${ETQ.numDe || 1}"></label>
           <label data-modo="reimprimir">Até <input type="number" id="etqAte" min="1" max="${Math.max(1, num.prox - 1)}" value="${ETQ.numAte || Math.max(1, num.prox - 1)}"></label></div>
-        <label class="chk" data-modo="reimprimir" style="margin-top:8px"><input type="checkbox" id="etqVinc" ${o.vinc !== false ? 'checked' : ''}> imprimir a que cada etiqueta está vinculada (local, impressora, patrimônio — conforme <i>Mostrar</i> abaixo)</label>
+        <div class="etq-campos" data-modo="reimprimir"><span class="lbl">Junto do número, imprimir o vínculo de</span>
+          ${[['l', 'local'], ['i', 'impressora / SELB'], ['e', 'patrimônio'], ['livre', 'descrição livre']].map(([k, t]) => `<label class="chk"><input type="checkbox" data-etq-vinc="${k}" ${(o.vinc || {})[k] !== false ? 'checked' : ''}> ${t}</label>`).join('')}
+          <small class="muted">desmarcado = só o QR e o número (ex.: patrimônio). Modelo, local e IP seguem <i>Mostrar</i>.</small></div>
         ${num.lotes.length ? `<details class="etq-lotes"><summary>Lotes gerados (${num.lotes.length})</summary><ul>${num.lotes.slice(0, 30).map(l => `<li>${fmtNumEtq(l.de)} a ${fmtNumEtq(l.ate)} · ${l.qtd} etiqueta(s) · ${new Date(l.criadoEm).toLocaleDateString('pt-BR')}${l.por ? ' · ' + esc(l.por) : ''} <button type="button" class="btn ghost small" data-relote="${l.de}-${l.ate}">Reimprimir</button></li>`).join('')}</ul></details>` : ''}
       </div>` : ''}
       <div id="etqItensBox"><div class="filters"><input type="search" id="etqFiltro" placeholder="Filtrar: SELB, local, IP, patrimônio…" value="${esc(ETQ.filtro)}">
@@ -139,14 +141,14 @@ async function renderEtiquetas(arg) {
     </div>
     <div class="panel noprint"><div class="head-row"><h2>Prévia</h2><span class="muted" id="etqPrevN"></span></div><div class="etq-previa" id="etqPrevia"></div></div>`;
   const lerOpc = () => ({ formato: $('#etqFormato').value, w: +$('#etqW').value || 60, h: +$('#etqH').value || 40, pular: Math.max(0, +$('#etqPular').value || 0),
-    rodape: $('#etqRodape').value.trim(), vinc: $('#etqVinc') ? $('#etqVinc').checked : true, local: $('#etqLocal').checked, ip: $('#etqIp').checked, modelo: $('#etqModelo').checked });
+    rodape: $('#etqRodape').value.trim(), vinc: Object.fromEntries([...el.querySelectorAll('[data-etq-vinc]')].map(c => [c.dataset.etqVinc, c.checked])), local: $('#etqLocal').checked, ip: $('#etqIp').checked, modelo: $('#etqModelo').checked });
   const escolhidos = () => todos.filter(x => ETQ.sel.has(chave(x)));
   // reimpressão: dados do item a que a etiqueta numerada está vinculada (o que estiver marcado em Mostrar)
   const tagsN = new Map(((num && num.tags) || []).map(t => [t.n, t]));
   const ETQ_TIT = { i: '', l: 'Local', e: 'Patrimônio' };
   const vincNum = (n, o2) => {
-    const v = modoNum() === 'reimprimir' && o2.vinc && (tagsN.get(n) || {}).vinculo;
-    if (!v) return null;
+    const v = modoNum() === 'reimprimir' && (tagsN.get(n) || {}).vinculo;
+    if (!v || (o2.vinc || {})[v.tipo] === false) return null;
     if (v.tipo === 'livre') return v.texto ? { principal: v.texto } : null;
     const x = todos.find(y => y.qr && y.qr[0] === v.tipo && String(y.qr[1]) === String(v.id));
     if (!x) return { tit: ETQ_TIT[v.tipo], principal: v.id || v.texto, linhas: [v.id && v.texto && v.texto !== v.id ? v.texto : ''] };
@@ -193,7 +195,7 @@ async function renderEtiquetas(arg) {
     $('#etqPrevia').innerHTML = `<div class="etq-prev-pags${f.a4 ? ' a4' : ''}">${paginas.join('')}</div>`;
   };
   el.querySelectorAll('[data-etq-tipo]').forEach(b => b.onclick = () => { ETQ.tipo = b.dataset.etqTipo; el.querySelectorAll('[data-etq-tipo]').forEach(x => x.classList.toggle('on', x === b)); if (ETQ.tipo !== 'n') lista(); previa(); });
-  el.querySelectorAll('input[name="etqNumModo"], #etqQtd, #etqDe, #etqAte, #etqVinc').forEach(i => i.addEventListener(i.type === 'radio' ? 'change' : 'input', previa));
+  el.querySelectorAll('input[name="etqNumModo"], #etqQtd, #etqDe, #etqAte, [data-etq-vinc]').forEach(i => i.addEventListener(i.type === 'radio' ? 'change' : 'input', previa));
   el.querySelectorAll('[data-relote]').forEach(b => b.onclick = () => { const [de, ate] = b.dataset.relote.split('-'); el.querySelector('input[name="etqNumModo"][value="reimprimir"]').checked = true; $('#etqDe').value = de; $('#etqAte').value = ate; previa(); $('#etqPrevia').scrollIntoView({ behavior: 'smooth' }); });
   let t = null;
   $('#etqOrdem').onchange = e => { try { localStorage.setItem('diagEtqOrdem', e.target.value); } catch { /* sem armazenamento */ } lista(); };
