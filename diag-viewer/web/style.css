@@ -1380,6 +1380,7 @@ kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--line-2); 
 .etq-txt { display: flex; flex-direction: column; justify-content: center; gap: .4mm; min-width: 0; max-height: 100%; overflow: hidden; line-height: 1.15; }
 .etq-tit { font-size: calc(var(--etq-h) * .075); text-transform: uppercase; letter-spacing: .06em; color: #444; }
 .etq-principal { font-size: calc(var(--etq-h) * .16); font-weight: 800; overflow-wrap: break-word; hyphens: auto; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.etq-principal.etq-1l { white-space: nowrap; display: block; overflow: hidden; font-size: min(calc(var(--etq-h) * .16), calc((var(--etq-w) - var(--etq-h) - 4.5mm) / (var(--n) * .64))); }
 .etq-principal.p1 { font-size: calc(var(--etq-h) * .12); } .etq-principal.p2 { font-size: calc(var(--etq-h) * .095); } .etq-principal.p3 { font-size: calc(var(--etq-h) * .08); }
 .etq-linha { font-size: calc(var(--etq-h) * .072); overflow: hidden; overflow-wrap: anywhere; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .etq-ip { white-space: nowrap; display: block; font-weight: 600; }
