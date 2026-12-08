@@ -32,15 +32,19 @@ async function qrSvg(texto) {
 const linhasEtq = (x, o) => {
   const e = x.et || {};
   return x.tipo === 'selb' ? [o.modelo && e.modelo, o.local && e.local, o.ip && e.ip && 'IP ' + e.ip]
-    : x.tipo === 'local' ? [o.local && e.local, o.local && e.endereco] : [e.pc];
+    : x.tipo === 'local' ? [o.local && e.local, o.local && e.endereco]
+    : [o.modelo && e.modelo, o.local && e.local, o.ip && e.ip && 'IP ' + e.ip, e.pc];
 };
 const classeLinha = (x, l) => /^IP /.test(l) ? 'etq-linha etq-ip' : 'etq-linha';
 // texto principal menor quando é comprido (nome de local), sem quebrar no meio da palavra
 const tamPrincipal = t => { const n = String(t).length; return n > 28 ? ' p3' : n > 16 ? ' p2' : n > 9 ? ' p1' : ''; };
+// código curto sem espaço (patrimônio, SELB): numa linha só, com a fonte que cabe na largura do texto
+const principalHtml = t => { t = String(t); const curto = t.length <= 16 && !/\s/.test(t);
+  return curto ? `<b class="etq-principal etq-1l" style="--n:${t.length}">${esc(t)}</b>` : `<b class="etq-principal${tamPrincipal(t)}">${esc(t)}</b>`; };
 async function etiquetaHtml(x, o) {
   const titulo = x.tipo === 'equip' ? 'Patrimônio' : x.tipo === 'local' ? 'Local' : '';
   return `<div class="etq"><div class="etq-qrbox">${await qrSvg(urlEtiqueta(x.qr[0], x.qr[1]))}</div><div class="etq-txt">
-    ${titulo ? `<small class="etq-tit">${esc(titulo)}</small>` : ''}<b class="etq-principal${tamPrincipal(x.et.principal || x.qr[1])}">${esc(x.et.principal || x.qr[1])}</b>
+    ${titulo ? `<small class="etq-tit">${esc(titulo)}</small>` : ''}${principalHtml(x.et.principal || x.qr[1])}
     ${linhasEtq(x, o).filter(Boolean).map(l => `<span class="${classeLinha(x, l)}">${esc(l)}</span>`).join('')}
     ${o.rodape ? `<small class="etq-rodape">${esc(o.rodape)}</small>` : ''}</div></div>`;
 }

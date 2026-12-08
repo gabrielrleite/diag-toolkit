@@ -1,3 +1,6 @@
+// IP que vai na etiqueta do patrimônio: só o fixo (DHCP muda, então não imprime)
+const ipEtqFicha = f => { const ip = String(f.ip || '').trim(), rede = typeof redeDe === 'function' ? redeDe(f) : f.rede || '';
+  return rede === 'dhcp' || !/^\d{1,3}(\.\d{1,3}){3}$/.test(ip) ? '' : ip; };
 'use strict';
 /*
   Busca global (Ctrl+K, "/" ou o botão do topo): impressoras/SELBs, locais, laudos, equipamentos (patrimônio ou nome do
@@ -97,7 +100,7 @@ async function dadosBusca() {
     const desc = f ? [[EQ_TIPOS[f.tipo], f.marca, f.modelo].filter(Boolean).join(' '), [f.localNome, f.setor].filter(Boolean).join(' · ')].filter(Boolean).join(' · ') : '';
     out.push({ tipo: 'equip', ic: 'monitor', id: e.k, titulo: e.patrimonio ? 'Patrimônio ' + e.patrimonio : nomes[0] || e.k.slice(2), sub: [desc, nomes.join(', ')].filter(Boolean).join(' · '),
       texto: [e.patrimonio, ...nomes, f && [f.marca, f.modelo, f.serie, f.localNome, f.setor, f.responsavel, EQ_TIPOS[f.tipo]].join(' ')].join(' '), chave: e.patrimonio || nomes[0] || '', href: verEq ? '#equip/' + encodeURIComponent(e.k) : '', qr: e.patrimonio ? ['e', e.patrimonio] : null,
-      et: { principal: e.patrimonio, pc: nomes.join(', ') } });
+      et: { principal: e.patrimonio, pc: nomes.join(', '), modelo: f ? [f.marca, f.modelo].filter(Boolean).join(' ') : '', local: f ? [f.localNome, f.setor].filter(Boolean).join(' · ') : '', ip: f ? ipEtqFicha(f) : '' } });
   }
   // etiquetas numeradas: pelo número (com ou sem zeros) e pelo que estão vinculadas; o item vinculado também acha pelo número
   for (const t of (etqNum && etqNum.tags) || []) {
