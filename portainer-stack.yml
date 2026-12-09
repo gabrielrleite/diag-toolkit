@@ -79,10 +79,15 @@ services:
       MONITOR_DIAS: ${MONITOR_DIAS:-30}
       SUPRIMENTOS_HORAS: ${SUPRIMENTOS_HORAS:-6}
       ALERTA_WEBHOOK: ${ALERTA_WEBHOOK:-}
+      # backup automático diário (Configurações › Sistema › Backup). BACKUP_PASTA: cópia extra em outro disco/NAS
+      BACKUP_PASTA: ${BACKUP_PASTA:-}
       TZ: America/Sao_Paulo
     volumes:
       - coletas:/data
       - codigo:/app
+      # cópia do backup em outro disco ou no NAS: descomente, troque o caminho do servidor e defina BACKUP_PASTA=/backup
+      # (a pasta precisa aceitar gravação do usuário 1000)
+      # - /mnt/nas/central-backup:/backup
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/info"]
       interval: 30s

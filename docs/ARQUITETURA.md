@@ -55,6 +55,7 @@ impressoras ◀── ping / SNMP ──────    diag-ocr (opcional, TrOC
 | `rotas/qr.js` | Etiqueta QR abrindo o app Android. |
 | `rotas/ocr.js`, `rotas/treino.js` | Repasse ao diag-ocr e modo treinamento. |
 | `rotas/coleta-site.js`, `rotas/downloads.js` | Pacote de coleta e downloads personalizados. |
+| `rotas/backup.js` | Backup automático diário (zip gravado arquivo por arquivo), cópia para a pasta extra, lista e download (só administrador). |
 | `rotas/mapa.js`, `rotas/app.js` | Imagens do mapa (OpenStreetMap) e app Android (APK, manifesto). |
 | `usuarios.js` | Contas, senhas (scrypt), sessões e o catálogo de módulos/permissões (`MODULOS`, `regraDaRota`). |
 | `consulta-pc.js` | Leitura dos dados enviados pelo PC (ou de uma coleta) e a sugestão para a ficha. |
@@ -70,6 +71,7 @@ impressoras ◀── ping / SNMP ──────    diag-ocr (opcional, TrOC
 - **Gravação**: todo arquivo de dados é lido e gravado dentro de `withLock('<chave>')` e gravado com `writeJsonAtomic()`. Assim, dois pedidos ao mesmo tempo não se atropelam e o arquivo nunca fica pela metade.
 - **Entrada**: todo texto vindo do navegador passa por `txt(valor, máximo)` e listas de opções são conferidas (`['a','b'].includes(x) ? x : padrão`). `readJsonBody(req, limite)` recusa corpo grande demais ou que não seja objeto/lista.
 - **Edição simultânea** (fichas de equipamento): a ficha tem `rev`, que sobe a cada gravação. O formulário manda o `rev` que abriu (ou `novo: true`); se mudou, o servidor responde **409** com `conflito`, quem e quando, e a tela pergunta antes de gravar por cima. Ficha nova parecida com outra (mesma série, ou patrimônio igual sem pontuação e zeros à esquerda) também volta 409 (`parecida`) até confirmar (`ignorarParecida`).
+- **Patrimônio trocado**: a chave da ficha é o patrimônio. Ao trocar (`POST /api/equipamentos/:patr/patrimonio`), o número antigo vai para `antigos`; o servidor acha a ficha também por ele (GET) e atualiza os vínculos das etiquetas numeradas. Na interface, `chaveEquip()` passa o número antigo para o atual (`EQ_ALIAS`, preenchido por `registrarAliasEquip()` sempre que a lista de fichas é lida): coletas e laudos guardam o número que tinham na época e não são reescritos.
 - **Links com login**: o que vai em `<a href>` ou `<img src>` (não manda cabeçalho) usa `?token=` com o **token de link** (`tokUrl()` em `servidor.js`), não a sessão: vem em `/api/eu` (`link`), só permite GET, vale 24 h e cai junto com a sessão. As imagens do mapa usam a chave do dia (`/api/mapa/chave`, `?k=`).
 - **Auditoria**: toda alteração chama `audit({ acao, ... })`. O usuário vem sozinho do pedido (`quem`).
 - **Respostas**: `json(res, código, objeto)`; erro sempre como `{ erro: 'mensagem para a pessoa' }`.
@@ -91,6 +93,7 @@ impressoras ◀── ping / SNMP ──────    diag-ocr (opcional, TrOC
 | `audit.log` | Auditoria do mês corrente (uma linha JSON por ação). |
 | `arquivo/<tipo>/` | Meses antigos (auditoria, pings, alertas...) em `.jsonl.gz`. |
 | `downloads/`, `treino/`, `mapa-ruas/`, `app/` | Downloads personalizados, treino do OCR, imagens do mapa, APK. |
+| `backups/` | Backups automáticos (`central-AAAA-MM-DD-HHMM.zip`) e `estado.json` (último resultado). Feitos por `rotas/backup.js`. |
 | `mapa-segredo` | Segredo que gera a chave diária das imagens do mapa (criado sozinho). |
 
 ### Tarefas em segundo plano

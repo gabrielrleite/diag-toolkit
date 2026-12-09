@@ -8,6 +8,7 @@ const CFG_GRUPOS = [
   ['intensivo', 'Monitoramento intensivo', 'pulso'],
   ['mapa', 'Mapa e endereços', 'local'],
   ['envios', 'Envios e anexos', 'upload'],
+  ['backup', 'Backup automático', 'arquivo'],
 ];
 const numBr = v => String(v).replace('.', ',');
 const valorTxt = (it, v) => it.tipo === 'bool' ? (v ? 'ligado' : 'desligado') : it.tipo === 'lista' ? v.join(', ') : v === '' ? '(vazio)' : (it.tipo === 'num' ? numBr(v) : v) + (it.un ? ' ' + it.un : '');
@@ -45,6 +46,7 @@ function desenharConfigSistema(box, j) {
   box.innerHTML = CFG_GRUPOS.map(([g, t, ic]) => `<div class="panel cfg-grupo" data-grupo="${g}">
       <div class="head-row"><h2>${IC(ic)}${esc(t)}</h2></div>
       <div class="cfg-campos">${por(g).map(campoCfg).join('')}</div>
+      ${g === 'backup' ? '<div id="cfgBackupEstado" class="cfg-backup"></div>' : ''}
       <div class="dlg-actions">${g === 'alertas' ? '<button type="button" class="btn ghost" data-cfg-teste>Enviar alerta de teste</button>' : ''}<small class="muted cfg-msg"></small><button type="button" class="btn" data-cfg-salvar>Salvar</button></div>
     </div>`).join('') + `
     <div class="panel"><div class="head-row"><h2>${IC('engrenagem')}Servidor (definido na stack)</h2></div>
@@ -58,6 +60,7 @@ function desenharConfigSistema(box, j) {
         <dt>App Android (APP_APK_URL)</dt><dd class="mono">${esc(S.apk)}</dd>
       </dl></div>`;
   if (typeof tornarRecolhivel === 'function') tornarRecolhivel(box, 'config');
+  const bkBox = box.querySelector('#cfgBackupEstado'); if (bkBox) renderBackupEstado(bkBox);
   // salvar um grupo: só os campos alterados
   box.querySelectorAll('[data-cfg-salvar]').forEach(b => b.onclick = async () => {
     const painel = b.closest('.cfg-grupo'), msg = painel.querySelector('.cfg-msg'), valores = {};
@@ -95,6 +98,38 @@ function desenharConfigSistema(box, j) {
     alert(r && r.ok && jj.enviado !== false ? 'Alerta de teste enviado. Confira no Teams, Chat, Discord ou ntfy.' : 'Não foi enviado: ' + (jj.erro || (jj.status ? 'o webhook respondeu ' + jj.status : 'confira o endereço do webhook e salve antes de testar.')));
   };
 }
+// backup: último resultado, lista para baixar e "Fazer backup agora" (só administrador: o arquivo tem todos os dados)
+const tamBr = b => b >= 1048576 ? (b / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
+async function renderBackupEstado(el) {
+  el.innerHTML = '<p class="muted">Carregando os backups…</p>';
+  const r = await api('api/backup').catch(() => null);
+  const j = r ? await r.json().catch(() => ({})) : {};
+  if (!r || !r.ok) { el.innerHTML = `<p class="muted">${esc(j.erro || 'Os backups precisam de conexão com o servidor.')}</p>`; return; }
+  const u = j.ultimo, ok = j.ultimoOk;
+  const quando = x => new Date(x.em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+  const linhaUlt = !u ? '<span class="badge warn">nenhum backup feito ainda</span>'
+    : u.erro ? `<span class="badge err">falhou em ${esc(quando(u))}</span> ${esc(u.erro)}${ok ? ` · último que deu certo: ${esc(quando(ok))}` : ''}`
+    : `<span class="badge ok">ok</span> ${esc(quando(u))} · ${u.arquivos} arquivos · ${tamBr(u.bytes)}`;
+  const pasta = u && u.pasta ? (u.pasta.ok ? ` · <span class="badge ok">copiado para ${esc(u.pasta.caminho)}</span>` : ` · <span class="badge err">não copiou para ${esc(u.pasta.caminho)}</span> ${esc(u.pasta.erro)}`) : '';
+  const pul = u && u.pulados && u.pulados.length ? `<p class="muted">Ficaram de fora por passar de 200 MB: ${u.pulados.map(p => esc(p.arquivo) + ' (' + tamBr(p.bytes) + ')').join(', ')}.</p>` : '';
+  el.innerHTML = `<h3>Backups</h3>
+    <p>${linhaUlt}${pasta}</p>${pul}
+    ${j.ativo ? '' : '<p><span class="badge warn">backup automático desligado</span></p>'}
+    ${!j.pasta ? '<p class="muted">Os backups estão só na pasta de dados (mesmo disco). Para proteger contra falha do disco, monte um volume em outro disco ou no NAS e informe a pasta acima.</p>' : ''}
+    ${j.backups.length ? `<div class="tablewrap"><table><thead><tr><th class="nosort">Backup</th><th class="nosort">Tamanho</th><th class="nosort"></th></tr></thead><tbody>${j.backups.map(b => `<tr><td>${esc(b.nome)}</td><td>${tamBr(b.bytes)}</td>
+      <td><a class="btn small ghost" href="${esc('api/backup/' + b.nome + tokUrl('?'))}" download>${IC('download')}Baixar</a></td></tr>`).join('')}</tbody></table></div>` : ''}
+    <div class="dlg-actions"><small class="muted" data-bk-msg></small><button type="button" class="btn" data-bk-agora>${IC('arquivo')}Fazer backup agora</button></div>`;
+  el.querySelector('[data-bk-agora]').onclick = async e => {
+    const b = e.currentTarget, msg = el.querySelector('[data-bk-msg]');
+    b.disabled = true; msg.textContent = 'Fazendo o backup…';
+    const rr = await api('api/backup', { method: 'POST' }).catch(() => null);
+    const jj = rr ? await rr.json().catch(() => ({})) : {};
+    b.disabled = false;
+    if (!rr || !rr.ok) { msg.textContent = ''; alert(jj.erro || 'Sem conexão com o servidor.'); }
+    renderBackupEstado(el);
+  };
+}
+
 // limites novos valem já nas telas abertas (sem esperar a próxima leitura)
 function aplicarConfigNaTela(j) {
   const v = k => (j.itens.find(i => i.k === k) || {}).valor;

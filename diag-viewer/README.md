@@ -25,6 +25,7 @@ Módulos:
 - **Equipamentos**: histórico por patrimônio (coletas e laudos).
   - **Edição ao mesmo tempo:** se outra pessoa gravou a ficha depois que você a abriu, a Central avisa quem e quando e pergunta antes de gravar por cima (antes, a última gravação apagava a outra sem aviso).
   - **Ficha parecida:** ao criar uma ficha com a mesma série de outra, ou com o mesmo patrimônio escrito de outro jeito ("02658" e "2658", "02658-6" e "026586"), a Central mostra a existente e pede confirmação.
+  - **Trocar nº** (na ficha): número digitado errado ou plaqueta nova. A ficha, a foto, os atendimentos e as etiquetas numeradas passam para o número novo, e o histórico registra a troca. O número antigo fica guardado na ficha ("antes: …") e continua achando o equipamento: coletas e laudos antigos, busca, links salvos e a etiqueta QR do patrimônio já impressa. Não aceita um número que já tenha ficha ou que já tenha sido de outro equipamento; criar ficha nova com um número antigo pede confirmação.
   - **Patrimônio com barra** ("02658/7") é aceito e guardado como "02658 7"; antes quebrava o link da ficha.
 - **Downloads** (`http://SERVIDOR/download/`, link no topo):
   - *Diagnóstico do computador*: `diag-diagnostico.zip` (`diagnostico.bat`/`.ps1`) para manutenção: saúde, erros, dispositivos com problema, serviços, impressoras, rede e conectividade, ativação, antivírus, programas. Envia com `X-Tipo: diagnostico`; no site abre direto na aba Saúde e vira laudo com um clique.
@@ -125,6 +126,7 @@ O comprovante fica em `<coleta>.zip.envio.txt`.
 ## Tokens
 
 - `UPLOAD_TOKEN`: obrigatório para receber coletas.
+- **Backup automático** (Configurações › Sistema › Backup automático): todo dia no horário escolhido (padrão 02:30, `BACKUP_HORA`; se o servidor estava desligado, sai quando ele volta) grava `DATA/backups/central-AAAA-MM-DD-HHMM.zip` com os cadastros e o histórico (fichas e fotos, etiquetas, laudos e PDFs, modelos, recebimentos, locais, SELBs, estoque, histórico das impressoras, usuários, configurações, auditoria). Ficam de fora os `.zip` (coletas originais dos PCs, pacotes de download), as imagens do mapa e o APK. Guarda os dos últimos 14 dias (`BACKUP_DIAS`) e, com `BACKUP_PASTA` (um volume em outro disco ou no NAS), copia cada um para lá. Só administradores veem, baixam e pedem "Fazer backup agora" (o arquivo tem `usuarios.json`). Como montar a pasta e restaurar: `docs/INSTALAR-PORTAINER.txt`, seção *Dados e backup*.
 - `READ_TOKEN`: se definido, a interface pede o token para listar/baixar. Recomendado.
 - **Links de download** (coleta, anexos, PDF assinado, planilhas) levam no endereço um **token de link** próprio (`?token=L.…`), não a sessão: só serve para baixar (GET), vale 24 h e deixa de valer quando a sessão sai. Assim a sessão não fica no histórico do navegador nem em logs de proxy. No modo só com `READ_TOKEN` (sem usuários), o link ainda leva o `READ_TOKEN`.
 - A Central não abre dentro de outro site (`frame-ancestors 'none'` e `X-Frame-Options: DENY`).

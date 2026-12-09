@@ -44,6 +44,7 @@ const { treinoRoute } = require('./rotas/treino');
 const { pacoteColeta } = require('./rotas/coleta-site');
 const { downloadsRoute } = require('./rotas/downloads');
 const { chaveMapaRoute, ruasMapa } = require('./rotas/mapa');
+const { backupRoute } = require('./rotas/backup');
 const { APP_APK_ARQ, APP_APK_URL, APP_ORIGEM, manifestoApp, versaoApkLocal } = require('./rotas/app');
 
 const server = http.createServer(async (req, res) => {
@@ -135,7 +136,7 @@ const server = http.createServer(async (req, res) => {
     if (qd && req.method === 'GET') { req.resume(); return json(res, 200, { url: await linkSecretoEtq(qd[1]) || null }); }
     const en = p.match(/^\/api\/etiquetas-num(?:\/(lote)|\/(\d{1,6})(?:\/(servicos)(?:\/([0-9a-f]{10}))?)?)?$/);
     if (en) return await etiquetasNumRoute(req, res, url, en[2], en[1] || en[3], en[4]);
-    const eqf = p.match(/^\/api\/equipamentos(?:\/([^/]{1,120})(?:\/(foto|servicos|consulta)(?:\/([0-9a-f]{10}))?)?)?$/);
+    const eqf = p.match(/^\/api\/equipamentos(?:\/([^/]{1,120})(?:\/(foto|servicos|consulta|patrimonio)(?:\/([0-9a-f]{10}))?)?)?$/);
     if (eqf) return await equipamentosRoute(req, res, url, eqf[1], eqf[2], eqf[3]);
     const es = p.match(/^\/api\/estoque(?:\/([0-9a-f]{10}))?(?:\/(mov))?$/);
     if (es) return await estoqueRoute(req, res, url, es[1], es[2]);
@@ -154,6 +155,8 @@ const server = http.createServer(async (req, res) => {
     if (cp) return await cepRoute(req, res, url, cp[1]);
     if (p === '/api/endereco/busca') return await buscaLugarRoute(req, res, url);
     if (p === '/api/config') return await configRoute(req, res, url);
+    const bk = p.match(/^\/api\/backup(?:\/(central-[0-9-]{15}\.zip))?$/);
+    if (bk) return await backupRoute(req, res, url, bk[1]);
     const lg = p.match(/^\/api\/receb-locais\/([0-9a-f]{10})\/posicao$/);
     if (lg) return await posicaoLocalRoute(req, res, url, lg[1]);
     const lc = p.match(/^\/api\/receb-locais(?:\/([^/]+))?$/);

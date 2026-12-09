@@ -351,7 +351,35 @@ Volume diag-viewer_coletas (/data no container):
   audit.log           envios, recusas, downloads, laudos criados/alterados,
                       anexos adicionados/removidos (com IP e horário)
 
-Backup (terminal do servidor):
+  equipamentos.json, equip-fotos/, etiquetas.json, usuarios.json, config.json
+                      fichas, fotos, etiquetas, contas e configurações
+  backups/            backups automáticos (central-AAAA-MM-DD-HHMM.zip)
+
+Backup automático (Configurações > Sistema > Backup automático):
+  Todo dia, no horário escolhido (padrão 02:30), a Central grava um .zip em
+  backups/ com os cadastros e o histórico, e guarda os dos últimos 14 dias.
+  Ficam de fora os .zip das coletas originais e dos pacotes de download, as
+  imagens do mapa e o APK. Só administradores veem e baixam os backups.
+
+  IMPORTANTE: backups/ fica no mesmo disco dos dados. Para proteger contra
+  falha do disco, faça também a cópia em outro disco ou no NAS:
+  1. Crie a pasta no servidor (ex.: /mnt/nas/central-backup) e dê permissão
+     ao usuário 1000:  chown 1000:1000 /mnt/nas/central-backup
+  2. Na stack, descomente a linha "- /mnt/nas/central-backup:/backup" (em
+     volumes do diag-viewer) e defina a variável BACKUP_PASTA=/backup.
+  3. Update the stack. Em Configurações > Sistema > Backup automático use
+     "Fazer backup agora" e confira "copiado para /backup".
+
+Restaurar um backup:
+  1. Portainer > Containers > diag-viewer > Stop.
+  2. No terminal do servidor (troque o nome do arquivo):
+     docker run --rm -v diag-viewer_coletas:/data -v /mnt/nas/central-backup:/b alpine \
+       sh -c 'cd /data && unzip -o /b/central-2026-12-09-0230.zip'
+     (os arquivos do backup substituem os atuais; coletas originais e
+     pacotes que não estão no backup continuam no volume)
+  3. Start no container.
+
+Cópia completa do volume (inclui as coletas originais; terminal do servidor):
   docker run --rm -v diag-viewer_coletas:/data -v "$PWD":/b alpine tar czf /b/diag-backup.tgz -C /data .
 
 

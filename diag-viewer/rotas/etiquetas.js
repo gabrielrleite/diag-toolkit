@@ -28,6 +28,15 @@ function limparVinculo(v) {
   // patrimônio: a mesma chave da ficha (chavePatr: barra vira espaço)
   return { tipo, id: tipo === 'i' ? id.toUpperCase() : tipo === 'livre' ? '' : tipo === 'e' ? id.replace(/[/\\]+/g, ' ').replace(/\s+/g, ' ').trim() : id, texto };
 }
+// patrimônio trocado (rotas/equipamentos.js): as etiquetas numeradas vinculadas ao número antigo passam para o novo
+async function renomearVinculoEquip(antes, depois) {
+  return withLock('etiquetas-num', async () => {
+    const e = await lerEtiquetasNum(); let n = 0;
+    for (const t of Object.values(e.tags)) if (t.vinculo && t.vinculo.tipo === 'e' && t.vinculo.id === antes) { t.vinculo = { ...t.vinculo, id: depois }; n++; }
+    if (n) await writeJsonAtomic(ETQ_FILE, e);
+    return n;
+  });
+}
 const linkSecretoEtq = async n => { const t = (await lerEtiquetasNum()).tags[+n]; return (t && t.redireciona) || ''; };
 const resumoEtq = t => ({ n: t.n, lote: t.lote, vinculo: t.vinculo || null, vinculadoEm: t.vinculadoEm || null, servicos: (t.servicos || []).length, ultimo: (t.servicos || []).slice(-1)[0] || null });
 async function etiquetasNumRoute(req, res, url, num, acao, sid) {
@@ -98,6 +107,6 @@ async function etiquetasNumRoute(req, res, url, num, acao, sid) {
   return json(res, out.code, out.erro ? { erro: out.erro } : out.obj);
 }
 
-Object.assign(module.exports, {
+Object.assign(module.exports, { renomearVinculoEquip,
   etiquetasNumRoute, linkSecretoEtq,
 });
