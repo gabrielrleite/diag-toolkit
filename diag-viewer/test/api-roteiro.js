@@ -216,6 +216,20 @@ async function roteiro({ log = () => {} } = {}) {
     await pedir('histórico de suprimentos', 'GET', '/api/suprimentos/historico?selb=SELB777');
     await pedir('liga intensivo', 'POST', '/api/suprimentos/intensivo', { selbs: ['SELB777'], min: 5, ate: new Date(Date.now() + 86400000).toISOString() });
     await pedir('desliga intensivo', 'POST', '/api/suprimentos/intensivo', { selbs: ['SELB777'], parar: true });
+    // contadores de páginas: leituras com contador no histórico (o SNMP de 127.0.0.1 não responde): 900 antes do mês, 1000 e 1500 dentro
+    {
+      const mon = path.join(dir, 'recebimentos', 'monitor'), agora = new Date(), ini = new Date(agora.getFullYear(), agora.getMonth(), 1);
+      const lin = (t, c) => JSON.stringify({ t: t.toISOString(), s: 'SELB777', i: [], c }) + '\n';
+      const antes = new Date(ini.getTime() - 3600000), dentro = new Date(ini.getTime() + 3600000), fim = new Date(Math.max(dentro.getTime() + 60000, agora.getTime() - 60000));
+      fs.appendFileSync(path.join(mon, `suprimentos-${antes.toISOString().slice(0, 7)}.jsonl`), lin(antes, 900));
+      fs.appendFileSync(path.join(mon, `suprimentos-${dentro.toISOString().slice(0, 7)}.jsonl`), lin(dentro, 1000));
+      fs.appendFileSync(path.join(mon, `suprimentos-${fim.toISOString().slice(0, 7)}.jsonl`), lin(fim, 1500));
+    }
+    v.contadores = (await pedir('contadores do mês', 'GET', '/api/suprimentos/contadores')).dados;
+    await pedir('contadores em planilha', 'GET', '/api/suprimentos/contadores?formato=csv');
+    await pedir('contadores: período invertido', 'GET', '/api/suprimentos/contadores?de=2026-05-10&ate=2026-05-01');
+    await pedir('página de contadores inválida', 'PUT', '/api/suprimentos/contadores', { marca: 'Epson', caminho: 'http://outro/x' });
+    await pedir('página de contadores', 'PUT', '/api/suprimentos/contadores', { marca: 'Epson', caminho: '/contadores.html' });
     await pedir('remove SELB', 'DELETE', '/api/receb-selbs/SELB777');
 
     // ---------------------------------------------------------------- recebimentos, locais (categorias, padrões, unificar)

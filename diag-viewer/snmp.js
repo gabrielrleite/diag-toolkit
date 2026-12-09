@@ -168,7 +168,17 @@ const MIB = {
   corIdx: '1.3.6.1.2.1.43.11.1.1.3', classe: '1.3.6.1.2.1.43.11.1.1.4', tipo: '1.3.6.1.2.1.43.11.1.1.5', desc: '1.3.6.1.2.1.43.11.1.1.6',
   max: '1.3.6.1.2.1.43.11.1.1.8', nivel: '1.3.6.1.2.1.43.11.1.1.9', corante: '1.3.6.1.2.1.43.12.1.1.4',
   modelo: '1.3.6.1.2.1.25.3.2.1.3', serie: '1.3.6.1.2.1.43.5.1.1.17', sysDescr: '1.3.6.1.2.1.1.1',
+  // contador de páginas (prtMarkerTable): unidade e total desde a fabricação, por marcador (motor de impressão)
+  contUnid: '1.3.6.1.2.1.43.10.2.1.3', contTotal: '1.3.6.1.2.1.43.10.2.1.4',
 };
+const UNID_CONT = { 3: '1/10000 pol.', 4: 'micrômetros', 5: 'caracteres', 6: 'linhas', 7: 'impressões', 8: 'folhas', 9: 'linhas de pontos', 11: 'horas', 16: 'pés', 17: 'metros' };
+// contador total da impressora (o do primeiro marcador; impressoras com mais de um motor também levam a lista)
+function contadorDe(tot, unid) {
+  const m = [...tot].filter(([, v]) => typeof v === 'number' && v >= 0).sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }))
+    .map(([k, v]) => ({ idx: k, total: v, unidade: UNID_CONT[unid.get(k)] || '' }));
+  if (!m.length) return null;
+  return { total: m[0].total, unidade: m[0].unidade, ...(m.length > 1 ? { marcadores: m } : {}) };
+}
 const TIPO_TXT = { 3: 'toner', 4: 'toner residual', 5: 'tinta', 6: 'cartucho de tinta', 8: 'tinta residual', 9: 'cilindro (drum)', 10: 'revelador',
   15: 'fusor', 18: 'unidade de limpeza', 20: 'unidade de transferência', 21: 'cartucho de toner' };
 const texto = v => Buffer.isBuffer(v) ? v.toString('utf8').replace(/\u0000+$/g, '').replace(/[\u0000-\u001f]/g, ' ').trim() : String(v ?? '');
@@ -267,6 +277,8 @@ async function lerSuprimentos(ip, comunidade = 'public', opc = {}) {
     serie: texto([...col(MIB.serie).values()][0]), itens,
   };
   r.sysDescr = texto([...col(MIB.sysDescr).values()][0]);
+  const cont = contadorDe(col(MIB.contTotal), col(MIB.contUnid));
+  if (cont) r.contador = cont;
   await completarBrother(ip, comunidade, opc, versao, r);
   r.ms = Date.now() - t0;
   r.equipamento = equipamentoDe(r);
@@ -302,4 +314,4 @@ function equipamentoDe(r) {
   return out;
 }
 
-module.exports = { percorrer, sondar, lerSuprimentos, equipamentoDe, classificar, codigoDe, nivelBrother, definirLimites, estadoPct, get LIMITE_BAIXO() { return LIMITE_BAIXO; }, get LIMITE_VAZIO() { return LIMITE_VAZIO; }, _ber: { mensagem, decodificar, oid, int, tlv, seq } };
+module.exports = { percorrer, sondar, lerSuprimentos, contadorDe, equipamentoDe, classificar, codigoDe, nivelBrother, definirLimites, estadoPct, get LIMITE_BAIXO() { return LIMITE_BAIXO; }, get LIMITE_VAZIO() { return LIMITE_VAZIO; }, _ber: { mensagem, decodificar, oid, int, tlv, seq } };

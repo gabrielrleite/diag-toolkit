@@ -78,6 +78,7 @@ async function renderReceb(arg) {
   if (arg === 'suprimentos') return renderSuprimentosResumo();
   if (arg === 'trocas') return renderTrocasPagina();
   if (arg === 'intensivo') return renderIntensivoPagina();
+  if (arg === 'contadores') return renderContadoresPagina();
   if (arg === 'codigos') return renderCodigosPagina();
   if (arg && arg.split('~')[0] === 'relatorio-trocas') return renderRelatorioTrocas(arg.split('~').slice(1).join('~'));
   if (arg === 'estoque') return renderEstoque();

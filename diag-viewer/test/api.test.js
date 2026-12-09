@@ -131,6 +131,11 @@ const ESPERADO = new Map([
   ["histórico de suprimentos", 200],
   ["liga intensivo", 200],
   ["desliga intensivo", 200],
+  ["contadores do mês", 200],
+  ["contadores em planilha", 200],
+  ["contadores: período invertido", 400],
+  ["página de contadores inválida", 400],
+  ["página de contadores", 200],
   ["remove SELB", 200],
   ["folha sem dados", 201],
   ["folha", 201],
@@ -224,6 +229,10 @@ test('API de ponta a ponta', { timeout: 120000 }, async () => {
   assert.strictEqual(pc.marca, 'Dell'); assert.strictEqual(pc.processador, 'Intel Core i5-10500');
   assert.strictEqual(por.get('QR com link secreto').corpo.local, 'https://example.com/video');
   assert.strictEqual(por.get('QR de equipamento').corpo.local, '../../#qr/e/026586');
+  // contadores: 900 antes do mês, 1500 na última leitura = 600 páginas no mês
+  const c777 = por.get('contadores do mês').corpo.impressoras.find(i => i.selb === 'SELB777');
+  assert.deepStrictEqual([c777.inicio.v, c777.fim.v, c777.paginas, c777.parcial], [900, 1500, 600, false]);
+  assert.strictEqual(por.get('página de contadores').corpo.paginas.Epson, '/contadores.html');
   const acoes = por.get('ações auditadas').corpo;
   for (const a of ['login', 'usuario_criado', 'equip_cadastrado', 'equip_consulta_recebida', 'etiqueta_vinculada', 'laudo_criado', 'envio_recebido', 'envio_recusado'])
     assert.ok(acoes.includes(a), 'auditoria sem ' + a);

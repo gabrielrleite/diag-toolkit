@@ -47,7 +47,7 @@ impressoras ◀── ping / SNMP ──────    diag-ocr (opcional, TrOC
 | `rotas/locais.js` | Locais com endereço, categorias, CEP e mapa (Nominatim), textos personalizáveis. |
 | `rotas/selbs.js` | Cadastro das impressoras/scanners (SELBs). |
 | `rotas/monitor.js` | Ping das impressoras, quedas, pausas e alertas. **Só IPs de impressoras: PCs nunca são pingados.** |
-| `rotas/suprimentos.js` | Níveis de tinta/toner por SNMP, trocas, códigos por modelo, monitoramento intensivo. |
+| `rotas/suprimentos.js` | Níveis de tinta/toner e contador de páginas por SNMP, trocas, contadores por período, códigos por modelo, monitoramento intensivo. |
 | `rotas/estoque.js` | Estoque de suprimentos e movimentações. |
 | `rotas/etiquetas.js` | Etiquetas numeradas (QR em branco), vínculos, serviços. |
 | `rotas/equipamentos.js` | Ficha do equipamento (patrimônio), componentes, atendimentos, foto. |
@@ -81,7 +81,7 @@ impressoras ◀── ping / SNMP ──────    diag-ocr (opcional, TrOC
 | `laudos/` | Um JSON por laudo, revisões (`.rN.json.bak`), PDFs preparados/assinados, `seq-AAAA.txt`. |
 | `modelos/` | Modelos de laudo. |
 | `recebimentos/` | Folhas (uma por arquivo), `locais.json`, `selbs.json`, `estoque.json`, `codigos.json`, `textos.json`, `entrega-campos.json`. |
-| `recebimentos/monitor/` | Ping por dia (`ping-AAAA-MM-DD.jsonl`), quedas, alertas, suprimentos, histórico mensal, trocas, intensivo. |
+| `recebimentos/monitor/` | Ping por dia (`ping-AAAA-MM-DD.jsonl`), quedas, alertas, suprimentos, histórico mensal (com o contador de páginas), trocas, intensivo, `contador-paginas.json`. |
 | `equipamentos.json`, `equip-fotos/` | Fichas dos equipamentos e fotos das plaquetas. |
 | `etiquetas.json` | Etiquetas numeradas, lotes e vínculos. |
 | `usuarios.json` | Contas, sessões e acesso de visitante. |
@@ -111,7 +111,7 @@ JavaScript puro, um arquivo por tela, carregados por `index.html` na ordem certa
 | `laudos.js`, `laudo-documento.js`, `laudo-modelos.js`, `assinatura.js` | Laudos: lista e editor, documento impresso, modelos, assinatura. |
 | `equipamentos.js`, `equip-ficha.js` | Lista de equipamentos; ficha, atendimentos e consulta do PC. |
 | `etiquetas.js` | Etiquetas QR e numeradas (impressão). |
-| `monitor.js`, `receb-intensivo.js`, `receb-relatorio.js` | Impressoras: status, suprimentos, intensivo, trocas. |
+| `monitor.js`, `receb-intensivo.js`, `receb-relatorio.js`, `receb-contadores.js` | Impressoras: status, suprimentos, intensivo, trocas, contadores. |
 | `recebimentos.js`, `receb-importar.js`, `receb-leitura.js`, `receb-ocr.js` | Folhas de recebimento: lista e editor, importação, leitura com OCR (grade, células, motor). |
 | `receb-locais.js`, `receb-selbs.js`, `receb-treino.js`, `receb-manual.js`, `receb-mapa.js`, `receb-estoque.js`, `receb-textos.js` | Locais, SELBs, treinamento do OCR, entrega manual, mapa, estoque, textos. |
 | `config.js`, `downloads.js`, `auditoria.js`, `xaml-previa.js` | Configurações, downloads personalizados, auditoria, prévia das janelas dos scripts. |

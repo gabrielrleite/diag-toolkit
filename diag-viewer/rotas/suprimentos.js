@@ -4,7 +4,9 @@
   config.SUPR_HORAS horas (ou em horários fixos), trocas detectadas pelo salto do nível, troca antecipada,
   códigos por modelo e monitoramento intensivo (leituras a cada poucos minutos por um prazo).
   Dados em DATA/recebimentos/monitor/ (suprimentos, histórico mensal, trocas, intensivo) e codigos.json.
-  Rotas: /api/suprimentos (+ /ler, /testar, /historico, /cadastro, /codigos, /trocas, /intensivo).
+  Contador de páginas: lido junto (mesma consulta SNMP) e guardado no histórico (campo c); /contadores calcula as páginas
+  de um período e guarda o endereço da página de contadores de cada marca (contador-paginas.json).
+  Rotas: /api/suprimentos (+ /ler, /testar, /historico, /cadastro, /codigos, /trocas, /intensivo, /contadores).
 */
 const fs = require('fs');
 const fsp = require('fs').promises;
@@ -63,7 +65,7 @@ function lerEProcessar(c) {
     supr.selbs[k] = { selb: c.selb, ...r };
     if (r.ok) await alertasSuprimento(c, ant, r).catch(e => console.error('alertas:', e.message));
     if (r.ok) await registrarTrocas(c, ant, r).catch(e => console.error('trocas:', e.message));
-    return { r, linha: r.ok ? JSON.stringify({ t: r.lidoEm, s: c.selb, i: r.itens.map(i => [i.item, i.pct, i.estado, i.desc]) }) : null };
+    return { r, linha: r.ok ? JSON.stringify({ t: r.lidoEm, s: c.selb, i: r.itens.map(i => [i.item, i.pct, i.estado, i.desc]), ...(r.contador ? { c: r.contador.total } : {}) }) : null };
   })().finally(() => lendoSelb.delete(k));
   lendoSelb.set(k, p);
   return p;
@@ -308,6 +310,7 @@ setTimeout(() => trocasDoHistorico().catch(e => console.error('trocas:', e.messa
 async function suprimentosRoute(req, res, url, acao) {
   if (!canRead(req, url)) { req.resume(); return json(res, 401, { erro: 'Token de leitura necessário.' }); }
   if (acao === 'intensivo') return intensivoRoute(req, res);
+  if (acao === 'contadores') return contadoresRoute(req, res, url);
   if (acao === 'testar') {
     // teste avulso (botão "Testar leitura" no cadastro): não grava nada
     if (req.method !== 'POST') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
@@ -412,6 +415,87 @@ async function suprimentosRoute(req, res, url, acao) {
   for (const r of Object.values(selbs)) if (r.ok && r.itens) r.itens = r.itens.map(i => i.pct != null ? { ...i, estado: snmp.estadoPct(i.pct) } : i);
   json(res, 200, { horas: config.SUPR_HORAS, rodada: supr.rodada, lendo: !!suprRodando, inicio: CFG.suprInicio, proxima: SUP_AG.proxima, proximaMotivo: SUP_AG.motivo, falha: SUP_AG.falha, limites: { baixo: CFG.limiteBaixo, vazio: CFG.limiteVazio }, selbs });
 }
+// ---- contadores de páginas: valor no início e no fim de um período, pelas leituras do histórico (as que deram certo).
+// Início = última leitura antes do período (ou a primeira dentro dele, "parcial"); fim = última leitura até o fim.
+const PAG_FILE = path.join(MON_DIR, 'contador-paginas.json');
+// página da impressora onde ficam os contadores (abre no navegador de quem usa, pelo IP); ajustável por marca
+const PAGINAS_PADRAO = {
+  HP: '/hp/device/InternalPages/Index?id=UsagePage',
+  Epson: '/PRESENTATION/ADVANCED/INFO_PRTINFO/TOP',
+  Brother: '/general/information.html?kind=item',
+  Ricoh: '/web/guest/pt/websys/status/getUnificationCounter.cgi',
+};
+async function lerPaginasCont() { try { return { ...PAGINAS_PADRAO, ...JSON.parse(await fsp.readFile(PAG_FILE, 'utf8')) }; } catch { return { ...PAGINAS_PADRAO }; } }
+const dataDia = v => { v = String(v || ''); return /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v)) ? v : ''; };
+async function contadoresRoute(req, res, url) {
+  if (req.method === 'PUT') {
+    // { marca, caminho }: caminho vazio = sem página de contadores (abre a página inicial); { padrao: true } = volta ao padrão
+    let b; try { b = await readJsonBody(req); } catch { return json(res, 400, { erro: 'Dados inválidos.' }); }
+    const marca = txt(b.marca, 40).trim(), caminho = txt(b.caminho, 300).trim();
+    if (!marca) return json(res, 400, { erro: 'Informe a marca.' });
+    // só o caminho dentro da impressora (o endereço é sempre http://IP da impressora)
+    if (caminho && (!caminho.startsWith('/') || caminho.startsWith('//') || /[\s\\<>"]/.test(caminho))) return json(res, 400, { erro: 'O caminho deve começar com / (ex.: /contadores.html), sem o IP.' });
+    await withLock('contador-paginas', async () => {
+      let db = {}; try { db = JSON.parse(await fsp.readFile(PAG_FILE, 'utf8')); } catch { /* primeira vez */ }
+      if (caminho) db[marca] = caminho; else if (PAGINAS_PADRAO[marca]) db[marca] = ''; else delete db[marca];
+      if (!caminho && b.padrao && PAGINAS_PADRAO[marca]) delete db[marca];
+      await writeJsonAtomic(PAG_FILE, db);
+    });
+    await audit({ acao: 'contador_pagina', marca, caminho, ip: ipOf(req) });
+    return json(res, 200, { paginas: await lerPaginasCont() });
+  }
+  if (req.method !== 'GET') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
+  // período: de/até (AAAA-MM-DD, dias inteiros no horário do servidor); padrão = do dia 1 do mês até hoje
+  const hoje = new Date(), p2 = n => String(n).padStart(2, '0');
+  const de = dataDia(url.searchParams.get('de')) || `${hoje.getFullYear()}-${p2(hoje.getMonth() + 1)}-01`;
+  const ate = dataDia(url.searchParams.get('ate')) || `${hoje.getFullYear()}-${p2(hoje.getMonth() + 1)}-${p2(hoje.getDate())}`;
+  if (ate < de) return json(res, 400, { erro: 'O fim do período é antes do início.' });
+  const ini = new Date(de + 'T00:00:00').getTime(), fim = new Date(ate + 'T23:59:59.999').getTime();
+  const pts = new Map(); // SELB -> { antes, primeiro, ultimo } ({t, v})
+  const ateMes = new Date(fim).toISOString().slice(0, 7);
+  for (const n of (await fsp.readdir(MON_DIR).catch(() => [])).filter(n => /^suprimentos-\d{4}-\d{2}\.jsonl$/.test(n)).sort()) {
+    if (n.slice(12, 19) > ateMes) continue;
+    for (const l of (await fsp.readFile(path.join(MON_DIR, n), 'utf8').catch(() => '')).split('\n')) {
+      if (!l || !l.includes('"c":')) continue;
+      let o; try { o = JSON.parse(l); } catch { continue; } // linha incompleta
+      if (typeof o.c !== 'number') continue;
+      const q = Date.parse(o.t); if (!(q <= fim)) continue;
+      const k = chaveSelbRec(o.s), e = pts.get(k) || {}, pt = { t: o.t, v: o.c };
+      if (q < ini) { if (!e.antes || q >= Date.parse(e.antes.t)) e.antes = pt; }
+      else { if (!e.primeiro || q < Date.parse(e.primeiro.t)) e.primeiro = pt; if (!e.ultimo || q >= Date.parse(e.ultimo.t)) e.ultimo = pt; }
+      pts.set(k, e);
+    }
+  }
+  const locs = await ultimosLocais(), principal = principalDe((await lerLocais()).locais);
+  const impressoras = (await lerSelbsCad()).selbs.filter(c => ipOk(c.ip)).map(c => {
+    const k = chaveSelbRec(c.selb), r = supr.selbs[k] || {}, e = pts.get(k) || {};
+    const inicio = e.antes || e.primeiro || null, final = e.ultimo || null;
+    const local = c.local || ((locs.get(k) || {}).local || '');
+    const eq = r.equipamento || {};
+    const o = {
+      selb: c.selb, ip: c.ip, marca: c.marca || eq.marca || '', modelo: c.modelo || eq.modelo || r.modelo || '', serie: c.serie || r.serie || '',
+      local, localPrincipal: principal(local), unidade: (r.contador && r.contador.unidade) || '',
+      inicio, fim: final, parcial: !!(inicio && !e.antes),
+      ultimaLeitura: r.lidoEm ? { t: r.lidoEm, ok: !!r.ok, erro: r.ok ? '' : r.erro || '', semContador: !!(r.ok && !r.contador) } : null,
+    };
+    if (inicio && final && final !== inicio) {
+      const d = final.v - inicio.v;
+      if (d >= 0) o.paginas = d; else o.reiniciado = true; // contador voltou (placa trocada ou zerado)
+    } else if (inicio && final) o.paginas = 0;
+    return o;
+  }).sort((a, b) => a.selb.localeCompare(b.selb, 'pt', { numeric: true }));
+  if (url.searchParams.get('formato') === 'csv') {
+    const cel = v => { const x = String(v ?? ''); return /[;"\r\n]/.test(x) || /^[=+\-@]/.test(x) ? '"' + (/^[=+\-@]/.test(x) ? "'" : '') + x.replace(/"/g, '""') + '"' : x; };
+    const dt = iso => { if (!iso) return ''; const d = new Date(iso); return `${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${d.getFullYear()} ${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+    const linhas = [['SELB', 'Marca', 'Modelo', 'Nº de série', 'IP', 'Local principal', 'Local', 'Contador no início', 'Lido em', 'Contador no fim', 'Lido em', 'Páginas no período', 'Observação'].join(';'),
+      ...impressoras.map(i => [i.selb, i.marca, i.modelo, i.serie, i.ip, i.localPrincipal, i.local, i.inicio ? i.inicio.v : '', dt(i.inicio && i.inicio.t), i.fim ? i.fim.v : '', dt(i.fim && i.fim.t),
+        i.paginas ?? '', i.reiniciado ? 'contador reiniciado no período' : i.parcial ? 'primeira leitura dentro do período' : !i.inicio ? 'sem leitura do contador' : ''].map(cel).join(';'))];
+    res.writeHead(200, { ...SEC, 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="contadores-${de}-a-${ate}.csv"`, 'Cache-Control': 'no-store' });
+    return res.end('﻿' + linhas.join('\r\n') + '\r\n');
+  }
+  json(res, 200, { de, ate, rodada: supr.rodada, horas: config.SUPR_HORAS, paginas: await lerPaginasCont(), padrao: PAGINAS_PADRAO, impressoras });
+}
+
 // ---- agenda da leitura automática: a cada SUPR_HORAS; com horário inicial (ex.: 12:00), nos horários 12:00 + n × intervalo
 // do dia (no fuso configurado); sem ele, contando da última rodada. Rodada que falha por problema do SERVIDOR (erro
 // interno, disco, ou nenhuma impressora respondeu — rede do servidor) é repetida em suprRetentarMin, até suprTentativas vezes.
