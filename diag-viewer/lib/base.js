@@ -32,8 +32,9 @@ fs.mkdirSync(DIR, { recursive: true });
 
 const SEC = {
   // wasm-unsafe-eval: o OCR (Tesseract) roda em WebAssembly no navegador
-  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'",
+  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", // frame-ancestors: a Central não abre dentro de outro site (clickjacking)
   'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY', // o mesmo para navegadores antigos
   'Referrer-Policy': 'no-referrer',
 };
 const MIME = {

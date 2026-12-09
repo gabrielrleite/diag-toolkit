@@ -234,7 +234,7 @@ function hrefVinculo(v) {
   const pv = k => typeof podeVer !== 'function' || podeVer(k);
   if (v.tipo === 'i') return pv('impressoras.status') ? '#receb/impressoras~' + encodeURIComponent(v.id) : pv('cadastros.selbs') ? '#receb/selbs~' + encodeURIComponent(v.id) : '';
   if (v.tipo === 'l') return pv('cadastros.locais') ? '#receb/locais~' + encodeURIComponent(v.id) : '';
-  if (v.tipo === 'e') return pv('laudos.equip') ? '#equip/' + encodeURIComponent('P:' + v.id) : '';
+  if (v.tipo === 'e') return pv('laudos.equip') ? '#equip/' + encodeURIComponent(chaveEquip(v.id)) : '';
   return '';
 }
 const nomeVinculo = v => !v ? '' : v.tipo === 'livre' ? v.texto : v.tipo === 'l' ? (v.texto || v.id) : v.id + (v.texto ? ' · ' + v.texto : '');

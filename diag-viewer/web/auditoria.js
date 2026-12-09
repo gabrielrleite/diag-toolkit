@@ -85,7 +85,7 @@ async function listarArquivo() {
 }
 // baixa um arquivo da API (com a sessão); no app Android, pelo navegador do celular (sessão no endereço)
 async function baixarApi(caminho, nome) {
-  if (APP) return DiagApp.abrirNoNavegador(srv.base + caminho + (caminho.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(srv.token || ''));
+  if (APP) return DiagApp.abrirNoNavegador(srv.base + caminho + tokUrl(caminho.includes('?') ? '&' : '?'));
   const r = await api(caminho).catch(() => null);
   if (!r || !r.ok) return alert('Não foi possível baixar (sem permissão ou sem conexão).');
   const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = nome;

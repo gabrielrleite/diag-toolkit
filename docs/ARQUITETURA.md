@@ -27,7 +27,7 @@ impressoras ◀── ping / SNMP ──────    diag-ocr (opcional, TrOC
 `server.js` só cria o servidor HTTP e encaminha cada pedido para o módulo do assunto. Ordem de um pedido:
 
 1. **CORS do app Android**: só a origem do app (`https://appassets.androidplatform.net`) é liberada.
-2. **Rotas públicas** (sem login): `/pc/CODIGO[.zip]` (consulta do PC, protegida pelo código), `/q/tipo/id` (etiquetas QR), `/mapa/ruas/...`, `/app/...`, `/api/info`, `/api/sessao`, `POST /api/coletas` (token de envio) e `/api/assinatura/:ticket` (ticket próprio).
+2. **Rotas públicas** (sem login): `/pc/CODIGO[.zip]` (consulta do PC, protegida pelo código), `/q/tipo/id` (etiquetas QR), `/mapa/ruas/...` (com login ativo, só com a chave do dia `?k=`; limite de imagens novas por IP e por dia), `/app/...`, `/api/info`, `/api/sessao`, `POST /api/coletas` (token de envio) e `/api/assinatura/:ticket` (ticket próprio).
 3. **Porteiro da API**: para o resto de `/api/`, `lib/acesso.js › autenticar()` confere a sessão e `usuarios.js › regraDaRota()` diz qual módulo e nível a rota exige (GET = ver, o resto = alterar). Sem permissão: 403 com o motivo.
 4. **Rota do assunto** (`rotas/*.js`).
 5. **Arquivos estáticos** da interface (`lib/estaticos.js`).
@@ -69,6 +69,8 @@ impressoras ◀── ping / SNMP ──────    diag-ocr (opcional, TrOC
 - **Sem dependências externas** no servidor: só módulos do Node.js.
 - **Gravação**: todo arquivo de dados é lido e gravado dentro de `withLock('<chave>')` e gravado com `writeJsonAtomic()`. Assim, dois pedidos ao mesmo tempo não se atropelam e o arquivo nunca fica pela metade.
 - **Entrada**: todo texto vindo do navegador passa por `txt(valor, máximo)` e listas de opções são conferidas (`['a','b'].includes(x) ? x : padrão`). `readJsonBody(req, limite)` recusa corpo grande demais ou que não seja objeto/lista.
+- **Edição simultânea** (fichas de equipamento): a ficha tem `rev`, que sobe a cada gravação. O formulário manda o `rev` que abriu (ou `novo: true`); se mudou, o servidor responde **409** com `conflito`, quem e quando, e a tela pergunta antes de gravar por cima. Ficha nova parecida com outra (mesma série, ou patrimônio igual sem pontuação e zeros à esquerda) também volta 409 (`parecida`) até confirmar (`ignorarParecida`).
+- **Links com login**: o que vai em `<a href>` ou `<img src>` (não manda cabeçalho) usa `?token=` com o **token de link** (`tokUrl()` em `servidor.js`), não a sessão: vem em `/api/eu` (`link`), só permite GET, vale 24 h e cai junto com a sessão. As imagens do mapa usam a chave do dia (`/api/mapa/chave`, `?k=`).
 - **Auditoria**: toda alteração chama `audit({ acao, ... })`. O usuário vem sozinho do pedido (`quem`).
 - **Respostas**: `json(res, código, objeto)`; erro sempre como `{ erro: 'mensagem para a pessoa' }`.
 - **Nomes em português**, como o resto do projeto.
@@ -89,6 +91,7 @@ impressoras ◀── ping / SNMP ──────    diag-ocr (opcional, TrOC
 | `audit.log` | Auditoria do mês corrente (uma linha JSON por ação). |
 | `arquivo/<tipo>/` | Meses antigos (auditoria, pings, alertas...) em `.jsonl.gz`. |
 | `downloads/`, `treino/`, `mapa-ruas/`, `app/` | Downloads personalizados, treino do OCR, imagens do mapa, APK. |
+| `mapa-segredo` | Segredo que gera a chave diária das imagens do mapa (criado sozinho). |
 
 ### Tarefas em segundo plano
 

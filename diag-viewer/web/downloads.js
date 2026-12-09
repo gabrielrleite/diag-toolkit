@@ -166,7 +166,7 @@ async function editorInterface(d) {
     let R;
     try {
       R = XP.render(xamlAtual(), { cores: coresTema(), editavel: (t, el) => { const o = el.getAttribute('xpo'); const k = o != null ? o : t; return decod.has(k) ? decod.get(k) : null; },
-        imagem: s => /^[\w ./-]+\.(png|jpe?g|gif|ico)$/i.test(s) ? `api/downloads/${d.id}/arquivo?nome=${encodeURIComponent(s)}&token=${encodeURIComponent(srv.token || '')}` : '',
+        imagem: s => /^[\w ./-]+\.(png|jpe?g|gif|ico)$/i.test(s) ? `api/downloads/${d.id}/arquivo?nome=${encodeURIComponent(s)}${tokUrl('&')}` : '',
         exemplo: nome => exemplos[nome] || '' });
     } catch (e) { palco.innerHTML = `<p class="err">Não foi possível desenhar a janela: ${esc(e.message)}</p>`; return; }
     const moldura = document.createElement('div'); moldura.className = 'xe-moldura';

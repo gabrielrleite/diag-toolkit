@@ -69,9 +69,20 @@ const botaoGps = (nome, rot = 'GPS') => `<button type="button" class="btn ghost 
 function marcadorIcone(Lf, cor, n) {
   return Lf.divIcon({ className: 'mapa-pino', html: `<span style="--c:${cor}"><b>${n > 1 ? n : ''}</b></span>`, iconSize: [26, 26], iconAnchor: [13, 26], popupAnchor: [0, -24] });
 }
-function camadaRuas(Lf, m) {
+// chave do dia para as imagens do mapa (vão em <img>, sem o login no cabeçalho); pedida uma vez por dia
+let CHAVE_MAPA = { k: '', dia: '' };
+async function chaveMapa() {
+  const dia = new Date().toISOString().slice(0, 10);
+  if (CHAVE_MAPA.dia !== dia) {
+    const r = await api('api/mapa/chave').catch(() => null), j = r && r.ok ? await r.json().catch(() => null) : null;
+    if (j && j.k) CHAVE_MAPA = { k: j.k, dia };
+  }
+  return CHAVE_MAPA.k;
+}
+async function camadaRuas(Lf, m) {
   // as imagens vêm deste servidor (que busca no OpenStreetMap e guarda); no app, o Android repassa ao servidor
-  Lf.tileLayer('mapa/ruas/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>' }).addTo(m);
+  const k = await chaveMapa();
+  Lf.tileLayer('mapa/ruas/{z}/{x}/{y}.png' + (k ? '?k=' + k : ''), { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>' }).addTo(m);
 }
 
 // ---------------------------------------------------------------- mapa de todos os locais (aba Locais)

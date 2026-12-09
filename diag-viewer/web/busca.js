@@ -26,7 +26,7 @@ function resolverQr(h) {
   let destino = 'inicio';
   if (m && id && m[1] === 'i') destino = pv('impressoras.status') ? 'receb/impressoras~' + encodeURIComponent(id.toUpperCase()) : pv('cadastros.selbs') ? 'receb/selbs~' + encodeURIComponent(id.toUpperCase()) : 'inicio';
   if (m && id && m[1] === 'l' && pv('cadastros.locais')) destino = 'receb/locais~' + encodeURIComponent(id);
-  if (m && id && m[1] === 'e' && pv('laudos.equip')) destino = 'equip/' + encodeURIComponent('P:' + id);
+  if (m && id && m[1] === 'e' && pv('laudos.equip')) destino = 'equip/' + encodeURIComponent(chaveEquip(id));
   // etiqueta numerada com link secreto (lida pelo leitor da Central): abre o link, como a câmera do celular faria
   if (m && /^\d{1,6}$/.test(id) && m[1] === 'n' && !NAV.qrConferido) {
     const seguir = () => { NAV.qrConferido = true; try { resolverQr(h); } finally { NAV.qrConferido = false; } };
@@ -107,7 +107,7 @@ async function dadosBusca() {
     const v = t.vinculo, num = String(t.n).padStart(6, '0');
     out.push({ tipo: 'etq', ic: 'qr', id: String(t.n), titulo: 'Etiqueta nº ' + num, sub: v ? (v.tipo === 'livre' ? v.texto : [v.id, v.texto].filter(Boolean).join(' · ')) + (t.servicos ? ` · ${t.servicos} registro(s)` : '') : 'não vinculada',
       texto: [num, t.n, v && v.id, v && v.texto, t.ultimo && t.ultimo.texto].join(' '), chave: num, href: '#etiqueta/' + t.n });
-    if (v) { const alvo = out.find(x => (v.tipo === 'i' && x.tipo === 'selb' && x.id === v.id) || (v.tipo === 'l' && x.tipo === 'local' && x.id === v.id) || (v.tipo === 'e' && x.tipo === 'equip' && x.id === 'P:' + v.id)); if (alvo) { alvo.texto += ' ' + num + ' ' + t.n; alvo.sub += (alvo.sub ? ' · ' : '') + 'etiqueta ' + num; } }
+    if (v) { const alvo = out.find(x => (v.tipo === 'i' && x.tipo === 'selb' && x.id === v.id) || (v.tipo === 'l' && x.tipo === 'local' && x.id === v.id) || (v.tipo === 'e' && x.tipo === 'equip' && x.id === chaveEquip(v.id))); if (alvo) { alvo.texto += ' ' + num + ' ' + t.n; alvo.sub += (alvo.sub ? ' · ' : '') + 'etiqueta ' + num; } }
   }
   // páginas do menu
   for (const i of NAV_ITENS.filter(i => navPermitido(i) && !i.ext)) out.push({ tipo: 'pagina', ic: i.ic, titulo: valor(i.t), sub: valor(i.sub) || '', texto: valor(i.t) + ' ' + (valor(i.sub) || ''), chave: valor(i.t), href: i.href });
