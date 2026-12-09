@@ -89,6 +89,16 @@ const ESPERADO = new Map([
   ["patrimônio com barra", 201],
   ["apaga ficha parecida", 200],
   ["apaga ficha com barra", 200],
+  ["ficha para trocar nº", 201],
+  ["vincula etiqueta à ficha a trocar", 200],
+  ["troca nº: igual", 400],
+  ["troca nº: já existe", 409],
+  ["troca nº: versão antiga", 409],
+  ["troca nº", 200],
+  ["ficha pelo nº antigo", 200],
+  ["ficha nova com nº antigo", 409],
+  ["etiqueta da ficha trocada", 200],
+  ["apaga ficha trocada", 200],
   ["atendimento", 201],
   ["atendimento vazio", 400],
   ["foto inválida", 400],
@@ -250,6 +260,13 @@ test('API de ponta a ponta', { timeout: 120000 }, async () => {
   assert.strictEqual(por.get('ficha: versão atual').corpo.rev, 3);
   assert.deepStrictEqual([por.get('ficha parecida').corpo.patrimonio, por.get('ficha parecida').corpo.motivo], ['026586', 'patrimonio']);
   assert.strictEqual(por.get('patrimônio com barra').corpo.patrimonio, '02658 7');
+  // troca do número do patrimônio
+  const troca = por.get('troca nº').corpo;
+  assert.deepStrictEqual([troca.patrimonio, troca.antigos, troca.etiquetas, troca.rev], ['22222', ['11111'], 1, 2]);
+  assert.match(troca.servicos.slice(-1)[0].texto, /11111 → 22222 — digitado errado/);
+  assert.strictEqual(por.get('ficha pelo nº antigo').corpo.patrimonio, '22222');
+  assert.strictEqual(por.get('ficha nova com nº antigo').corpo.motivo, 'antigo');
+  assert.strictEqual(por.get('etiqueta da ficha trocada').corpo.vinculo.tipo, 'e'); // o id é mascarado no roteiro; troca.etiquetas = 1 confirma a troca
   // contadores: 900 antes do mês, 1500 na última leitura = 600 páginas no mês
   const c777 = por.get('contadores do mês').corpo.impressoras.find(i => i.selb === 'SELB777');
   assert.deepStrictEqual([c777.inicio.v, c777.fim.v, c777.paginas, c777.parcial], [900, 1500, 600, false]);

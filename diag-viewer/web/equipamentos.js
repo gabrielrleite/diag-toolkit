@@ -8,8 +8,16 @@
 // ================================================================== equipamentos
 // a mesma regra do servidor (chavePatr em rotas/equipamentos.js): barra e quebras viram espaço. Assim o patrimônio
 // "02658/6" de uma coleta ou laudo cai na mesma ficha, e o endereço #equip/... não se parte na barra.
+// Patrimônio trocado: a ficha guarda os números antigos (antigos), e EQ_ALIAS leva o número antigo ao atual — coletas e
+// laudos antigos e a etiqueta QR já impressa caem na ficha nova. Preenchido sempre que a lista de fichas é lida.
+const EQ_ALIAS = new Map();
+function registrarAliasEquip(fichas) {
+  EQ_ALIAS.clear();
+  for (const f of fichas || []) for (const a of f.antigos || []) EQ_ALIAS.set(a, f.patrimonio);
+}
 function chaveEquip(patr, comp) {
-  const p = String(patr || '').replace(/[\r\n\t/\\]+/g, ' ').replace(/\s+/g, ' ').trim();
+  let p = String(patr || '').replace(/[\r\n\t/\\]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (EQ_ALIAS.has(p)) p = EQ_ALIAS.get(p);
   return p && !/^NAO /i.test(p) ? 'P:' + p : 'C:' + String(comp || '?').trim().toUpperCase();
 }
 // "Organizar por" da lista de equipamentos (lembrado no aparelho); sem o dado vai para o fim
@@ -41,18 +49,21 @@ async function renderEquip(sel) {
   const pegaJson = u => api(u).then(r => r.ok ? r.json() : null).catch(() => null);
   const [, fichas, etqs] = await Promise.all([loadColetasList(), pegaJson('api/equipamentos'),
     typeof podeVer !== 'function' || podeVer('cadastros.etiquetas') ? pegaJson('api/etiquetas-num') : null]);
+  registrarAliasEquip(fichas);
   const map = new Map();
   const get = (k, patr, comp) => { if (!map.has(k)) map.set(k, { k, patrimonio: k.startsWith('P:') ? k.slice(2) : '', computadores: new Set(), coletas: [], laudos: [], etiquetas: [], ficha: null }); const o = map.get(k); if (comp) o.computadores.add(comp); return o; };
   for (const f of fichas || []) get('P:' + f.patrimonio, f.patrimonio, f.nomePc).ficha = f;
   for (const c of srv.list || []) get(chaveEquip(c.patrimonio, c.computador), c.patrimonio, c.computador).coletas.push(c);
   for (const l of LD.list) get(chaveEquip(l.patrimonio, l.computador), l.patrimonio, l.computador).laudos.push(l);
-  for (const t of (etqs && etqs.tags) || []) if (t.vinculo && t.vinculo.tipo === 'e') get('P:' + t.vinculo.id, t.vinculo.id).etiquetas.push(t);
+  for (const t of (etqs && etqs.tags) || []) if (t.vinculo && t.vinculo.tipo === 'e') get(chaveEquip(t.vinculo.id), t.vinculo.id).etiquetas.push(t);
   const equips = [...map.values()].map(o => {
     const datas = [...o.coletas.map(c => c.recebidoEm), ...o.laudos.map(l => l.atualizadoEm || l.criadoEm), o.ficha && o.ficha.atualizadoEm, ...o.etiquetas.map(t => t.ultimo && t.ultimo.t)].filter(Boolean).sort();
     return { ...o, ultima: datas[datas.length - 1] || '' };
   }).sort((a, b) => b.ultima.localeCompare(a.ultima));
 
   if (sel) {
+    // endereço com o número antigo (link salvo, etiqueta QR antiga): abre a ficha atual e corrige o endereço
+    if (/^P:./.test(sel) && EQ_ALIAS.has(sel.slice(2))) { sel = 'P:' + EQ_ALIAS.get(sel.slice(2)); history.replaceState(null, '', '#equip/' + encodeURIComponent(sel)); }
     let o = map.get(sel);
     if (!o && /^P:./.test(sel) && podeFicha()) o = get(sel, sel.slice(2)); // patrimônio novo: abre para preencher a ficha
     if (!o) { el.innerHTML = `<div class="panel"><p>Equipamento não encontrado.</p><a class="btn small ghost" href="#equip">Voltar</a></div>`; return; }

@@ -150,6 +150,17 @@ async function roteiro({ log = () => {} } = {}) {
     await pedir('patrimônio com barra', 'PUT', '/api/equipamentos/02658%2F7', { tipo: 'outro', novo: true });
     await pedir('apaga ficha parecida', 'DELETE', '/api/equipamentos/26586');
     await pedir('apaga ficha com barra', 'DELETE', '/api/equipamentos/02658%207');
+    // trocar o número do patrimônio: a ficha e a etiqueta vinculada passam para o novo; o antigo continua achando a ficha
+    await pedir('ficha para trocar nº', 'PUT', '/api/equipamentos/11111', { tipo: 'outro', novo: true });
+    await pedir('vincula etiqueta à ficha a trocar', 'PUT', '/api/etiquetas-num/3', { vinculo: { tipo: 'e', id: '11111', texto: '' } });
+    await pedir('troca nº: igual', 'POST', '/api/equipamentos/11111/patrimonio', { novo: '11111' });
+    await pedir('troca nº: já existe', 'POST', '/api/equipamentos/11111/patrimonio', { novo: '026586' });
+    await pedir('troca nº: versão antiga', 'POST', '/api/equipamentos/11111/patrimonio', { novo: '22222', rev: 0 });
+    await pedir('troca nº', 'POST', '/api/equipamentos/11111/patrimonio', { novo: '22222', rev: 1, motivo: 'digitado errado' });
+    await pedir('ficha pelo nº antigo', 'GET', '/api/equipamentos/11111');
+    await pedir('ficha nova com nº antigo', 'PUT', '/api/equipamentos/11111', { tipo: 'outro', novo: true });
+    await pedir('etiqueta da ficha trocada', 'GET', '/api/etiquetas-num/3');
+    await pedir('apaga ficha trocada', 'DELETE', '/api/equipamentos/22222');
     await pedir('atendimento', 'POST', '/api/equipamentos/026586/servicos', { tipo: 'manutencao', feitos: ['Limpeza'], texto: 'Limpeza interna', resultado: 'ok' });
     await pedir('atendimento vazio', 'POST', '/api/equipamentos/026586/servicos', { tipo: 'reparo' });
     await pedir('foto inválida', 'PUT', '/api/equipamentos/026586/foto', { foto: 'data:image/png;base64,AAAA' });

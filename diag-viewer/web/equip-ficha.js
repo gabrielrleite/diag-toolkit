@@ -138,6 +138,7 @@ function fichaResumoHtml(f, { editar = true } = {}) {
   const pc = EQ_COMPUTADOR.includes(f.tipo);
   const val = (k, op = {}) => {
     const v = f[k]; if (!v) return '';
+    if (k === 'patrimonio' && (f.antigos || []).length) return esc(v) + ` <small class="muted">(antes: ${f.antigos.map(esc).join(', ')})</small>`;
     if (k === 'rede') return `<span class="badge ${v === 'fixo' ? 'ok' : ''}">${EQ_REDE[v] || esc(v)}</span>`;
     if (op.date) { const venc = k === 'garantia' && v < eqHoje(); return esc(dataBr(v)) + (k === 'garantia' ? ` <span class="badge ${venc ? 'err' : 'ok'}">${venc ? 'vencida' : 'em garantia'}</span>` : ''); }
     return esc(v);
@@ -325,7 +326,7 @@ function ligarFichaForm(form, { semPatr = '', onCancelar } = {}) {
             const d = x.dados || {};
             if (x.status === 409 && d.parecida && !corpo.ignorarParecida) {
               const desc = [d.titulo, d.local].filter(Boolean).join(' · ');
-              if (!confirm(`Já existe a ficha do patrimônio ${d.patrimonio}${desc ? ' (' + desc + ')' : ''} com ${d.motivo === 'serie' ? 'o mesmo número de série' : 'um patrimônio parecido'}.\n\nOK: criar a ficha ${patr} mesmo assim.\nCancelar: voltar (se for o mesmo equipamento, use a ficha ${d.patrimonio}).`))
+              if (!confirm(`Já existe a ficha do patrimônio ${d.patrimonio}${desc ? ' (' + desc + ')' : ''} com ${d.motivo === 'serie' ? 'o mesmo número de série' : d.motivo === 'antigo' ? 'este número como patrimônio antigo' : 'um patrimônio parecido'}.\n\nOK: criar a ficha ${patr} mesmo assim.\nCancelar: voltar (se for o mesmo equipamento, use a ficha ${d.patrimonio}).`))
                 return erro(`Não salvo: confira a ficha ${d.patrimonio}.`);
               corpo.ignorarParecida = true; continue;
             }
@@ -432,6 +433,19 @@ async function dialogoConsulta(patr, { coletas = [], aoReceber } = {}) {
   if (vivo) d.querySelector('[data-status]').textContent = 'O código venceu. Feche e gere outro.';
 }
 
+// troca o número do patrimônio: a ficha (foto, atendimentos, histórico) e as etiquetas numeradas passam para o número
+// novo; o antigo fica guardado e continua achando a ficha (coletas e laudos antigos, etiqueta QR já impressa)
+async function trocarPatrimonio(fc) {
+  const novo = (prompt(`Trocar o número do patrimônio ${fc.patrimonio} para:`, fc.patrimonio) || '').trim();
+  if (!novo || novo === fc.patrimonio) return;
+  if (!confirm(`Trocar o patrimônio ${fc.patrimonio} por ${novo}?\n\nA ficha, a foto, os atendimentos e as etiquetas numeradas passam para o número novo. O número antigo continua achando esta ficha.`)) return;
+  try {
+    const nova = await jsonApi('api/equipamentos/' + encodeURIComponent(fc.patrimonio) + '/patrimonio', 'POST', { novo, rev: fc.rev || 0 });
+    if (nova.etiquetas) alert(`Patrimônio trocado. ${nova.etiquetas} etiqueta(s) numerada(s) atualizada(s).`);
+    location.hash = '#equip/' + encodeURIComponent('P:' + nova.patrimonio);
+  } catch (e) { alert(e.message); }
+}
+
 // bloco da ficha (resumo + editar); f: ficha já carregada (undefined = buscar); coletas: coletas do equipamento
 async function blocoFicha(box, patr, { ficha, aoSalvar, coletas = [] } = {}) {
   const f = ficha === undefined ? await lerFicha(patr) : ficha;
@@ -444,6 +458,10 @@ async function blocoFicha(box, patr, { ficha, aoSalvar, coletas = [] } = {}) {
     }
     const ed = box.querySelector('[data-eq-editar]');
     if (ed) ed.onclick = () => editar(fc);
+    if (fc && ed && podeFicha()) {
+      ed.insertAdjacentHTML('afterend', '<button type="button" class="btn ghost small" data-eq-trocar-patr title="Número digitado errado ou plaqueta nova: leva a ficha, a foto, os atendimentos e as etiquetas">Trocar nº</button>');
+      box.querySelector('[data-eq-trocar-patr]').onclick = () => trocarPatrimonio(fc);
+    }
     const cq = box.querySelector('[data-eq-consultar]');
     if (cq) cq.onclick = () => dialogoConsulta(patr, { coletas, aoReceber: nova => { mostrar(nova); if (aoSalvar) aoSalvar(nova); } });
     const ap = box.querySelector('[data-consulta-aplicar]');

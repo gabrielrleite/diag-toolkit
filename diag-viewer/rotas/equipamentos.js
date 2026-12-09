@@ -3,13 +3,16 @@
   Ficha dos equipamentos (patrimônio): identificação, local, hardware em listas (discos, memórias, vídeo,
   monitores, placas de rede — o servidor grava um resumo no campo de texto antigo), rede (IP fixo ou DHCP),
   software, garantia, foto da plaqueta e atendimentos. Toda alteração entra no histórico (campo: antes → depois).
-  Dados em DATA/equipamentos.json e DATA/equip-fotos/. Rotas: /api/equipamentos[/:patr][/foto|/servicos[/:id]].
+  Trocar o número (POST .../patrimonio): a ficha guarda os números antigos (antigos), que continuam achando a ficha
+  (GET pelo número antigo, coletas e laudos antigos, etiqueta QR do patrimônio já impressa).
+  Dados em DATA/equipamentos.json e DATA/equip-fotos/. Rotas: /api/equipamentos[/:patr][/foto|/servicos[/:id]|/patrimonio].
 */
 const fsp = require('fs').promises;
 const path = require('path');
 const crypto = require('crypto');
 const { DATA, audit, ipOf, json, readJsonBody, txt, withLock, writeJsonAtomic } = require('../lib/base');
 const mConsulta = () => require('./consulta'); // carregado depois deste (evita ciclo): consultaEquipRoute
+const mEtiquetas = () => require('./etiquetas'); // idem: renomearVinculoEquip
 
 // ------------------------------------------------------------------ ficha dos equipamentos (cadastro manual, sem script)
 // Cadastrado pelo celular (normalmente escaneando a etiqueta numerada): patrimônio, tipo, marca/modelo, série, local,
@@ -99,7 +102,9 @@ async function equipamentosRoute(req, res, url, patr, acao, sid) {
     }
     const e = await lerEquipamentos();
     if (!patr) return json(res, 200, Object.values(e.itens).map(({ servicos, consulta, ...f }) => { const sv = (servicos || []).filter(x => !x.sistema); return { ...f, nServicos: sv.length, ultimoServico: sv.slice(-1)[0] || null, consultaEm: consulta ? consulta.em : null }; }));
-    return e.itens[patr] ? json(res, 200, e.itens[patr]) : json(res, 404, { erro: 'Equipamento sem ficha.' });
+    // número antigo (patrimônio trocado): devolve a ficha atual; quem chamou vê o número novo em .patrimonio
+    const f = e.itens[patr] || Object.values(e.itens).find(x => (x.antigos || []).includes(patr));
+    return f ? json(res, 200, f) : json(res, 404, { erro: 'Equipamento sem ficha.' });
   }
   let b = {};
   if (acao === 'consulta') return mConsulta().consultaEquipRoute(req, res, patr, por, ip);
@@ -119,6 +124,27 @@ async function equipamentosRoute(req, res, url, patr, acao, sid) {
       atual.atualizadoEm = agora; atual.atualizadoPor = por;
       await writeJsonAtomic(EQUIP_FILE, e);
       return { code: 200, obj: atual, audit: { acao: req.method === 'DELETE' ? 'equip_foto_removida' : 'equip_foto', patrimonio: patr } };
+    }
+    if (acao === 'patrimonio') {
+      // troca o número do patrimônio (digitado errado, plaqueta nova): a ficha muda de chave e leva foto, atendimentos
+      // e histórico; o número antigo vai para "antigos". As etiquetas numeradas vinculadas são atualizadas logo depois.
+      if (req.method !== 'POST') return { code: 405, erro: 'Método não permitido.' };
+      if (!atual) return { code: 404, erro: 'Equipamento sem ficha.' };
+      const novoP = chavePatr(b.novo);
+      if (!novoP) return { code: 400, erro: 'Informe o número novo.' };
+      if (novoP === patr) return { code: 400, erro: 'O número novo é igual ao atual.' };
+      const rev = Number.isInteger(b.rev) ? b.rev : null;
+      if (rev != null && rev !== (atual.rev || 0)) return { code: 409, erro: 'A ficha foi alterada depois que foi aberta. Recarregue e tente de novo.', extra: { conflito: true, rev: atual.rev || 0, por: atual.atualizadoPor || '', em: atual.atualizadoEm || '' } };
+      if (e.itens[novoP]) return { code: 409, erro: `O patrimônio ${novoP} já tem ficha.`, extra: { existe: true, patrimonio: novoP } };
+      const dono = Object.values(e.itens).find(x => x !== atual && (x.antigos || []).includes(novoP));
+      if (dono) return { code: 409, erro: `O número ${novoP} já foi de outro equipamento (hoje patrimônio ${dono.patrimonio}).`, extra: { existe: true, patrimonio: dono.patrimonio } };
+      const item = { ...atual, patrimonio: novoP, antigos: [...new Set([...(atual.antigos || []), patr])].filter(x => x !== novoP),
+        rev: (atual.rev || 0) + 1, atualizadoEm: agora, atualizadoPor: por };
+      addServico(item, { id: crypto.randomBytes(5).toString('hex'), t: agora, tipo: 'ficha', sistema: true, feitos: [], texto: `Patrimônio alterado: ${patr} → ${novoP}` + (txt(b.motivo, 200).trim() ? ' — ' + txt(b.motivo, 200).trim() : ''), por, registradoEm: agora });
+      if (atual.foto) { await fsp.mkdir(EQUIP_FOTOS, { recursive: true }); await fsp.rename(arqFotoEquip(patr), arqFotoEquip(novoP)).catch(() => { item.foto = false; }); }
+      delete e.itens[patr]; e.itens[novoP] = item;
+      await writeJsonAtomic(EQUIP_FILE, e);
+      return { code: 200, obj: item, renomear: [patr, novoP], audit: { acao: 'equip_patrimonio_alterado', patrimonio: novoP, antes: patr } };
     }
     if (acao === 'servicos') {
       if (!atual) return { code: 404, erro: 'Equipamento sem ficha.' };
@@ -154,8 +180,9 @@ async function equipamentosRoute(req, res, url, patr, acao, sid) {
         const cmp = s => String(s || '').toUpperCase().replace(/[^0-9A-Z]/g, '').replace(/^0+/, '');
         const serie = txt(b.serie, 60).trim().toUpperCase();
         const mesmaSerie = x => serie.length >= 4 && String(x.serie || '').trim().toUpperCase() === serie;
-        const par = Object.values(e.itens).find(x => mesmaSerie(x) || (cmp(patr) && cmp(x.patrimonio) === cmp(patr)));
-        if (par) return { code: 409, erro: 'Já existe uma ficha parecida.', extra: { parecida: true, patrimonio: par.patrimonio, motivo: mesmaSerie(par) ? 'serie' : 'patrimonio',
+        const antigo = x => (x.antigos || []).includes(patr);
+        const par = Object.values(e.itens).find(x => antigo(x) || mesmaSerie(x) || (cmp(patr) && cmp(x.patrimonio) === cmp(patr)));
+        if (par) return { code: 409, erro: 'Já existe uma ficha parecida.', extra: { parecida: true, patrimonio: par.patrimonio, motivo: antigo(par) ? 'antigo' : mesmaSerie(par) ? 'serie' : 'patrimonio',
           titulo: [par.marca, par.modelo].filter(Boolean).join(' '), local: par.localNome || '' } };
       }
       const f = { patrimonio: patr, tipo: EQUIP_TIPOS.includes(b.tipo) ? b.tipo : 'outro', situacao: EQUIP_SITUACOES.includes(b.situacao) ? b.situacao : 'uso' };
@@ -200,6 +227,7 @@ async function equipamentosRoute(req, res, url, patr, acao, sid) {
     }
     return { code: 405, erro: 'Método não permitido.' };
   });
+  if (out.renomear) out.obj = { ...out.obj, etiquetas: await mEtiquetas().renomearVinculoEquip(...out.renomear) };
   if (out.audit) await audit({ ...out.audit, ip });
   return json(res, out.code, out.erro ? { erro: out.erro, ...(out.extra || {}) } : out.obj);
 }

@@ -135,7 +135,7 @@ const server = http.createServer(async (req, res) => {
     if (qd && req.method === 'GET') { req.resume(); return json(res, 200, { url: await linkSecretoEtq(qd[1]) || null }); }
     const en = p.match(/^\/api\/etiquetas-num(?:\/(lote)|\/(\d{1,6})(?:\/(servicos)(?:\/([0-9a-f]{10}))?)?)?$/);
     if (en) return await etiquetasNumRoute(req, res, url, en[2], en[1] || en[3], en[4]);
-    const eqf = p.match(/^\/api\/equipamentos(?:\/([^/]{1,120})(?:\/(foto|servicos|consulta)(?:\/([0-9a-f]{10}))?)?)?$/);
+    const eqf = p.match(/^\/api\/equipamentos(?:\/([^/]{1,120})(?:\/(foto|servicos|consulta|patrimonio)(?:\/([0-9a-f]{10}))?)?)?$/);
     if (eqf) return await equipamentosRoute(req, res, url, eqf[1], eqf[2], eqf[3]);
     const es = p.match(/^\/api\/estoque(?:\/([0-9a-f]{10}))?(?:\/(mov))?$/);
     if (es) return await estoqueRoute(req, res, url, es[1], es[2]);

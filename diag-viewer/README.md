@@ -25,6 +25,7 @@ Módulos:
 - **Equipamentos**: histórico por patrimônio (coletas e laudos).
   - **Edição ao mesmo tempo:** se outra pessoa gravou a ficha depois que você a abriu, a Central avisa quem e quando e pergunta antes de gravar por cima (antes, a última gravação apagava a outra sem aviso).
   - **Ficha parecida:** ao criar uma ficha com a mesma série de outra, ou com o mesmo patrimônio escrito de outro jeito ("02658" e "2658", "02658-6" e "026586"), a Central mostra a existente e pede confirmação.
+  - **Trocar nº** (na ficha): número digitado errado ou plaqueta nova. A ficha, a foto, os atendimentos e as etiquetas numeradas passam para o número novo, e o histórico registra a troca. O número antigo fica guardado na ficha ("antes: …") e continua achando o equipamento: coletas e laudos antigos, busca, links salvos e a etiqueta QR do patrimônio já impressa. Não aceita um número que já tenha ficha ou que já tenha sido de outro equipamento; criar ficha nova com um número antigo pede confirmação.
   - **Patrimônio com barra** ("02658/7") é aceito e guardado como "02658 7"; antes quebrava o link da ficha.
 - **Downloads** (`http://SERVIDOR/download/`, link no topo):
   - *Diagnóstico do computador*: `diag-diagnostico.zip` (`diagnostico.bat`/`.ps1`) para manutenção: saúde, erros, dispositivos com problema, serviços, impressoras, rede e conectividade, ativação, antivírus, programas. Envia com `X-Tipo: diagnostico`; no site abre direto na aba Saúde e vira laudo com um clique.
