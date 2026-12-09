@@ -7,6 +7,9 @@ on:
     paths:
       - 'diag-viewer/consulta-pc.js'
       - 'diag-viewer/server.js'
+      - 'diag-viewer/lib/**'
+      - 'diag-viewer/rotas/consulta.js'
+      - 'diag-viewer/rotas/coleta-site.js'
       - 'diag-scripts/**'
       - 'diag-viewer/web/coleta/**'
       - '.github/workflows/windows-scripts.yml'
