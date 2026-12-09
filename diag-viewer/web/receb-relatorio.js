@@ -116,7 +116,7 @@ async function gerarRelatorioTrocas(porChave) {
   $('#relCsv').onclick = async e => {
     const q = relQuery() + '&formato=csv', nome = `trocas${REL.soAnt ? '-antecipadas' : ''}-${REL.de || 'inicio'}-a-${REL.ate || isoDia(new Date())}.csv`;
     // app Android: o navegador do celular baixa o arquivo (com o token de leitura no endereço)
-    if (APP) return DiagApp.abrirNoNavegador(srv.base + 'api/suprimentos/trocas?' + q + (srv.token ? '&token=' + encodeURIComponent(srv.token) : ''));
+    if (APP) return DiagApp.abrirNoNavegador(srv.base + 'api/suprimentos/trocas?' + q + tokUrl('&'));
     const b = e.currentTarget; b.disabled = true;
     const rr = await api('api/suprimentos/trocas?' + q).catch(() => null);
     b.disabled = false;

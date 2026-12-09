@@ -140,6 +140,24 @@ async function equipamentosRoute(req, res, url, patr, acao, sid) {
       return { code: 405, erro: 'Método não permitido.' };
     }
     if (req.method === 'PUT') {
+      // edição simultânea: o formulário manda a versão (rev) que abriu, ou novo: true; se a ficha mudou (outra pessoa, a
+      // consulta do PC), devolve 409 com quem/quando mudou, e o formulário pergunta antes de gravar por cima.
+      // Sem rev nem novo (versões antigas da interface), grava como antes.
+      const rev = Number.isInteger(b.rev) ? b.rev : null;
+      if (atual && (b.novo === true || (rev != null && rev !== (atual.rev || 0)))) {
+        return { code: 409, erro: b.novo === true ? 'Este patrimônio já tem ficha (criada enquanto o formulário estava aberto).' : 'A ficha foi alterada depois que o formulário foi aberto.',
+          extra: { conflito: true, rev: atual.rev || 0, por: atual.atualizadoPor || '', em: atual.atualizadoEm || '' } };
+      }
+      // ficha nova parecida com outra (mesmo nº de série, ou o mesmo patrimônio escrito de outro jeito: 026586 / 26586 /
+      // 02658-6): pergunta antes de criar uma segunda ficha para o mesmo equipamento
+      if (!atual && b.novo === true && !b.ignorarParecida) {
+        const cmp = s => String(s || '').toUpperCase().replace(/[^0-9A-Z]/g, '').replace(/^0+/, '');
+        const serie = txt(b.serie, 60).trim().toUpperCase();
+        const mesmaSerie = x => serie.length >= 4 && String(x.serie || '').trim().toUpperCase() === serie;
+        const par = Object.values(e.itens).find(x => mesmaSerie(x) || (cmp(patr) && cmp(x.patrimonio) === cmp(patr)));
+        if (par) return { code: 409, erro: 'Já existe uma ficha parecida.', extra: { parecida: true, patrimonio: par.patrimonio, motivo: mesmaSerie(par) ? 'serie' : 'patrimonio',
+          titulo: [par.marca, par.modelo].filter(Boolean).join(' '), local: par.localNome || '' } };
+      }
       const f = { patrimonio: patr, tipo: EQUIP_TIPOS.includes(b.tipo) ? b.tipo : 'outro', situacao: EQUIP_SITUACOES.includes(b.situacao) ? b.situacao : 'uso' };
       for (const [k, max] of Object.entries(EQUIP_CAMPOS)) f[k] = txt(b[k], max).replace(k === 'obs' ? /\r/g : /[\r\n\t]+/g, k === 'obs' ? '' : ' ').trim();
       f.nomePc = f.nomePc.toUpperCase(); f.mac = f.mac.toUpperCase();
@@ -156,7 +174,7 @@ async function equipamentosRoute(req, res, url, patr, acao, sid) {
       const novo = !atual;
       let atd = null;
       if (b.atendimento) { atd = limparAtendimento(b.atendimento, por, agora); if (atd && atd.erro) return { code: 400, erro: atd.erro }; }
-      const item = { ...f, foto: !!(atual && atual.foto), servicos: (atual && atual.servicos) || [], criadoEm: atual ? atual.criadoEm : agora, criadoPor: atual ? atual.criadoPor : por, atualizadoEm: agora, atualizadoPor: por };
+      const item = { ...f, rev: ((atual && atual.rev) || 0) + 1, foto: !!(atual && atual.foto), servicos: (atual && atual.servicos) || [], criadoEm: atual ? atual.criadoEm : agora, criadoPor: atual ? atual.criadoPor : por, atualizadoEm: agora, atualizadoPor: por };
       if (atual && atual.consulta) item.consulta = b.consultaAplicada ? { ...atual.consulta, aplicadaEm: agora, aplicadaPor: por } : atual.consulta;
       // histórico: o cadastro e cada alteração da ficha (campo: antes → depois)
       if (novo) addServico(item, { id: crypto.randomBytes(5).toString('hex'), t: agora, tipo: 'cadastro', sistema: true, feitos: [], texto: 'Ficha criada', por, registradoEm: agora });
@@ -183,7 +201,7 @@ async function equipamentosRoute(req, res, url, patr, acao, sid) {
     return { code: 405, erro: 'Método não permitido.' };
   });
   if (out.audit) await audit({ ...out.audit, ip });
-  return json(res, out.code, out.erro ? { erro: out.erro } : out.obj);
+  return json(res, out.code, out.erro ? { erro: out.erro, ...(out.extra || {}) } : out.obj);
 }
 
 Object.assign(module.exports, {

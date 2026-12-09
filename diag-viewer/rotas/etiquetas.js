@@ -25,7 +25,8 @@ function limparVinculo(v) {
   const tipo = ['i', 'l', 'e', 'livre'].includes(v.tipo) ? v.tipo : '';
   const id = txt(v.id, 80).replace(/[\r\n\t]+/g, ' ').trim(), texto = txt(v.texto, 200).replace(/[\r\n\t]+/g, ' ').trim();
   if (!tipo || (tipo !== 'livre' && !id) || (tipo === 'livre' && !texto)) return null;
-  return { tipo, id: tipo === 'i' ? id.toUpperCase() : tipo === 'livre' ? '' : id, texto };
+  // patrimônio: a mesma chave da ficha (chavePatr: barra vira espaço)
+  return { tipo, id: tipo === 'i' ? id.toUpperCase() : tipo === 'livre' ? '' : tipo === 'e' ? id.replace(/[/\\]+/g, ' ').replace(/\s+/g, ' ').trim() : id, texto };
 }
 const linkSecretoEtq = async n => { const t = (await lerEtiquetasNum()).tags[+n]; return (t && t.redireciona) || ''; };
 const resumoEtq = t => ({ n: t.n, lote: t.lote, vinculo: t.vinculo || null, vinculadoEm: t.vinculadoEm || null, servicos: (t.servicos || []).length, ultimo: (t.servicos || []).slice(-1)[0] || null });

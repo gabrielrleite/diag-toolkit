@@ -25,6 +25,9 @@ const ESPERADO = new Map([
   ["senha errada", 401],
   ["login", 200],
   ["eu", 200],
+  ["download com token de link", 200],
+  ["token de link não altera", 401],
+  ["token de link inválido", 401],
   ["lista /api/coletas", 200],
   ["lista /api/laudos", 200],
   ["lista /api/modelos", 200],
@@ -78,6 +81,14 @@ const ESPERADO = new Map([
   ["etiquetas", 200],
   ["cria ficha", 201],
   ["altera ficha (DHCP)", 200],
+  ["ficha: versão antiga", 409],
+  ["ficha: versão atual", 200],
+  ["ficha nova já existente", 409],
+  ["ficha parecida", 409],
+  ["ficha parecida confirmada", 201],
+  ["patrimônio com barra", 201],
+  ["apaga ficha parecida", 200],
+  ["apaga ficha com barra", 200],
   ["atendimento", 201],
   ["atendimento vazio", 400],
   ["foto inválida", 400],
@@ -173,6 +184,10 @@ const ESPERADO = new Map([
   ["ticket inválido", 404],
   ["download inexistente", 400],
   ["mapa: zoom inválido", 404],
+  ["mapa sem login", 401],
+  ["mapa com chave errada", 401],
+  ["chave do mapa", 200],
+  ["mapa com a chave", 404],
   ["versão do app", 200],
   ["malformado null PUT /api/equipamentos/026586", 400],
   ["malformado \"x\" PUT /api/equipamentos/026586", 400],
@@ -229,6 +244,12 @@ test('API de ponta a ponta', { timeout: 120000 }, async () => {
   assert.strictEqual(pc.marca, 'Dell'); assert.strictEqual(pc.processador, 'Intel Core i5-10500');
   assert.strictEqual(por.get('QR com link secreto').corpo.local, 'https://example.com/video');
   assert.strictEqual(por.get('QR de equipamento').corpo.local, '../../#qr/e/026586');
+  assert.match(String(por.get('eu').corpo.link || ''), /^L\./, '/api/eu sem token de link');
+  // edição simultânea e ficha parecida
+  assert.deepStrictEqual([por.get('ficha: versão antiga').corpo.conflito, por.get('ficha: versão antiga').corpo.rev], [true, 2]);
+  assert.strictEqual(por.get('ficha: versão atual').corpo.rev, 3);
+  assert.deepStrictEqual([por.get('ficha parecida').corpo.patrimonio, por.get('ficha parecida').corpo.motivo], ['026586', 'patrimonio']);
+  assert.strictEqual(por.get('patrimônio com barra').corpo.patrimonio, '02658 7');
   // contadores: 900 antes do mês, 1500 na última leitura = 600 páginas no mês
   const c777 = por.get('contadores do mês').corpo.impressoras.find(i => i.selb === 'SELB777');
   assert.deepStrictEqual([c777.inicio.v, c777.fim.v, c777.paginas, c777.parcial], [900, 1500, 600, false]);

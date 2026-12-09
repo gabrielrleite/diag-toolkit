@@ -65,8 +65,28 @@ async function arquivoRoute(req, res, url, tipo, nome) {
 // ---- acesso: com usuários cadastrados, pela sessão (login); senão, pelo READ_TOKEN da stack (ou aberto)
 const contas = require('../usuarios');
 const USU = contas.criar(DATA, (f, d) => writeJsonAtomic(f, d));
+// Token de link: o que vai no endereço dos downloads e imagens (?token=), no lugar da sessão. Só serve para baixar
+// (GET), vale 24 h e aponta para a sessão de quem pediu (sair da conta derruba os links). Fica na memória: depois de
+// reiniciar o servidor, a página pega outro na próxima navegação (/api/eu).
+const LINKS = new Map(), LINK_DA_SESSAO = new Map(), LINK_VALIDADE = 24 * 3600000;
+function linkDaSessao(tok) {
+  const agora = Date.now();
+  let l = LINK_DA_SESSAO.get(tok), e = l && LINKS.get(l);
+  if (!e || e.expira - agora < LINK_VALIDADE / 2) {
+    for (const [k, v] of LINKS) if (v.expira < agora) { LINKS.delete(k); if (LINK_DA_SESSAO.get(v.tok) === k) LINK_DA_SESSAO.delete(v.tok); }
+    l = 'L.' + require('crypto').randomBytes(24).toString('hex');
+    LINKS.set(l, { tok, expira: agora + LINK_VALIDADE }); LINK_DA_SESSAO.set(tok, l);
+  }
+  return l;
+}
 function autenticar(req, url) {
-  const tok = tokenOf(req, url);
+  let tok = tokenOf(req, url);
+  if (tok.startsWith('L.')) {
+    const e = LINKS.get(tok);
+    const ok = e && e.expira > Date.now() && (req.method === 'GET' || req.method === 'HEAD');
+    if (!ok) return { ok: false, modo: USU.temUsuarios() ? 'usuarios' : READ_TOKEN ? 'token' : 'aberto' };
+    tok = e.tok;
+  }
   if (USU.temUsuarios()) { const u = USU.daSessao(tok); return u ? { ok: true, modo: 'usuarios', usuario: u } : { ok: false, modo: 'usuarios' }; }
   return { ok: !READ_TOKEN || safeEq(tok, READ_TOKEN), modo: READ_TOKEN ? 'token' : 'aberto' };
 }
@@ -104,7 +124,9 @@ async function euRoute(req, res, url, sub) {
     return r.erro ? json(res, r.codigo || 400, { erro: r.erro }) : json(res, 200, r);
   }
   req.resume();
-  return json(res, 200, { modo: a.modo, usuario: a.usuario || null, modulos: contas.MODULOS, pacotes: contas.PACOTES });
+  const tok = tokenOf(req, url);
+  return json(res, 200, { modo: a.modo, usuario: a.usuario || null, modulos: contas.MODULOS, pacotes: contas.PACOTES,
+    ...(a.usuario && tok && !tok.startsWith('L.') ? { link: linkDaSessao(tok) } : {}) });
 }
 // /api/usuarios (administradores): lista, cria; /api/usuarios/:id altera ou exclui. Sem usuários ainda: quem tem
 // acesso cria o primeiro, que é sempre administrador (e já entra com ele)

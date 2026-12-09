@@ -596,7 +596,7 @@ function drawServerList() {
         <td>${esc(m.usuario)}<br><small>${esc(m.ip)}</small></td><td>${(m.tamanho / 1048576).toFixed(2)} MB</td>
         <td class="id" title="${esc(m.sha256)}">${esc(m.sha256.slice(0, 16))}…</td>
         <td style="white-space:nowrap"><button class="btn small" data-open="${esc(m.id)}">Abrir</button>
-          <a class="btn small ghost" href="api/coletas/${encodeURIComponent(m.id)}/zip${srv.token ? '?token=' + encodeURIComponent(srv.token) : ''}">Baixar</a></td></tr>`).join('')}
+          <a class="btn small ghost" href="api/coletas/${encodeURIComponent(m.id)}/zip${tokUrl()}">Baixar</a></td></tr>`).join('')}
       </tbody></table></div>`}`;
   const qi = $('#srvQ');
   qi.addEventListener('input', () => { srv.q = qi.value; drawServerList(); const n = $('#srvQ'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); });

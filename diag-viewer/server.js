@@ -43,7 +43,7 @@ const { ocrRoute } = require('./rotas/ocr');
 const { treinoRoute } = require('./rotas/treino');
 const { pacoteColeta } = require('./rotas/coleta-site');
 const { downloadsRoute } = require('./rotas/downloads');
-const { ruasMapa } = require('./rotas/mapa');
+const { chaveMapaRoute, ruasMapa } = require('./rotas/mapa');
 const { APP_APK_ARQ, APP_APK_URL, APP_ORIGEM, manifestoApp, versaoApkLocal } = require('./rotas/app');
 
 const server = http.createServer(async (req, res) => {
@@ -69,7 +69,7 @@ const server = http.createServer(async (req, res) => {
     if (pcq) return await pcConsultaRoute(req, res, pcq[1], !!pcq[2]);
     if (p === '/app/manifesto.json' && req.method === 'GET') return json(res, 200, await manifestoApp());
     const tl = p.match(/^\/mapa\/ruas\/(\d{1,2})\/(\d{1,7})\/(\d{1,7})\.png$/);
-    if (tl && req.method === 'GET') return await ruasMapa(req, res, +tl[1], +tl[2], +tl[3]);
+    if (tl && req.method === 'GET') return await ruasMapa(req, res, url, +tl[1], +tl[2], +tl[3]);
     if (p === '/app/versao.json' && req.method === 'GET') return json(res, 200, await versaoApkLocal());
     // etiqueta QR: /q/i/SELB (impressora), /q/l/ID (local), /q/e/PATRIMONIO (equipamento) -> página na Central.
     // Endereço curto e estável (o QR não muda se as páginas mudarem); a página pede login normalmente.
@@ -109,6 +109,7 @@ const server = http.createServer(async (req, res) => {
         return json(res, 403, { erro: `Sem permissão para ${regra.nivel >= 2 ? 'alterar' : 'ver'} ${regra.mods.map(nomeMod).join(' / ')}. Peça a um administrador.`, semPermissao: true });
       }
     }
+    if (p === '/api/mapa/chave' && req.method === 'GET') return chaveMapaRoute(req, res);
     if (p === '/api/auditoria') return await auditoriaRoute(req, res, url);
     const aq = p.match(/^\/api\/arquivo(?:\/([a-z]+)\/([a-z0-9.-]+))?$/);
     if (aq) return await arquivoRoute(req, res, url, aq[1], aq[2]);

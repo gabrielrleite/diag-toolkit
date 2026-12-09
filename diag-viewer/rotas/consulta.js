@@ -49,7 +49,7 @@ async function aplicarConsulta(patr, dados, por, via) {
       for (const [nome, def] of Object.entries(EQUIP_LISTAS)) if (sug[nome] && !(item[nome] && item[nome].length)) {
         item[nome] = limparLista(nome, sug[nome]); item[def.resumo] = txt(resumoLista(nome, item[nome]), EQUIP_CAMPOS[def.resumo]);
       }
-      item.atualizadoEm = agora; item.atualizadoPor = por;
+      item.atualizadoEm = agora; item.atualizadoPor = por; item.rev = (item.rev || 0) + 1; // formulário aberto antes disto pede confirmação
       addServico(item, { id: crypto.randomBytes(5).toString('hex'), t: agora, tipo: 'ficha', sistema: true, feitos: [],
         texto: `Configuração preenchida pela ${via === 'coleta' ? 'coleta de diagnóstico' : 'consulta do PC'}${dados.computador ? ' (' + dados.computador + ')' : ''}`, por, registradoEm: agora });
     }

@@ -89,7 +89,11 @@ async function roteiro({ log = () => {} } = {}) {
     await pedir('senha errada', 'POST', '/api/sessao', { login: 'admin', senha: 'errada' });
     const ent = await pedir('login', 'POST', '/api/sessao', { login: 'admin', senha: 'senha-forte-1' });
     token = ent.dados.token;
-    await pedir('eu', 'GET', '/api/eu');
+    const link = (await pedir('eu', 'GET', '/api/eu')).dados.link;
+    // token de link (vai no endereço dos downloads): só leitura
+    await pedir('download com token de link', 'GET', '/api/laudos?token=' + link, undefined, { semToken: true });
+    await pedir('token de link não altera', 'PUT', '/api/config?token=' + link, { valores: {} }, { semToken: true });
+    await pedir('token de link inválido', 'GET', '/api/laudos?token=L.' + '0'.repeat(48), undefined, { semToken: true });
 
     // ---------------------------------------------------------------- listas vazias
     for (const c of ['/api/coletas', '/api/laudos', '/api/modelos', '/api/recebimentos', '/api/recebimentos?linhas=1', '/api/receb-locais',
@@ -136,6 +140,16 @@ async function roteiro({ log = () => {} } = {}) {
       discos: [{ tipo: 'ssd_nvme', cap: '256 GB' }, { tipo: 'hd', cap: '1 TB' }], memorias: [{ cap: '8 GB', tipo: 'ddr4' }, { cap: '8 GB', tipo: 'ddr4' }],
       redes: [{ tipo: 'cabo', mac: 'aa-bb-cc-dd-ee-ff' }], garantia: '2027-01-31', atendimento: { tipo: 'cadastro' } });
     await pedir('altera ficha (DHCP)', 'PUT', '/api/equipamentos/026586', { tipo: 'desktop', marca: 'Lenovo', modelo: 'M70q', ip: 'DHCP' });
+    // edição simultânea: versão (rev) que o formulário abriu; ficha nova parecida; barra no patrimônio
+    const dhcp = { tipo: 'desktop', marca: 'Lenovo', modelo: 'M70q', ip: 'DHCP' };
+    await pedir('ficha: versão antiga', 'PUT', '/api/equipamentos/026586', { ...dhcp, rev: 1 });
+    await pedir('ficha: versão atual', 'PUT', '/api/equipamentos/026586', { ...dhcp, rev: 2 });
+    await pedir('ficha nova já existente', 'PUT', '/api/equipamentos/026586', { ...dhcp, novo: true });
+    await pedir('ficha parecida', 'PUT', '/api/equipamentos/26586', { tipo: 'monitor', novo: true });
+    await pedir('ficha parecida confirmada', 'PUT', '/api/equipamentos/26586', { tipo: 'monitor', novo: true, ignorarParecida: true });
+    await pedir('patrimônio com barra', 'PUT', '/api/equipamentos/02658%2F7', { tipo: 'outro', novo: true });
+    await pedir('apaga ficha parecida', 'DELETE', '/api/equipamentos/26586');
+    await pedir('apaga ficha com barra', 'DELETE', '/api/equipamentos/02658%207');
     await pedir('atendimento', 'POST', '/api/equipamentos/026586/servicos', { tipo: 'manutencao', feitos: ['Limpeza'], texto: 'Limpeza interna', resultado: 'ok' });
     await pedir('atendimento vazio', 'POST', '/api/equipamentos/026586/servicos', { tipo: 'reparo' });
     await pedir('foto inválida', 'PUT', '/api/equipamentos/026586/foto', { foto: 'data:image/png;base64,AAAA' });
@@ -277,6 +291,11 @@ async function roteiro({ log = () => {} } = {}) {
     await pedir('ticket inválido', 'GET', '/api/assinatura/' + '0'.repeat(48) + '/pdf', undefined, { semToken: true });
     await pedir('download inexistente', 'GET', '/api/downloads/naoexiste');
     await pedir('mapa: zoom inválido', 'GET', '/mapa/ruas/25/1/1.png');
+    // imagens do mapa: sem login só com a chave do dia (zoom inválido: não sai para a internet)
+    await pedir('mapa sem login', 'GET', '/mapa/ruas/25/1/1.png', undefined, { semToken: true });
+    await pedir('mapa com chave errada', 'GET', '/mapa/ruas/25/1/1.png?k=' + '0'.repeat(32), undefined, { semToken: true });
+    const km = (await pedir('chave do mapa', 'GET', '/api/mapa/chave', undefined, { resumo: true })).dados.k;
+    await pedir('mapa com a chave', 'GET', '/mapa/ruas/25/1/1.png?k=' + km, undefined, { semToken: true });
     await pedir('versão do app', 'GET', '/app/versao.json');
 
     // ---------------------------------------------------------------- pedidos malformados (nunca 500)

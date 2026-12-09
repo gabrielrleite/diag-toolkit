@@ -236,7 +236,7 @@ async function verEntregaManual(F) {
   const el = $('#mod-receb');
   const l = F.linhas[0] || {}, M = F.manual || {};
   const anx = F.pendente ? [] : await api(`api/recebimentos/${F.id}/anexos`).then(x => x.ok ? x.json() : []).catch(() => []);
-  const url = aid => `api/recebimentos/${F.id}/anexos/${aid}${srv.token ? '?token=' + encodeURIComponent(srv.token) : ''}`;
+  const url = aid => `api/recebimentos/${F.id}/anexos/${aid}${tokUrl()}`;
   const img = async aid => api(url(aid)).then(x => x.ok ? x.blob() : null).then(b => b ? URL.createObjectURL(b) : '').catch(() => '');
   const ass = M.assinatura ? await img(M.assinatura) : '';
   const fotos = await Promise.all((M.fotos || []).map(async aid => ({ aid, src: await img(aid), legenda: (anx.find(a => a.aid === aid) || {}).legenda || '' })));

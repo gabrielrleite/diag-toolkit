@@ -11,8 +11,11 @@ const srv = { ok: false, info: null, list: [], q: '', token: '' };
 // token de leitura: na sessão e, se "lembrar neste aparelho", também no localStorage (o app instalado e o
 // modo offline continuam funcionando depois de fechar o navegador)
 try { srv.token = sessionStorage.getItem('diagReadToken') || localStorage.getItem('diagReadToken') || ''; } catch { /* sem storage */ }
+// token para pôr no endereço de downloads e imagens (?token=): o "token de link" (só baixa, 24 h, vem de /api/eu) quando
+// há usuários; senão o próprio token. sep: '?' ou '&'
+const tokUrl = (sep = '?') => { const t = srv.link || srv.token; return t ? sep + 'token=' + encodeURIComponent(t) : ''; };
 function salvarToken(t, lembrar = true) {
-  srv.token = String(t || '').trim();
+  srv.token = String(t || '').trim(); srv.link = '';
   try { sessionStorage.setItem('diagReadToken', srv.token); } catch { /* sem storage */ }
   try { if (lembrar && srv.token) localStorage.setItem('diagReadToken', srv.token); else localStorage.removeItem('diagReadToken'); } catch { /* sem storage */ }
   if (typeof offTokenSalvo === 'function') offTokenSalvo();

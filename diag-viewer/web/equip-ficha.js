@@ -118,7 +118,7 @@ const meuNome = () => (typeof ACESSO !== 'undefined' && ACESSO.eu && (ACESSO.eu.
 const jsonApi = async (url, metodo, corpo) => {
   const r = await api(url, { method: metodo, headers: { 'Content-Type': 'application/json' }, body: corpo === undefined ? undefined : JSON.stringify(corpo) }).catch(() => null);
   const j = r ? await r.json().catch(() => ({})) : {};
-  if (!r || !r.ok) throw new Error(j.erro || 'Sem conexão com o servidor.');
+  if (!r || !r.ok) { const e = new Error(j.erro || 'Sem conexão com o servidor.'); e.status = r ? r.status : 0; e.dados = j; throw e; }
   return j;
 };
 
@@ -309,12 +309,36 @@ function ligarFichaForm(form, { semPatr = '', onCancelar } = {}) {
       if (atd) { corpo.atendimento = lerAtendimento(atd); if (corpo.atendimento.tipo !== 'cadastro' && !corpo.atendimento.texto && !corpo.atendimento.feitos.length && !corpo.atendimento.pecas) return erro('Diga o que foi feito: marque os serviços ou escreva a descrição (ou escolha "Apenas cadastro").'); }
       const btn = form.querySelector('button[type=submit]'); btn.disabled = true; erro('');
       try {
-        if (!form.dataset.editando) {
+        // versão da ficha que está no formulário: o servidor recusa (409) se ela mudou depois
+        if (form.dataset.editando) corpo.rev = +form.dataset.rev || 0;
+        else {
           const ja = await lerFicha(patr);
           if (ja && !confirm(`O patrimônio ${patr} já tem ficha (${tituloFicha(ja) || 'sem descrição'}). Substituir pelos dados deste formulário? O histórico continua.`)) return;
+          if (ja) corpo.rev = ja.rev || 0; else corpo.novo = true;
         }
-        let ficha;
-        try { ficha = await jsonApi('api/equipamentos/' + encodeURIComponent(patr), 'PUT', corpo); } catch (x) { return erro(x.message); }
+        // o servidor pode recusar com 409: ficha nova parecida com outra (mesma série ou patrimônio escrito de outro
+        // jeito) ou ficha alterada depois que o formulário abriu. Pergunta e, confirmando, grava de novo.
+        const dataTxt = iso => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+        let ficha = null, perguntouConflito = false;
+        while (!ficha) {
+          try { ficha = await jsonApi('api/equipamentos/' + encodeURIComponent(patr), 'PUT', corpo); } catch (x) {
+            const d = x.dados || {};
+            if (x.status === 409 && d.parecida && !corpo.ignorarParecida) {
+              const desc = [d.titulo, d.local].filter(Boolean).join(' · ');
+              if (!confirm(`Já existe a ficha do patrimônio ${d.patrimonio}${desc ? ' (' + desc + ')' : ''} com ${d.motivo === 'serie' ? 'o mesmo número de série' : 'um patrimônio parecido'}.\n\nOK: criar a ficha ${patr} mesmo assim.\nCancelar: voltar (se for o mesmo equipamento, use a ficha ${d.patrimonio}).`))
+                return erro(`Não salvo: confira a ficha ${d.patrimonio}.`);
+              corpo.ignorarParecida = true; continue;
+            }
+            if (x.status === 409 && d.conflito && !perguntouConflito) {
+              perguntouConflito = true;
+              const quem = [d.por && 'por ' + d.por, d.em && 'em ' + dataTxt(d.em)].filter(Boolean).join(' ');
+              if (!confirm(`A ficha ${patr} foi alterada${quem ? ' ' + quem : ''} depois que você abriu este formulário (outra pessoa ou a consulta do PC).\n\nOK: salvar o que está aqui por cima (a alteração anterior continua no histórico da ficha).\nCancelar: voltar ao formulário sem salvar.`))
+                return erro('Não salvo: a ficha mudou enquanto você editava. Para ver a versão atual, cancele e abra a ficha de novo (o que você digitou aqui se perde).');
+              delete corpo.novo; corpo.rev = d.rev; continue;
+            }
+            return erro(x.message);
+          }
+        }
         const arq = campo('foto').files[0];
         if (arq) {
           btn.textContent = 'Enviando foto...';
@@ -430,7 +454,7 @@ async function blocoFicha(box, patr, { ficha, aoSalvar, coletas = [] } = {}) {
   const editar = async (fc, daConsulta) => {
     const { ficha: base, mudou } = daConsulta ? fichaComConsulta(fc) : { ficha: fc, mudou: [] };
     box.innerHTML = fichaFormHtml(base || { patrimonio: patr }, { patrFixo: true, atendimento: !fc, destacar: mudou });
-    const form = box.querySelector('form'); form.dataset.editando = fc ? '1' : '';
+    const form = box.querySelector('form'); form.dataset.editando = fc ? '1' : ''; form.dataset.rev = fc ? String(fc.rev || 0) : '';
     if (daConsulta) { form.dataset.consulta = '1'; form.insertAdjacentHTML('afterbegin', `<p class="eqf-consulta-nota">${IC('monitor')}Campos marcados vieram da consulta do PC (${mudou.map(k => EQ_ROT_CONSULTA[k]).join(', ')}). Revise e salve.</p>`); }
     form.scrollIntoView({ block: 'start', behavior: 'smooth' });
     const nova = await ligarFichaForm(form, { onCancelar: () => mostrar(fc) });

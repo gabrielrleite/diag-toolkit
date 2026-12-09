@@ -6,8 +6,10 @@
 */
 
 // ================================================================== equipamentos
+// a mesma regra do servidor (chavePatr em rotas/equipamentos.js): barra e quebras viram espaço. Assim o patrimônio
+// "02658/6" de uma coleta ou laudo cai na mesma ficha, e o endereço #equip/... não se parte na barra.
 function chaveEquip(patr, comp) {
-  const p = String(patr || '').trim();
+  const p = String(patr || '').replace(/[\r\n\t/\\]+/g, ' ').replace(/\s+/g, ' ').trim();
   return p && !/^NAO /i.test(p) ? 'P:' + p : 'C:' + String(comp || '?').trim().toUpperCase();
 }
 // "Organizar por" da lista de equipamentos (lembrado no aparelho); sem o dado vai para o fim

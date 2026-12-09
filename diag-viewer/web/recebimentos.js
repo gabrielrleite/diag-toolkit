@@ -459,7 +459,7 @@ async function abrirFolha(id, linha = 0) {
   if (F.manual) return verEntregaManual(F);
   RB.cur = F; RB.dirty = false;
   const anx = await api(`api/recebimentos/${F.id}/anexos`).then(x => x.ok ? x.json() : []).catch(() => []);
-  const url = a => `api/recebimentos/${F.id}/anexos/${a.aid}${srv.token ? '?token=' + encodeURIComponent(srv.token) : ''}`;
+  const url = a => `api/recebimentos/${F.id}/anexos/${a.aid}${tokUrl()}`;
   const ret = anx.find(a => a.legenda === 'Folha retificada'), orig = anx.find(a => /^(Foto|Arquivo) original/.test(a.legenda));
   const pag = orig && (orig.legenda.match(/pág\. (\d+)/) || [])[1];
   const imgs = {};

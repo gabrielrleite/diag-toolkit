@@ -129,7 +129,7 @@ function desenharContadores() {
   $('#ctImprimir').onclick = () => { setPageFooter('Central diag – contadores de páginas'); window.print(); };
   $('#ctCsv').onclick = async e => {
     const q = new URLSearchParams({ de: j.de, ate: j.ate, formato: 'csv' }).toString(), nomeArq = `contadores-${j.de}-a-${j.ate}.csv`;
-    if (APP) return DiagApp.abrirNoNavegador(srv.base + 'api/suprimentos/contadores?' + q + (srv.token ? '&token=' + encodeURIComponent(srv.token) : ''));
+    if (APP) return DiagApp.abrirNoNavegador(srv.base + 'api/suprimentos/contadores?' + q + tokUrl('&'));
     const b = e.currentTarget; b.disabled = true;
     const rr = await api('api/suprimentos/contadores?' + q).catch(() => null);
     b.disabled = false;

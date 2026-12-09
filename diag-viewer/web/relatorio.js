@@ -288,7 +288,7 @@ function askPrint(after) {
 const ANX_OK = /^(image\/(jpeg|png|webp|gif)|application\/pdf)$/;
 const isServidor = () => state.origin && state.origin.tipo === 'servidor';
 const anxBase = () => `api/coletas/${encodeURIComponent(state.origin.meta.id)}/anexos`;
-const anxUrl = aid => `${anxBase()}/${aid}${srv.token ? '?token=' + encodeURIComponent(srv.token) : ''}`;
+const anxUrl = aid => `${anxBase()}/${aid}${tokUrl()}`;
 function tamanhoTxt(b) { return b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB'; }
 function anexoDataTxt(a) {
   if (a.capturada) { const d = parseDate(a.capturada); if (d) return 'Foto tirada em ' + fmt(d); }

@@ -386,7 +386,7 @@ function printLaudo() {
 
 // ================================================================== anexos do laudo
 const ldAnxBase = () => `api/laudos/${encodeURIComponent(LD.cur.id)}/anexos`;
-const ldAnxUrl = aid => `${ldAnxBase()}/${aid}${srv.token ? '?token=' + encodeURIComponent(srv.token) : ''}`;
+const ldAnxUrl = aid => `${ldAnxBase()}/${aid}${tokUrl()}`;
 async function loadLaudoAnexos() {
   LD.anexos = [];
   if (!LD.cur || !LD.cur.id) return;

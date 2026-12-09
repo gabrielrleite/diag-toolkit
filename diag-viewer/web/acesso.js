@@ -37,6 +37,7 @@ function guardarModo(usuarios) {
 // resposta de api/eu: guarda (para o menu funcionar offline) e redesenha o menu
 function aplicarEu(eu) {
   if (!eu) return;
+  srv.link = eu.link || ''; // token de link (downloads e imagens); servidor antigo: fica o da sessão
   ACESSO.verificadoEm = Date.now();
   const antes = ACESSO.eu ? ACESSO.eu.login : null, depois = eu.usuario ? eu.usuario.login : null;
   if (antes !== depois && (antes || depois) && typeof offLimparCache === 'function') offLimparCache(); // outro usuário: sem a cópia offline do anterior
