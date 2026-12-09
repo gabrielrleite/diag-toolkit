@@ -67,7 +67,7 @@ async function preCarregar(forcar = false) {
     try { localStorage.setItem('diagCopiaEm', new Date().toISOString()); } catch { /* sem storage */ }
   } finally { OFF.preCarregando = false; }
 }
-// token informado (app.js): tenta de novo a fila e a cópia
+// token informado (servidor.js): tenta de novo a fila e a cópia
 function offTokenSalvo() { OFF.precisaToken = false; desenharBarraOffline(); setTimeout(() => { sincronizarFila(); preCarregar(true); }, 300); }
 
 // ---------------------------------------------------------------- respostas

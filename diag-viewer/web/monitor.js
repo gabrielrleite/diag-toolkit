@@ -8,7 +8,7 @@
   - Recebimentos › Impressoras: situação, disponibilidade, barra das últimas 24 h, pausa (geral ou por
     impressora), histórico de quedas e o detalhe de cada impressora (linha do tempo e latência);
   - aba SELBs: bolinha de situação ao lado do IP (situacaoHtml).
-  A tela consulta o servidor a cada minuto. Depende de app.js (api, esc, IC) e de receb-cadastro.js (abasReceb).
+  A tela consulta o servidor a cada minuto. Depende de comum.js (esc, IC), servidor.js (api) e receb-locais.js (abasReceb).
 */
 const MON = { dados: null, porIp: new Map(), timer: null, diasDet: 7, diasSup: 90 };
 // níveis de tinta/toner/caixa lidos por SNMP (GET /api/suprimentos)

@@ -8,7 +8,7 @@
     2. retificar(): corrige perspectiva/rotação (homografia) para um retângulo.
     3. analisarGrade(): acha linhas e colunas na imagem retificada (refinando por faixa, porque a folha curva).
     4. celula()/tinta(): recorte de cada célula e se ela tem algo escrito.
-  O OCR em si (Tesseract) fica em recebimentos.js.
+  O OCR em si (Tesseract) é carregado em receb-importar.js e usado em receb-leitura.js.
 */
 const RecebOCR = (() => {
   // ---------------------------------------------------------------- utilitários de imagem

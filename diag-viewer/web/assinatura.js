@@ -5,7 +5,7 @@
     visível (pdf-lib); o assinador local do Windows (protocolo diagassina:) escolhe o
     certificado instalado (A1 ou A3/token), preenche o selo, assina e envia ao servidor.
   - Física: imprime para assinar à mão e, depois, recebe a digitalização da via assinada.
-  Depende de app.js, saude.js, laudos.js e das bibliotecas em vendor/.
+  Depende de comum.js, servidor.js, saude.js, laudos.js, laudo-documento.js e das bibliotecas em vendor/.
 */
 
 const SIG = {

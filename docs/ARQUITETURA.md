@@ -100,24 +100,32 @@ JavaScript puro, um arquivo por tela, carregados por `index.html` na ordem certa
 
 | Arquivo | Tela / função |
 |---|---|
-| `app.js` | Base: `api()`, `esc()`, servidor/token (`srv`), coletas e a análise dos .zip no navegador. |
+| `comum.js` | Utilitários de todas as telas: `$()`, `IC()` (ícones), `esc()`, datas (`fmt`, `parseDate`), CSV, leitura de .zip e SHA-256. |
+| `servidor.js` | `api()`, token/sessão (`srv`, `salvarToken`) e o caminho pelo app Android (`viaApp`). |
+| `analise.js`, `relatorio.js`, `saude.js` | Coletas: análise do .zip no navegador (estado em `state`), aba Relatório com anexos, aba Saúde. |
+| `modulos.js` | Rotas por `#hash` (`route`, `showModule`) e `needServer()`. Vem depois das telas que abre e termina chamando `route()`. |
 | `nav.js` | Menu lateral, barra do celular, Início e Configurações. |
 | `acesso.js` | Login, "Minha conta", Configurações › Usuários e visitante. |
 | `tabelas.js` | Ordenar/filtrar qualquer tabela de lista. |
 | `busca.js` | Busca global (Ctrl+K) e leitor de etiqueta QR. |
-| `laudos.js`, `assinatura.js`, `saude.js` | Laudos, equipamentos (lista e página), assinatura, aba Saúde das coletas. |
-| `equip-ficha.js` | Ficha do equipamento, atendimentos e consulta do PC. |
+| `laudos.js`, `laudo-documento.js`, `laudo-modelos.js`, `assinatura.js` | Laudos: lista e editor, documento impresso, modelos, assinatura. |
+| `equipamentos.js`, `equip-ficha.js` | Lista de equipamentos; ficha, atendimentos e consulta do PC. |
 | `etiquetas.js` | Etiquetas QR e numeradas (impressão). |
 | `monitor.js`, `receb-intensivo.js`, `receb-relatorio.js` | Impressoras: status, suprimentos, intensivo, trocas. |
-| `recebimentos.js`, `receb-ocr.js`, `receb-manual.js`, `receb-cadastro.js`, `receb-mapa.js`, `receb-estoque.js`, `receb-textos.js` | Recebimentos: folhas com OCR, entrega manual, locais/SELBs, mapa, estoque, textos. |
+| `recebimentos.js`, `receb-importar.js`, `receb-leitura.js`, `receb-ocr.js` | Folhas de recebimento: lista e editor, importação, leitura com OCR (grade, células, motor). |
+| `receb-locais.js`, `receb-selbs.js`, `receb-treino.js`, `receb-manual.js`, `receb-mapa.js`, `receb-estoque.js`, `receb-textos.js` | Locais, SELBs, treinamento do OCR, entrega manual, mapa, estoque, textos. |
 | `config.js`, `downloads.js`, `auditoria.js`, `xaml-previa.js` | Configurações, downloads personalizados, auditoria, prévia das janelas dos scripts. |
 | `offline.js`, `sw.js`, `instalar.js`, `tema.js` | Modo offline (impressoras), service worker, instalar como app, tema. |
+
+Cada arquivo começa com um comentário dizendo o que faz e de quais outros depende.
+
+**Ordem de carga.** Os scripts não são módulos: cada um roda inteiro, na ordem do `index.html`, e as funções de um ficam visíveis para os seguintes. Dentro de uma função pode-se chamar qualquer outra (quando a tela é aberta, tudo já carregou). O cuidado é com o código solto no arquivo (fora de funções), que roda na hora da carga: ele só pode usar o que veio antes. Por isso `modulos.js` (que chama `route()` e abre a primeira tela) é o último dos módulos de tela. Arquivo novo: acrescente no `index.html` e no `BASE` do `sw.js`; o teste `web-scripts.test.js` acusa se faltar ou se um nome global se repetir entre arquivos.
 
 `web/receb-ocr.js` também é usado pelo servidor (mesma lógica de SELBs e colunas). Ao mudar arquivos da interface, suba a versão do cache em `sw.js` (`central-diag-vNN`).
 
 ## Testes e CI
 
-- `diag-viewer/test/*.test.js` (`node --test test/*.test.js`): unidades (usuários, SNMP, zip, consulta do PC, OCR...) e **`api.test.js`**, que sobe o servidor de verdade e percorre ~200 passos da API (`api-roteiro.js`).
+- `diag-viewer/test/*.test.js` (`node --test test/*.test.js`): unidades (usuários, SNMP, zip, consulta do PC, OCR...) **`web-scripts.test.js`** (scripts da interface: `index.html`, `sw.js` e nomes globais repetidos) e **`api.test.js`**, que sobe o servidor de verdade e percorre ~200 passos da API (`api-roteiro.js`).
 - Para conferir que uma reorganização não mudou nada: `node test/api-roteiro.js > antes.txt` antes, o mesmo depois, e compare (a saída é normalizada: datas, ids e tokens viram marcadores).
 - GitHub Actions: **Testes da Central** (todo PR e push na `main`), **Scripts do Windows** (sintaxe dos `.ps1` e a consulta do PC de ponta a ponta no Windows) e **App Android** (monta o APK).
 
