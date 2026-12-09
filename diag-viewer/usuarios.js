@@ -12,11 +12,12 @@ const fs = require('fs'), fsp = fs.promises, path = require('path'), crypto = re
 // [id, nome, descrição, subseções [id, nome, descrição]]. Permissão de cada subseção: "igual ao módulo" (sem chave)
 // ou um nível próprio guardado como "modulo.sub" (nunca passa do nível do módulo).
 const MODULOS = [
-  ['impressoras', 'Impressoras', 'Status, suprimentos, trocas, monitoramento intensivo e alertas', [
+  ['impressoras', 'Impressoras', 'Status, suprimentos, trocas, contadores, monitoramento intensivo e alertas', [
     ['status', 'Status e histórico', 'online/fora do ar, pausas, alertas e teste de alerta'],
     ['suprimentos', 'Suprimentos', 'níveis de tinta/toner/caixa, leitura e cadastro dos cartuchos'],
     ['trocas', 'Trocas e relatórios', 'trocas registradas e relatório de trocas antecipadas'],
-    ['intensivo', 'Monitoramento intensivo', 'leitura mais frequente até um prazo']]],
+    ['intensivo', 'Monitoramento intensivo', 'leitura mais frequente até um prazo'],
+    ['contadores', 'Contadores', 'páginas impressas por período, relatório e página da impressora']]],
   ['estoque', 'Estoque', 'Reserva de tinta, toner e caixa', [
     ['itens', 'Itens e mínimo', 'cadastrar itens, códigos e quantidade mínima'],
     ['mov', 'Entradas e saídas', 'registrar movimentações']]],
@@ -230,6 +231,7 @@ function regraDaRota(p, metodo) {
   if (/^\/api\/laudos(\/|$)/.test(p)) return ver ? r(['laudos.laudos', 'laudos.equip']) : r('laudos.laudos');
   if (/^\/api\/estoque(\/|$)/.test(p)) return ver ? r('estoque') : r(/\/mov$/.test(p) ? 'estoque.mov' : 'estoque.itens');
   if (/^\/api\/suprimentos\/intensivo$/.test(p)) return r('impressoras.intensivo');
+  if (/^\/api\/suprimentos\/contadores$/.test(p)) return r('impressoras.contadores');
   if (/^\/api\/monitor\/(pausa|alerta-teste)$/.test(p)) return r('impressoras.status');
   if (/^\/api\/monitor\/verificar$/.test(p)) return r('impressoras.status', 1); // só dispara uma verificação
   if (/^\/api\/suprimentos\/ler$/.test(p)) return r(['impressoras.suprimentos', 'impressoras.intensivo'], 1);

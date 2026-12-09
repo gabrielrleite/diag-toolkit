@@ -1107,6 +1107,9 @@ tr.es-pend { background: var(--accent-soft); }
 .rel-chip button:hover { color: var(--bad, #c0392b); }
 .rel-check { display: flex; align-items: center; gap: 8px; font-size: 14px; }
 .rel-tab tr.rel-ant td { background: var(--warn-soft); }
+.ct-links { display: flex; flex-wrap: wrap; gap: 6px; }
+.ct-tab td.ct-pag { font-size: 15px; }
+.ct-marcas summary { cursor: pointer; }
 @media print {
   .rel-doc { box-shadow: none; border: 0; padding: 0; }
   .rel-doc .tablewrap { overflow: visible; }

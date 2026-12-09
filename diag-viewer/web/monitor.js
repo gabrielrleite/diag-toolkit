@@ -8,7 +8,7 @@
   - Recebimentos › Impressoras: situação, disponibilidade, barra das últimas 24 h, pausa (geral ou por
     impressora), histórico de quedas e o detalhe de cada impressora (linha do tempo e latência);
   - aba SELBs: bolinha de situação ao lado do IP (situacaoHtml).
-  A tela consulta o servidor a cada minuto. Depende de app.js (api, esc, IC) e de receb-cadastro.js (abasReceb).
+  A tela consulta o servidor a cada minuto. Depende de comum.js (esc, IC), servidor.js (api) e receb-locais.js (abasReceb).
 */
 const MON = { dados: null, porIp: new Map(), timer: null, diasDet: 7, diasSup: 90 };
 // níveis de tinta/toner/caixa lidos por SNMP (GET /api/suprimentos)
@@ -613,6 +613,7 @@ async function renderImpressora(selb) {
     </div>
     <div class="panel"><div class="head-row"><h2>Tinta, toner e caixa de manutenção</h2><div class="filters" style="margin:0">
         <small class="muted">${supDe(selb) ? `lido ${haQuanto(supDe(selb).lidoEm)}${supDe(selb).modelo ? ' · ' + esc(supDe(selb).modelo) : ''}` : 'ainda não lido'}</small>
+        ${supDe(selb) && supDe(selb).contador ? `<a class="btn ghost small" href="#receb/contadores" title="Total de páginas informado pela impressora; páginas por período na aba Contadores">${IC('doc')}${Number(supDe(selb).contador.total).toLocaleString('pt-BR')} páginas</a>` : ''}
         ${badgeIntensivo(selb)}
         <button class="btn ghost small" id="impIntensivo" title="Ler os níveis com mais frequência (5 a 60 min) até um prazo">${IC('pulso')}${intensivoDe(selb) ? 'Monitoramento intensivo' : 'Monitorar de perto'}</button>
         <button class="btn ghost small" id="impSuprUm">${IC('caixa')}Ler agora</button></div></div>

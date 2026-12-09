@@ -59,6 +59,16 @@ const brother = [
   assert.deepStrictEqual([por['Drum Unit'].item, por['Drum Unit'].pct], ['outro', 70]);
   // caixa de manutenção lida como vida útil: 92% = quase nova
   assert.deepStrictEqual([por['Maintenance Box'].item, por['Maintenance Box'].pct, por['Maintenance Box'].estado, por['Maintenance Box'].receptaculo], ['caixa', 92, 'ok', true]);
+  // sem contador na Printer MIB: não inventa
+  assert.strictEqual(r.contador, undefined);
+  // contador de páginas (prtMarkerLifeCount), lido na mesma consulta
+  const aC = await agente([...brother, ['1.3.6.1.2.1.43.10.2.1.3.1.1', 'i', 7], ['1.3.6.1.2.1.43.10.2.1.4.1.1', 'i', 123456]].sort((x, y) => x[0].localeCompare(y[0], 'en', { numeric: true })));
+  const rC = await snmp.lerSuprimentos('127.0.0.1', 'public', { porta: aC.address().port, timeout: 500 });
+  assert.deepStrictEqual(rC.contador, { total: 123456, unidade: 'impressões' });
+  aC.close();
+  assert.deepStrictEqual(snmp.contadorDe(new Map([['1.2', 50], ['1.1', 900]]), new Map([['1.1', 8]])),
+    { total: 900, unidade: 'folhas', marcadores: [{ idx: '1.1', total: 900, unidade: 'folhas' }, { idx: '1.2', total: 50, unidade: '' }] });
+  assert.strictEqual(snmp.contadorDe(new Map([['1.1', -2]]), new Map()), null);
   // comunidade errada: sem resposta
   await assert.rejects(snmp.lerSuprimentos('127.0.0.1', 'errada', { porta: a1.address().port, timeout: 200, repeticoes: 0 }), /sem resposta/);
   a1.close();
