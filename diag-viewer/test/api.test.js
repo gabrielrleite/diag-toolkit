@@ -89,6 +89,13 @@ const ESPERADO = new Map([
   ["patrimônio com barra", 201],
   ["apaga ficha parecida", 200],
   ["apaga ficha com barra", 200],
+  ["técnico não vê backups", 403],
+  ["config: pasta do backup relativa", 400],
+  ["backup agora", 201],
+  ["backups", 200],
+  ["baixa backup", 200],
+  ["backup inexistente", 404],
+  ["backup com nome inválido", 404],
   ["ficha para trocar nº", 201],
   ["vincula etiqueta à ficha a trocar", 200],
   ["troca nº: igual", 400],
@@ -260,6 +267,10 @@ test('API de ponta a ponta', { timeout: 120000 }, async () => {
   assert.strictEqual(por.get('ficha: versão atual').corpo.rev, 3);
   assert.deepStrictEqual([por.get('ficha parecida').corpo.patrimonio, por.get('ficha parecida').corpo.motivo], ['026586', 'patrimonio']);
   assert.strictEqual(por.get('patrimônio com barra').corpo.patrimonio, '02658 7');
+  // backup: tem os cadastros e os usuários, sem os .zip (coletas, pacotes) nem as pastas que se refazem
+  const cbk = por.get('conteúdo do backup').corpo;
+  assert.deepStrictEqual([cbk.tem, cbk.zips, cbk.fora], [['equipamentos.json', 'etiquetas.json', 'usuarios.json', 'audit.log'], [], []]);
+  assert.ok(cbk.arquivos > 10, 'backup com poucos arquivos: ' + cbk.arquivos);
   // troca do número do patrimônio
   const troca = por.get('troca nº').corpo;
   assert.deepStrictEqual([troca.patrimonio, troca.antigos, troca.etiquetas, troca.rev], ['22222', ['11111'], 1, 2]);

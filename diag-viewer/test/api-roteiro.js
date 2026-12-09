@@ -213,6 +213,7 @@ async function roteiro({ log = () => {} } = {}) {
     await pedir('técnico não altera SELB', 'PUT', '/api/receb-selbs/SELB123', { modelo: 'x' });
     await pedir('técnico não vê usuários', 'GET', '/api/usuarios');
     await pedir('técnico não muda config', 'PUT', '/api/config', {});
+    await pedir('técnico não vê backups', 'GET', '/api/backup');
     await pedir('técnico não põe link secreto', 'PUT', '/api/etiquetas-num/1', { redireciona: 'https://example.com' });
     await pedir('técnico sai', 'DELETE', '/api/sessao');
     await pedir('sessão encerrada', 'GET', '/api/laudos');
@@ -308,6 +309,17 @@ async function roteiro({ log = () => {} } = {}) {
     const km = (await pedir('chave do mapa', 'GET', '/api/mapa/chave', undefined, { resumo: true })).dados.k;
     await pedir('mapa com a chave', 'GET', '/mapa/ruas/25/1/1.png?k=' + km, undefined, { semToken: true });
     await pedir('versão do app', 'GET', '/app/versao.json');
+    // backup: fazer agora, listar, baixar (o conteúdo muda com o horário: só os nomes de alguns arquivos são conferidos)
+    await pedir('config: pasta do backup relativa', 'PUT', '/api/config', { valores: { backupPasta: 'backup' } });
+    const bk = await pedir('backup agora', 'POST', '/api/backup', undefined, { resumo: true });
+    await pedir('backups', 'GET', '/api/backup', undefined, { resumo: true });
+    const bkz = await pedir('baixa backup', 'GET', '/api/backup/' + bk.dados.arquivo, undefined, { resumo: true });
+    const nomesBk = bkz.dados.zip || [];
+    linhas.push({ passo: 'conteúdo do backup', status: 0, corpo: { arquivos: nomesBk.length,
+      tem: ['equipamentos.json', 'etiquetas.json', 'usuarios.json', 'audit.log'].filter(n => nomesBk.includes(n)),
+      zips: nomesBk.filter(n => /\.zip$/i.test(n)), fora: nomesBk.filter(n => /^(backups|mapa-ruas|app)\//.test(n)) } });
+    await pedir('backup inexistente', 'GET', '/api/backup/central-2000-01-01-0000.zip');
+    await pedir('backup com nome inválido', 'GET', '/api/backup/..%2Fusuarios.json');
 
     // ---------------------------------------------------------------- pedidos malformados (nunca 500)
     for (const [m, c] of [['PUT', '/api/equipamentos/026586'], ['POST', '/api/etiquetas-num/lote'], ['PUT', '/api/etiquetas-num/1'], ['POST', '/api/laudos'],

@@ -1582,3 +1582,7 @@ dialog.leitor.leu .leitor-mira { box-shadow: 0 0 0 100vmax rgba(0,0,0,.6), inset
 .eqf-coletas b { flex: 1 1 100%; font-weight: 600; }
 kbd { font-family: inherit; font-size: .85em; padding: 1px 5px; border: 1px solid var(--line-2); border-bottom-width: 2px; border-radius: 4px; background: var(--panel-2); }
 .eqf-consulta-ok small { display: inline-flex; align-items: center; gap: 6px; }
+
+/* Configurações › Backup automático */
+.cfg-backup { margin-top: 14px; border-top: 1px solid var(--line, rgba(127,127,127,.25)); padding-top: 10px; }
+.cfg-backup h3 { margin: 0 0 6px; font-size: 15px; }

@@ -55,6 +55,7 @@ impressoras ◀── ping / SNMP ──────    diag-ocr (opcional, TrOC
 | `rotas/qr.js` | Etiqueta QR abrindo o app Android. |
 | `rotas/ocr.js`, `rotas/treino.js` | Repasse ao diag-ocr e modo treinamento. |
 | `rotas/coleta-site.js`, `rotas/downloads.js` | Pacote de coleta e downloads personalizados. |
+| `rotas/backup.js` | Backup automático diário (zip gravado arquivo por arquivo), cópia para a pasta extra, lista e download (só administrador). |
 | `rotas/mapa.js`, `rotas/app.js` | Imagens do mapa (OpenStreetMap) e app Android (APK, manifesto). |
 | `usuarios.js` | Contas, senhas (scrypt), sessões e o catálogo de módulos/permissões (`MODULOS`, `regraDaRota`). |
 | `consulta-pc.js` | Leitura dos dados enviados pelo PC (ou de uma coleta) e a sugestão para a ficha. |
@@ -92,6 +93,7 @@ impressoras ◀── ping / SNMP ──────    diag-ocr (opcional, TrOC
 | `audit.log` | Auditoria do mês corrente (uma linha JSON por ação). |
 | `arquivo/<tipo>/` | Meses antigos (auditoria, pings, alertas...) em `.jsonl.gz`. |
 | `downloads/`, `treino/`, `mapa-ruas/`, `app/` | Downloads personalizados, treino do OCR, imagens do mapa, APK. |
+| `backups/` | Backups automáticos (`central-AAAA-MM-DD-HHMM.zip`) e `estado.json` (último resultado). Feitos por `rotas/backup.js`. |
 | `mapa-segredo` | Segredo que gera a chave diária das imagens do mapa (criado sozinho). |
 
 ### Tarefas em segundo plano

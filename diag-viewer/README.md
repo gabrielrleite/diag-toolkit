@@ -126,6 +126,7 @@ O comprovante fica em `<coleta>.zip.envio.txt`.
 ## Tokens
 
 - `UPLOAD_TOKEN`: obrigatório para receber coletas.
+- **Backup automático** (Configurações › Sistema › Backup automático): todo dia no horário escolhido (padrão 02:30, `BACKUP_HORA`; se o servidor estava desligado, sai quando ele volta) grava `DATA/backups/central-AAAA-MM-DD-HHMM.zip` com os cadastros e o histórico (fichas e fotos, etiquetas, laudos e PDFs, modelos, recebimentos, locais, SELBs, estoque, histórico das impressoras, usuários, configurações, auditoria). Ficam de fora os `.zip` (coletas originais dos PCs, pacotes de download), as imagens do mapa e o APK. Guarda os dos últimos 14 dias (`BACKUP_DIAS`) e, com `BACKUP_PASTA` (um volume em outro disco ou no NAS), copia cada um para lá. Só administradores veem, baixam e pedem "Fazer backup agora" (o arquivo tem `usuarios.json`). Como montar a pasta e restaurar: `docs/INSTALAR-PORTAINER.txt`, seção *Dados e backup*.
 - `READ_TOKEN`: se definido, a interface pede o token para listar/baixar. Recomendado.
 - **Links de download** (coleta, anexos, PDF assinado, planilhas) levam no endereço um **token de link** próprio (`?token=L.…`), não a sessão: só serve para baixar (GET), vale 24 h e deixa de valer quando a sessão sai. Assim a sessão não fica no histórico do navegador nem em logs de proxy. No modo só com `READ_TOKEN` (sem usuários), o link ainda leva o `READ_TOKEN`.
 - A Central não abre dentro de outro site (`frame-ancestors 'none'` e `X-Frame-Options: DENY`).

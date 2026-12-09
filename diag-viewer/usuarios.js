@@ -249,6 +249,7 @@ function regraDaRota(p, metodo) {
   if (/^\/api\/recebimentos\//.test(p)) return ver ? r('entregas') : r('entregas.lista');
   if (p === '/api/receb-textos') return ver ? { mods: [], nivel: 0 } : r('config.textos'); // textos da interface: todos leem
   if (p === '/api/config') return r('config.sistema');
+  if (/^\/api\/backup(\/|$)/.test(p)) return r('config.sistema', 2); // e só administrador (rotas/backup.js)
   if (/^\/api\/etiquetas-num(\/|$)/.test(p)) return r('cadastros.etiquetas');
   if (/^\/api\/equipamentos(\/|$)/.test(p)) return ver ? r(['laudos.equip', 'laudos.laudos', 'cadastros.etiquetas']) : r('laudos.equip');
   // downloads personalizados: baixar = página Downloads; criar/editar = Configurações; a lista também serve à janela do visitante
@@ -263,7 +264,7 @@ function regraDaRota(p, metodo) {
 // true = pode, false = não pode, null = segue a regra normal do módulo
 function regraVisitante(p, metodo, url, u) {
   if (!u || !u.visitante) return null;
-  if (/^\/api\/(usuarios|config|auditoria|arquivo)(\/|$)/.test(p)) return false;
+  if (/^\/api\/(usuarios|config|auditoria|arquivo|backup)(\/|$)/.test(p)) return false;
   const dl = p.match(/^\/api\/downloads(?:\/([0-9a-f]{10})(?:\/(baixar))?)?$/);
   if (/^\/api\/downloads(\/|$)/.test(p)) {
     if (metodo !== 'GET' || !dl) return false;

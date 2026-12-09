@@ -53,6 +53,11 @@ const CFG_DEF = [
   { k: 'mapaRuasUrl', env: 'MAPA_RUAS_URL', tipo: 'url', max: 300, padrao: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', grupo: 'mapa', marcas: ['{z}', '{x}', '{y}'], rotulo: 'Imagens das ruas do mapa', ajuda: 'Use {z}, {x} e {y}.' },
   // envios
   { k: 'maxMb', env: 'MAX_MB', tipo: 'int', min: 1, max: 4096, padrao: 500, grupo: 'envios', un: 'MB', rotulo: 'Tamanho máximo de uma coleta enviada pelos PCs' },
+  // backup automático (rotas/backup.js)
+  { k: 'backupAtivo', env: 'BACKUP', tipo: 'bool', padrao: true, grupo: 'backup', rotulo: 'Fazer backup automático todo dia' },
+  { k: 'backupHora', env: 'BACKUP_HORA', tipo: 'hora', padrao: '02:30', grupo: 'backup', rotulo: 'Horário do backup', ajuda: 'Se o servidor estiver desligado nesse horário, o backup sai assim que ele voltar.' },
+  { k: 'backupDias', env: 'BACKUP_DIAS', tipo: 'int', min: 1, max: 365, padrao: 14, grupo: 'backup', un: 'dias', rotulo: 'Guardar os backups dos últimos', ajuda: 'O mais recente fica sempre, mesmo mais antigo que isso.' },
+  { k: 'backupPasta', env: 'BACKUP_PASTA', tipo: 'pasta', max: 300, padrao: '', grupo: 'backup', rotulo: 'Copiar também para a pasta', ajuda: 'Caminho no servidor de um volume montado em outro disco ou no NAS (ex.: /backup). Um backup só no mesmo disco dos dados não protege se o disco falhar. Vazio = só na pasta de dados.' },
   { k: 'anexoMaxMb', env: 'ANEXO_MAX_MB', tipo: 'int', min: 1, max: 500, padrao: 25, grupo: 'envios', un: 'MB', rotulo: 'Tamanho máximo de cada anexo ou foto' },
 ];
 let cfgSalvo = {};
@@ -89,6 +94,7 @@ function cfgValidar(d, v) {
     if (!/^https?:$/.test(u.protocol)) throw new Error(`${d.rotulo}: use http:// ou https://.`);
     for (const m of d.marcas || []) if (!t.includes(m)) throw new Error(`${d.rotulo}: falta ${m} no endereço.`);
   }
+  if (d.tipo === 'pasta' && t && !/^\/[^\0]*$/.test(t)) throw new Error(`${d.rotulo}: use um caminho completo no servidor, começando com / (ex.: /backup).`);
   if (d.tipo === 'texto' && !t) throw new Error(`${d.rotulo}: não pode ficar vazio.`);
   return t;
 }

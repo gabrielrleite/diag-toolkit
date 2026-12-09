@@ -2,7 +2,7 @@
 // Service worker da Central diag: guarda a interface (HTML, CSS, JS, ícones) para abrir a página sem o servidor.
 // Só funciona em HTTPS ou localhost (exigência dos navegadores). Os dados (api/) não passam por aqui: o
 // offline.js guarda a cópia e a fila de alterações.
-const CACHE = 'central-diag-v44';
+const CACHE = 'central-diag-v45';
 const BASE = ['./', 'index.html', 'style.css', 'report.css', 'icones.svg', 'tema.js', 'tabelas.js', 'comum.js', 'servidor.js', 'analise.js', 'relatorio.js', 'acesso.js', 'offline.js', 'instalar.js', 'saude.js', 'receb-ocr.js',
   'receb-textos.js', 'nav.js', 'config.js', 'auditoria.js', 'xaml-previa.js', 'downloads.js', 'recebimentos.js', 'receb-importar.js', 'receb-leitura.js', 'receb-locais.js', 'receb-selbs.js', 'receb-treino.js', 'receb-mapa.js', 'lib/leaflet/leaflet.js', 'lib/leaflet/leaflet.css', 'receb-manual.js', 'monitor.js', 'receb-estoque.js', 'receb-relatorio.js', 'receb-contadores.js', 'receb-intensivo.js', 'laudos.js', 'laudo-documento.js', 'laudo-modelos.js', 'equipamentos.js', 'modulos.js', 'assinatura.js', 'busca.js', 'etiquetas.js', 'equip-ficha.js', 'vendor/qrcode.js',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png', 'icons/apple-180.png', 'icons/favicon-32.png'];
