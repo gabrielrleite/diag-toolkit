@@ -525,7 +525,10 @@ function withLock(key, fn) {
 async function readJsonBody(req, max = 65536) {
   let size = 0; const chunks = [];
   for await (const c of req) { size += c.length; if (size > max) throw new Error('grande'); chunks.push(c); }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+  const v = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+  // só objeto (ou lista): null, número ou texto soltos são recusados como "Dados inválidos" (antes davam erro 500)
+  if (!v || typeof v !== 'object') throw new Error('corpo não é um objeto JSON');
+  return v;
 }
 
 async function anexoUpload(req, res, o) {

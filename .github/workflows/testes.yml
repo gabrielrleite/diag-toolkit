@@ -1,0 +1,39 @@
+name: Testes da Central
+
+# Roda os testes do servidor (diag-viewer/test/*.test.js) em cada pull request e em cada push na main.
+# A stack do Portainer baixa a main a cada reinício: o que entra na main vai para produção, então o PR só
+# deve ser incorporado com este teste verde. Inclui o teste de ponta a ponta da API (api.test.js), que sobe o
+# servidor de verdade com uma pasta de dados vazia e percorre as rotas.
+on:
+  pull_request:
+    paths:
+      - 'diag-viewer/**'
+      - '.github/workflows/testes.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'diag-viewer/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: diag-viewer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Sintaxe de todos os .js (servidor e interface)
+        run: |
+          for f in *.js test/*.js web/*.js; do node --check "$f" || exit 1; done
+
+      - name: Testes
+        run: node --test test/*.test.js
