@@ -23,7 +23,7 @@ function normalizar(v, chave = '') {
   if (v && typeof v === 'object') return Object.fromEntries(Object.keys(v).sort().map(k => [k, normalizar(v[k], k)]));
   if (chave === 'porta' && typeof v === 'number') return '<porta>';
   if (typeof v !== 'string') return v;
-  if (/^(token|codigo|sessao|ticket|sha256|sha)$/i.test(chave) && v) return '<' + chave + '>';
+  if (/^(token|codigo|sessao|ticket|sha256|sha|id|aid|lote)$/i.test(chave) && v) return '<' + chave + '>';
   return v
     .replace(/[^\s"]*diag-api-[A-Za-z0-9]+/g, '<pasta>')
     .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z/g, '<data>')
@@ -47,7 +47,7 @@ async function roteiro({ log = () => {} } = {}) {
   const linhas = [];
   let token = '';
   const v = {}; // valores que passam de um passo para o outro (ids, códigos)
-  async function pedir(passo, metodo, caminho, corpo, { cab = {}, bruto = false, semToken = false } = {}) {
+  async function pedir(passo, metodo, caminho, corpo, { cab = {}, semToken = false, resumo = false } = {}) {
     const headers = { ...cab };
     if (token && !semToken) headers['X-Token'] = token;
     let body;
@@ -62,7 +62,7 @@ async function roteiro({ log = () => {} } = {}) {
     else if (tipo === 'application/zip') dados = { zip: zipler.lerZip(buf).map(a => a.nome).sort() };
     else if (/^(text|application\/(javascript|manifest))/.test(tipo)) dados = { tipo, bytes: buf.length > 0, local: r.headers.get('location') || undefined };
     else dados = { tipo, bytes: buf.length > 0, local: r.headers.get('location') || undefined };
-    const linha = { passo, status: r.status, corpo: normalizar(dados) };
+    const linha = { passo, status: r.status, corpo: resumo ? '(não comparado)' : normalizar(dados) };
     linhas.push(linha); log(linha);
     return { status: r.status, dados, buf, headers: r.headers };
   }
@@ -202,14 +202,78 @@ async function roteiro({ log = () => {} } = {}) {
     await pedir('visitante não vê auditoria', 'GET', '/api/auditoria');
     token = tokAdmin;
 
+    // ---------------------------------------------------------------- impressoras: ping, suprimentos, pausas, intensivo
+    // (127.0.0.1 não é impressora: o resultado do ping/SNMP varia com a máquina, então só o código HTTP importa)
+    await pedir('SELB com IP', 'PUT', '/api/receb-selbs/SELB777', { tipo: 'impressora', modelo: 'L3250', ip: '127.0.0.1', novo: true });
+    await pedir('IP repetido', 'PUT', '/api/receb-selbs/SELB778', { ip: '127.0.0.1', novo: true });
+    await pedir('verificar agora', 'POST', '/api/monitor/verificar', {});
+    await pedir('pausa', 'POST', '/api/monitor/pausa', { alvo: 'SELB777', horas: 1, motivo: 'manutenção' });
+    await pedir('tira pausa', 'DELETE', '/api/monitor/pausa', { alvo: 'SELB777' });
+    await pedir('histórico do ping', 'GET', '/api/monitor/historico?selb=SELB777&dias=1');
+    await pedir('alerta de teste sem webhook', 'POST', '/api/monitor/alerta-teste', {});
+    await pedir('códigos por modelo', 'PUT', '/api/suprimentos/codigos', { modelo: 'L3250', codigos: { preto: 'T544' } });
+    await pedir('cadastro de suprimentos', 'GET', '/api/suprimentos/cadastro');
+    await pedir('histórico de suprimentos', 'GET', '/api/suprimentos/historico?selb=SELB777');
+    await pedir('liga intensivo', 'POST', '/api/suprimentos/intensivo', { selbs: ['SELB777'], min: 5, ate: new Date(Date.now() + 86400000).toISOString() });
+    await pedir('desliga intensivo', 'POST', '/api/suprimentos/intensivo', { selbs: ['SELB777'], parar: true });
+    await pedir('remove SELB', 'DELETE', '/api/receb-selbs/SELB777');
+
+    // ---------------------------------------------------------------- recebimentos, locais (categorias, padrões, unificar)
+    await pedir('folha sem dados', 'POST', '/api/recebimentos', {});
+    const fl = await pedir('folha', 'POST', '/api/recebimentos', { linhas: [{ local: 'UBS Centro', selb: 'SELB123', data: '01/12/2026', itens: { preto: 1 } }] });
+    if (fl.dados && fl.dados.id) {
+      await pedir('altera folha', 'PUT', '/api/recebimentos/' + fl.dados.id, { revisao: fl.dados.revisao, linhas: [{ local: 'UBS Centro', selb: 'SELB123', data: '02/12/2026' }] });
+      await pedir('folha', 'GET', '/api/recebimentos/' + fl.dados.id);
+      await pedir('apaga folha', 'DELETE', '/api/recebimentos/' + fl.dados.id);
+    }
+    await pedir('correção em lote', 'POST', '/api/recebimentos/lote', { campo: 'local', de: 'UBS Velha', para: 'UBS Centro' });
+    await pedir('entrega manual sem assinatura', 'POST', '/api/recebimentos/manual', { local: 'UBS Centro', selb: 'SELB123' });
+    await pedir('campos da entrega', 'PUT', '/api/receb-entrega-campos', { campos: [], assinatura: { obrigatoria: true } });
+    await pedir('textos', 'PUT', '/api/receb-textos', { titulo: 'Recebimento' });
+    await pedir('categorias', 'PUT', '/api/receb-locais/categorias', { categorias: [{ nome: 'Saúde', cor: 'verde' }] });
+    await pedir('padrões de endereço', 'PUT', '/api/receb-locais/padroes', { padroes: { cidade: 'Cidade', uf: 'SP' } });
+    await pedir('unificar locais', 'POST', '/api/receb-locais/unificar', { principal: 'UBS Centro', sublocais: ['UBS Centro - Sala 1'] });
+    await pedir('posição manual', 'POST', `/api/receb-locais/${v.local}/posicao`, { lat: -23.5, lon: -46.6 });
+    await pedir('locais', 'GET', '/api/receb-locais');
+
+    // ---------------------------------------------------------------- estoque, etiquetas e fichas: alterar e apagar
+    await pedir('altera item', 'PUT', '/api/estoque/' + v.item, { codigo: 'T544', descricao: 'Tinta preta 70 ml', minimo: 3 });
+    await pedir('contagem', 'POST', `/api/estoque/${v.item}/mov`, { tipo: 'contagem', qtd: 10 });
+    await pedir('apaga item', 'DELETE', '/api/estoque/' + v.item);
+    const etq1 = await pedir('etiqueta 1', 'GET', '/api/etiquetas-num/1');
+    const sv = (etq1.dados.servicos || []).find(x => x.tipo === 'reparo');
+    if (sv) await pedir('apaga serviço da etiqueta', 'DELETE', `/api/etiquetas-num/1/servicos/${sv.id}`);
+    await pedir('desvincula', 'PUT', '/api/etiquetas-num/2', { vinculo: null });
+    const fch = await pedir('ficha para apagar atendimento', 'GET', '/api/equipamentos/026586');
+    const at = (fch.dados.servicos || []).find(x => x.tipo === 'manutencao');
+    if (at) await pedir('apaga atendimento', 'DELETE', `/api/equipamentos/026586/servicos/${at.id}`);
+    await pedir('apaga ficha', 'DELETE', '/api/equipamentos/777777');
+
+    // ---------------------------------------------------------------- treino, configurações, conta
+    await pedir('treino: exemplos', 'POST', '/api/treino/exemplos', { exemplos: [{ campo: 'selb', lido: 'SE1B123', certo: 'SELB123' }] });
+    await pedir('treino: desliga', 'PUT', '/api/treino/config', { ativo: false });
+    await pedir('treino: exportar', 'GET', '/api/treino/exportar.zip');
+    await pedir('config: altera', 'PUT', '/api/config', { valores: { monitorMin: 10 } });
+    await pedir('config: valor inválido', 'PUT', '/api/config', { valores: { monitorMin: 99999 } });
+    await pedir('config: restaura', 'PUT', '/api/config', { restaurar: ['monitorMin'] });
+    await pedir('troca de senha errada', 'POST', '/api/eu/senha', { atual: 'errada', nova: 'outra-senha-1' });
+    await pedir('auditoria em CSV', 'GET', '/api/auditoria?formato=csv');
+    await pedir('assinar laudo sem PDF', 'POST', `/api/laudos/${v.laudo}/preparar`, Buffer.from('não é pdf'), { cab: { 'Content-Type': 'application/pdf', 'X-Revisao': '2' } });
+    await pedir('laudo assinado inexistente', 'GET', `/api/laudos/${v.laudo}/assinado`);
+    await pedir('ticket inválido', 'GET', '/api/assinatura/' + '0'.repeat(48) + '/pdf', undefined, { semToken: true });
+    await pedir('download inexistente', 'GET', '/api/downloads/naoexiste');
+    await pedir('mapa: zoom inválido', 'GET', '/mapa/ruas/25/1/1.png');
+    await pedir('versão do app', 'GET', '/app/versao.json');
+
     // ---------------------------------------------------------------- pedidos malformados (nunca 500)
     for (const [m, c] of [['PUT', '/api/equipamentos/026586'], ['POST', '/api/etiquetas-num/lote'], ['PUT', '/api/etiquetas-num/1'], ['POST', '/api/laudos'],
       ['PUT', '/api/receb-selbs/SELB9'], ['POST', '/api/estoque'], ['POST', '/api/usuarios'], ['POST', '/api/recebimentos/lote'], ['POST', '/api/monitor/pausa']])
       for (const corpo of ['null', '"x"', '{"a":']) await pedir(`malformado ${corpo} ${m} ${c}`, m, c, corpo);
 
     // ---------------------------------------------------------------- auditoria (no fim: registra tudo acima)
-    const aud = await pedir('auditoria', 'GET', '/api/auditoria');
-    linhas.push({ passo: 'ações auditadas', status: 0, corpo: [...new Set((aud.dados.registros || []).map(r => r.acao))].sort() });
+    // só as ações dos pedidos: as do próprio servidor (queda, fim do intensivo, alertas) dependem do tempo
+    const aud = await pedir('auditoria', 'GET', '/api/auditoria', undefined, { resumo: true });
+    linhas.push({ passo: 'ações auditadas', status: 0, corpo: [...new Set((aud.dados.registros || []).filter(r => !r.sistema).map(r => r.acao))].sort() });
   } finally {
     srv.kill();
     fs.rmSync(dir, { recursive: true, force: true });

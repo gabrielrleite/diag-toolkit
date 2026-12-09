@@ -1,6 +1,3 @@
-// IP que vai na etiqueta do patrimônio: só o fixo (DHCP muda, então não imprime)
-const ipEtqFicha = f => { const ip = String(f.ip || '').trim(), rede = typeof redeDe === 'function' ? redeDe(f) : f.rede || '';
-  return rede === 'dhcp' || !/^\d{1,3}(\.\d{1,3}){3}$/.test(ip) ? '' : ip; };
 'use strict';
 /*
   Busca global (Ctrl+K, "/" ou o botão do topo): impressoras/SELBs, locais, laudos, equipamentos (patrimônio ou nome do
@@ -9,6 +6,9 @@ const ipEtqFicha = f => { const ip = String(f.ip || '').trim(), rede = typeof re
   Etiqueta: <servidor>/q/i/SELB, /q/l/ID-do-local, /q/e/PATRIMONIO -> o servidor manda para #qr/tipo/id, e aqui a
   Central escolhe a página conforme a permissão (ex.: sem Impressoras, abre o cadastro do SELB).
 */
+// IP que vai na etiqueta do patrimônio: só o fixo (DHCP muda, então não imprime)
+const ipEtqFicha = f => { const ip = String(f.ip || '').trim(), rede = typeof redeDe === 'function' ? redeDe(f) : f.rede || '';
+  return rede === 'dhcp' || !/^\d{1,3}(\.\d{1,3}){3}$/.test(ip) ? '' : ip; };
 const BUSCA = { dados: null, em: 0, sel: 0, itens: [] };
 const semAcento = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 // endereço da Central para as etiquetas (no app, o servidor configurado)

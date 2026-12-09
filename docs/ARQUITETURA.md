@@ -1,0 +1,126 @@
+# Arquitetura da Central diag
+
+Este documento é o mapa do código: o que fica onde, como um pedido percorre o servidor, onde os dados são gravados e as regras que o código segue. O *como usar* de cada função está no [README da Central](../diag-viewer/README.md).
+
+## Visão geral
+
+```
+PCs Windows                         Servidor (Docker)                       Navegador / app Android
+─────────────                       ─────────────────                       ───────────────────────
+diag-scripts/*.ps1  ── .zip ──────▶ diag-viewer/server.js  ◀── API JSON ──  diag-viewer/web/ (interface)
+consultar-pc.bat    ── JSON ──────▶   lib/   rotas/                         android/ (WebView com a
+                                      DATA_DIR (arquivos JSON)               mesma interface)
+impressoras ◀── ping / SNMP ──────    diag-ocr (opcional, TrOCR)
+```
+
+| Pasta | O que é |
+|---|---|
+| `diag-viewer/` | **Central diag**: o servidor (Node.js 22, sem dependências externas) e a interface web (HTML/CSS/JS puro, sem build). |
+| `diag-viewer/web/coleta/` | Scripts que os PCs rodam (diagnóstico, remoção de hardware, consulta da config do PC). A Central monta os pacotes .zip com eles. |
+| `diag-scripts/` | Cópia dos scripts de coleta para uso avulso (pendrive). **Têm de ser idênticos** aos de `web/coleta/` (o teste `scripts-iguais.test.js` confere). |
+| `diag-ocr/` | Serviço opcional de OCR de letra à mão (Python + ONNX Runtime), chamado pelo servidor. |
+| `android/` | App Android: WebView com uma cópia da interface, leitura de QR e impressão. |
+| `docs/` | Instalação (Portainer) e este documento. |
+
+## Servidor (`diag-viewer/`)
+
+`server.js` só cria o servidor HTTP e encaminha cada pedido para o módulo do assunto. Ordem de um pedido:
+
+1. **CORS do app Android**: só a origem do app (`https://appassets.androidplatform.net`) é liberada.
+2. **Rotas públicas** (sem login): `/pc/CODIGO[.zip]` (consulta do PC, protegida pelo código), `/q/tipo/id` (etiquetas QR), `/mapa/ruas/...`, `/app/...`, `/api/info`, `/api/sessao`, `POST /api/coletas` (token de envio) e `/api/assinatura/:ticket` (ticket próprio).
+3. **Porteiro da API**: para o resto de `/api/`, `lib/acesso.js › autenticar()` confere a sessão e `usuarios.js › regraDaRota()` diz qual módulo e nível a rota exige (GET = ver, o resto = alterar). Sem permissão: 403 com o motivo.
+4. **Rota do assunto** (`rotas/*.js`).
+5. **Arquivos estáticos** da interface (`lib/estaticos.js`).
+
+### Módulos
+
+| Arquivo | Responsabilidade |
+|---|---|
+| `server.js` | Servidor HTTP e roteamento. |
+| `lib/base.js` | Constantes do ambiente e pastas de dados, utilidades HTTP (`json`, `readJsonBody`, `SEC`), travas (`withLock`), gravação atômica (`writeJsonAtomic`), auditoria (`audit`), texto (`txt`, `normRec`), `criarZip`. |
+| `lib/config.js` | Configurações (interface > variável da stack > padrão), `ciclo()` para tarefas periódicas. |
+| `lib/acesso.js` | Login, sessões, permissões, usuários, visitante, consulta da auditoria e do arquivo. |
+| `lib/estaticos.js` | Serve `web/`. |
+| `rotas/coletas.js` | Recebimento das coletas dos PCs e anexos (de coletas, laudos e folhas). |
+| `rotas/laudos.js`, `rotas/modelos.js`, `rotas/assinatura.js` | Laudos (numeração, revisões), modelos de laudo, assinatura digital/física. |
+| `rotas/recebimentos.js` | Folhas de recebimento (OCR), entregas manuais assinadas, correção em lote. |
+| `rotas/locais.js` | Locais com endereço, categorias, CEP e mapa (Nominatim), textos personalizáveis. |
+| `rotas/selbs.js` | Cadastro das impressoras/scanners (SELBs). |
+| `rotas/monitor.js` | Ping das impressoras, quedas, pausas e alertas. **Só IPs de impressoras: PCs nunca são pingados.** |
+| `rotas/suprimentos.js` | Níveis de tinta/toner por SNMP, trocas, códigos por modelo, monitoramento intensivo. |
+| `rotas/estoque.js` | Estoque de suprimentos e movimentações. |
+| `rotas/etiquetas.js` | Etiquetas numeradas (QR em branco), vínculos, serviços. |
+| `rotas/equipamentos.js` | Ficha do equipamento (patrimônio), componentes, atendimentos, foto. |
+| `rotas/consulta.js` | Consulta da configuração do PC (código de uso único). |
+| `rotas/qr.js` | Etiqueta QR abrindo o app Android. |
+| `rotas/ocr.js`, `rotas/treino.js` | Repasse ao diag-ocr e modo treinamento. |
+| `rotas/coleta-site.js`, `rotas/downloads.js` | Pacote de coleta e downloads personalizados. |
+| `rotas/mapa.js`, `rotas/app.js` | Imagens do mapa (OpenStreetMap) e app Android (APK, manifesto). |
+| `usuarios.js` | Contas, senhas (scrypt), sessões e o catálogo de módulos/permissões (`MODULOS`, `regraDaRota`). |
+| `consulta-pc.js` | Leitura dos dados enviados pelo PC (ou de uma coleta) e a sugestão para a ficha. |
+| `snmp.js` | Cliente SNMP v1/v2c mínimo e a leitura da Printer MIB. |
+| `arquivo.js` | Arquivo dos dados que passam do prazo (`.jsonl.gz` por mês) e CSV. |
+| `zipler.js`, `interface-ps1.js` | Leitura de .zip e edição dos textos/cores dos scripts com janela (downloads). |
+
+**Dependências entre módulos.** Cada módulo importa por desestruturação o que vem de módulos carregados antes dele. Quando precisa de algo de um módulo carregado depois (para evitar ciclos), usa `const mX = () => require('./x')` e chama `mX().nome` na hora. Os valores de configuração mudam com o servidor rodando: leia sempre `config.NOME` (ex.: `config.MONITOR_MIN`) no momento do uso, nunca copie para uma variável no carregamento.
+
+### Regras do código
+
+- **Sem dependências externas** no servidor: só módulos do Node.js.
+- **Gravação**: todo arquivo de dados é lido e gravado dentro de `withLock('<chave>')` e gravado com `writeJsonAtomic()`. Assim, dois pedidos ao mesmo tempo não se atropelam e o arquivo nunca fica pela metade.
+- **Entrada**: todo texto vindo do navegador passa por `txt(valor, máximo)` e listas de opções são conferidas (`['a','b'].includes(x) ? x : padrão`). `readJsonBody(req, limite)` recusa corpo grande demais ou que não seja objeto/lista.
+- **Auditoria**: toda alteração chama `audit({ acao, ... })`. O usuário vem sozinho do pedido (`quem`).
+- **Respostas**: `json(res, código, objeto)`; erro sempre como `{ erro: 'mensagem para a pessoa' }`.
+- **Nomes em português**, como o resto do projeto.
+
+### Dados (`DATA_DIR`, volume `/data`)
+
+| Caminho | Conteúdo |
+|---|---|
+| `coletas/<id>.zip` + `.json` | Coletas recebidas e metadados; `<id>.anexos/` com fotos/PDFs. |
+| `laudos/` | Um JSON por laudo, revisões (`.rN.json.bak`), PDFs preparados/assinados, `seq-AAAA.txt`. |
+| `modelos/` | Modelos de laudo. |
+| `recebimentos/` | Folhas (uma por arquivo), `locais.json`, `selbs.json`, `estoque.json`, `codigos.json`, `textos.json`, `entrega-campos.json`. |
+| `recebimentos/monitor/` | Ping por dia (`ping-AAAA-MM-DD.jsonl`), quedas, alertas, suprimentos, histórico mensal, trocas, intensivo. |
+| `equipamentos.json`, `equip-fotos/` | Fichas dos equipamentos e fotos das plaquetas. |
+| `etiquetas.json` | Etiquetas numeradas, lotes e vínculos. |
+| `usuarios.json` | Contas, sessões e acesso de visitante. |
+| `config.json` | Configurações alteradas pela interface. |
+| `audit.log` | Auditoria do mês corrente (uma linha JSON por ação). |
+| `arquivo/<tipo>/` | Meses antigos (auditoria, pings, alertas...) em `.jsonl.gz`. |
+| `downloads/`, `treino/`, `mapa-ruas/`, `app/` | Downloads personalizados, treino do OCR, imagens do mapa, APK. |
+
+### Tarefas em segundo plano
+
+Agendadas com `ciclo()` (`lib/config.js`), com o intervalo vindo da configuração: ping das impressoras (`rotas/monitor.js`), leitura de suprimentos e monitoramento intensivo (`rotas/suprimentos.js`), geocodificação dos locais (`rotas/locais.js`), rotação da auditoria e arquivamento, atualização do APK (`rotas/app.js`).
+
+## Interface (`diag-viewer/web/`)
+
+JavaScript puro, um arquivo por tela, carregados por `index.html` na ordem certa (os arquivos compartilham funções globais). Rotas por `#hash`.
+
+| Arquivo | Tela / função |
+|---|---|
+| `app.js` | Base: `api()`, `esc()`, servidor/token (`srv`), coletas e a análise dos .zip no navegador. |
+| `nav.js` | Menu lateral, barra do celular, Início e Configurações. |
+| `acesso.js` | Login, "Minha conta", Configurações › Usuários e visitante. |
+| `tabelas.js` | Ordenar/filtrar qualquer tabela de lista. |
+| `busca.js` | Busca global (Ctrl+K) e leitor de etiqueta QR. |
+| `laudos.js`, `assinatura.js`, `saude.js` | Laudos, equipamentos (lista e página), assinatura, aba Saúde das coletas. |
+| `equip-ficha.js` | Ficha do equipamento, atendimentos e consulta do PC. |
+| `etiquetas.js` | Etiquetas QR e numeradas (impressão). |
+| `monitor.js`, `receb-intensivo.js`, `receb-relatorio.js` | Impressoras: status, suprimentos, intensivo, trocas. |
+| `recebimentos.js`, `receb-ocr.js`, `receb-manual.js`, `receb-cadastro.js`, `receb-mapa.js`, `receb-estoque.js`, `receb-textos.js` | Recebimentos: folhas com OCR, entrega manual, locais/SELBs, mapa, estoque, textos. |
+| `config.js`, `downloads.js`, `auditoria.js`, `xaml-previa.js` | Configurações, downloads personalizados, auditoria, prévia das janelas dos scripts. |
+| `offline.js`, `sw.js`, `instalar.js`, `tema.js` | Modo offline (impressoras), service worker, instalar como app, tema. |
+
+`web/receb-ocr.js` também é usado pelo servidor (mesma lógica de SELBs e colunas). Ao mudar arquivos da interface, suba a versão do cache em `sw.js` (`central-diag-vNN`).
+
+## Testes e CI
+
+- `diag-viewer/test/*.test.js` (`node --test test/*.test.js`): unidades (usuários, SNMP, zip, consulta do PC, OCR...) e **`api.test.js`**, que sobe o servidor de verdade e percorre ~200 passos da API (`api-roteiro.js`).
+- Para conferir que uma reorganização não mudou nada: `node test/api-roteiro.js > antes.txt` antes, o mesmo depois, e compare (a saída é normalizada: datas, ids e tokens viram marcadores).
+- GitHub Actions: **Testes da Central** (todo PR e push na `main`), **Scripts do Windows** (sintaxe dos `.ps1` e a consulta do PC de ponta a ponta no Windows) e **App Android** (monta o APK).
+
+## Publicação
+
+A stack do Portainer (`portainer-stack.yml`) baixa a branch `VERSAO` (padrão `main`) do GitHub a cada reinício do container: **o que entra na `main` vai para produção no próximo reinício**. Só incorpore PR com os testes verdes. O `Dockerfile` (alternativa sem Portainer) copia `*.js`, `lib/`, `rotas/` e `web/`.

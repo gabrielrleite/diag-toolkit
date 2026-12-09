@@ -33,7 +33,7 @@ jobs:
 
       - name: Sintaxe de todos os .js (servidor e interface)
         run: |
-          for f in *.js test/*.js web/*.js; do node --check "$f" || exit 1; done
+          for f in *.js lib/*.js rotas/*.js test/*.js web/*.js; do node --check "$f" || exit 1; done
 
       - name: Testes
         run: node --test test/*.test.js
