@@ -1,0 +1,6 @@
+PDFs mínimos assinados (CMS destacado, openssl) para test/assinatura.test.js. Certificados de teste, gerados só para
+isto, sem nenhum valor fora dos testes (as chaves privadas não estão aqui):
+  raiz.crt              raiz "Raiz Teste" (autoridade de teste)
+  assinado-cadeia.pdf   assinado por "Fulano:12345678901", emitido por "AC Teste" (que vem junto no PDF), filha da raiz
+  assinado-sem-ac.pdf   o mesmo certificado, sem a AC intermediária no PDF (a cadeia não chega à raiz)
+  assinado-auto.pdf     certificado autoassinado "Falso:12345678901"

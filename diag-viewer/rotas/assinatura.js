@@ -9,7 +9,7 @@ const fs = require('fs');
 const fsp = require('fs').promises;
 const path = require('path');
 const crypto = require('crypto');
-const { LDIR, LID_RE, SEC, arquivo, audit, hdr, ipOf, json, lerCorpo, withLock, writeJsonAtomic } = require('../lib/base');
+const { DATA, LDIR, LID_RE, SEC, arquivo, audit, hdr, ipOf, json, lerCorpo, withLock, writeJsonAtomic } = require('../lib/base');
 const { canRead } = require('../lib/acesso');
 
 // ------------------------------------------------------------------ assinatura de laudos
@@ -83,6 +83,45 @@ function cpfDoCertificado(raw, cn) {
 const mascaraCpf = c => (c && c.length === 11 ? `***.${c.slice(3, 6)}.${c.slice(6, 9)}-**` : '');
 const cnDe = dn => { const m = String(dn || '').match(/CN=([^\n]+)/); return m ? m[1].trim() : String(dn || ''); };
 
+// ---- cadeia do certificado
+// A assinatura confere com o certificado que vem dentro do PDF; isso não diz quem emitiu o certificado. Aqui se sobe a
+// cadeia (certificados que vieram junto) até uma raiz confiável: as raízes ficam em DATA/assinatura-raizes/ (.crt, .cer
+// ou .pem — ex.: as da ICP-Brasil, baixadas do site do ITI). Com raízes na pasta, certificado que não chega a uma delas
+// é recusado; sem raízes, a cadeia fica "não conferida" (aviso no laudo). Certificado autoassinado é sempre recusado:
+// qualquer um gera um com o nome e o CPF que quiser.
+const RAIZES_DIR = path.join(DATA, 'assinatura-raizes');
+let raizesCache = { chave: null, lista: [] };
+function raizesConfiaveis() {
+  // relida quando a pasta muda (arquivo posto ou tirado)
+  const chave = (() => { try { return String(fs.statSync(RAIZES_DIR).mtimeMs); } catch { return ''; } })();
+  if (chave === raizesCache.chave) return raizesCache.lista;
+  const lista = [];
+  for (const n of (() => { try { return fs.readdirSync(RAIZES_DIR); } catch { return []; } })()) {
+    if (!/\.(crt|cer|pem|der)$/i.test(n)) continue;
+    try {
+      const buf = fs.readFileSync(path.join(RAIZES_DIR, n)), t = buf.toString('latin1');
+      const pems = t.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g);
+      for (const c of pems || [buf]) lista.push(new crypto.X509Certificate(c));
+    } catch (e) { console.error('assinatura: raiz inválida', n, e.message); }
+  }
+  raizesCache = { chave, lista };
+  return lista;
+}
+const emitiu = (filho, pai) => { try { return filho.checkIssued(pai) && filho.verify(pai.publicKey); } catch { return false; } };
+function conferirCadeia(cert, certs, raizes = raizesConfiaveis()) {
+  const autoassinado = emitiu(cert, cert);
+  let atual = cert;
+  const vistos = new Set([cert.fingerprint256]);
+  for (let i = 0; i < 10; i++) {
+    const raiz = raizes.find(r => r.fingerprint256 === atual.fingerprint256 || emitiu(atual, r));
+    if (raiz) return { cadeia: 'confiavel', raiz: cnDe(raiz.subject), autoassinado: false }; // raiz cadastrada pelo administrador
+    const pai = certs.find(c => !vistos.has(c.fingerprint256) && emitiu(atual, c));
+    if (!pai) break;
+    vistos.add(pai.fingerprint256); atual = pai;
+  }
+  return { cadeia: raizes.length ? 'nao-confiavel' : 'nao-conferida', raiz: '', autoassinado };
+}
+
 function verificarPdf(buf) {
   const s = buf.toString('latin1');
   const re = /\/ByteRange\s*\[\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*\]/g;
@@ -114,6 +153,7 @@ function verificarPdf(buf) {
       r.serial = cert.serialNumber;
       r.validade = [cert.validFrom, cert.validTo];
       r.certValido = new Date(cert.validFrom) <= new Date() && new Date() <= new Date(cert.validTo);
+      Object.assign(r, conferirCadeia(cert, certs));
       r.algoritmo = alg;
       const mm = s.slice(Math.max(0, m.index - 3000), m.index + 3000).match(/\/M\s*\(D:(\d{14})([+\-Z])(\d{2})?'?(\d{2})?/);
       if (mm) {
@@ -146,7 +186,9 @@ async function assinaturaLaudoRoute(req, res, url, id, acao) {
     const info = acao === 'assinado' ? L.assinaturaDigital : L.assinaturaFisica;
     if (!info) return json(res, 404, { erro: 'Não há versão assinada.' });
     const file = path.join(LDIR, info.arquivo);
-    const st = await fsp.stat(file);
+    // o laudo aponta para o arquivo, mas ele sumiu do disco (restauração parcial, limpeza manual): 404, não erro 500
+    const st = await fsp.stat(file).catch(() => null);
+    if (!st) return json(res, 404, { erro: 'O arquivo da versão assinada não foi encontrado no servidor.' });
     await audit({ acao: 'download_' + acao, laudo: id, ip });
     res.writeHead(200, { ...SEC, 'Content-Type': info.tipo || 'application/pdf', 'Content-Length': st.size, 'Cache-Control': 'no-store',
       'Content-Disposition': `inline; filename="laudo-${L.numero.replace('/', '-')}-${acao}${path.extname(info.arquivo)}"`, 'X-Sha256': info.sha256 });
@@ -234,6 +276,10 @@ async function ticketRoute(req, res, ticket, acao) {
       return json(res, 422, { erro: 'Assinatura inválida: ' + (ultima ? ultima.erro || 'integridade/assinatura não conferem' : 'nenhuma assinatura encontrada') });
     }
     if (!ultima.certValido) return json(res, 422, { erro: 'Certificado fora do prazo de validade.' });
+    if (ultima.autoassinado || ultima.cadeia === 'nao-confiavel') {
+      await audit({ acao: 'assinatura_recusada', laudo: t.id, motivo: ultima.autoassinado ? 'certificado autoassinado' : 'cadeia não confiável', emissor: ultima.emissor, ip });
+      return json(res, 422, { erro: ultima.autoassinado ? 'Certificado autoassinado: não foi emitido por uma autoridade certificadora.' : `O certificado (emitido por ${ultima.emissor || '?'}) não pertence a uma autoridade confiável cadastrada no servidor.` });
+    }
     const sha = crypto.createHash('sha256').update(body).digest('hex').toUpperCase();
     const arquivo = `${t.id}.assinado.pdf`;
     await fsp.writeFile(path.join(LDIR, arquivo), body);
@@ -241,7 +287,7 @@ async function ticketRoute(req, res, ticket, acao) {
       const atual = await lerLaudo(t.id);
       atual.assinaturaDigital = {
         arquivo, tipo: 'application/pdf', sha256: sha, tamanho: body.length, recebidoEm: new Date().toISOString(), ip, revisao: atual.revisao,
-        assinaturas: sigs.map(x => ({ nome: x.nome, cpf: x.cpf, emissor: x.emissor, serial: x.serial, validade: x.validade, data: x.data, integra: x.integra, assinaturaOk: x.assinaturaOk, algoritmo: x.algoritmo })),
+        assinaturas: sigs.map(x => ({ nome: x.nome, cpf: x.cpf, emissor: x.emissor, serial: x.serial, validade: x.validade, data: x.data, integra: x.integra, assinaturaOk: x.assinaturaOk, algoritmo: x.algoritmo, cadeia: x.cadeia, raiz: x.raiz })),
       };
       await writeJsonAtomic(laudoFile(t.id), atual);
       return atual;
@@ -254,6 +300,6 @@ async function ticketRoute(req, res, ticket, acao) {
   req.resume(); json(res, 405, { erro: 'Método não permitido.' });
 }
 
-Object.assign(module.exports, {
+Object.assign(module.exports, { conferirCadeia, verificarPdf,
   assinaturaLaudoRoute, ticketRoute,
 });

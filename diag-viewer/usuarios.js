@@ -81,7 +81,11 @@ function criar(DATA, writeJsonAtomic) {
   const conferir = (senha, guardado) => new Promise(ok => {
     const [alg, N, sal, h] = String(guardado || '').split('$');
     if (alg !== 'scrypt' || !sal || !h) return ok(false);
-    crypto.scrypt(String(senha), Buffer.from(sal, 'hex'), 64, { N: +N, r: 8, p: 1 }, (e, x) => ok(!e && crypto.timingSafeEqual(x, Buffer.from(h, 'hex'))));
+    crypto.scrypt(String(senha), Buffer.from(sal, 'hex'), 64, { N: +N, r: 8, p: 1 }, (e, x) => {
+      // hash com tamanho diferente (arquivo editado à mão): timingSafeEqual lançaria erro aqui dentro e derrubaria o servidor
+      const y = Buffer.from(h, 'hex');
+      ok(!e && x.length === y.length && crypto.timingSafeEqual(x, y));
+    });
   });
   const senhaOk = s => typeof s === 'string' && s.length >= 6 && s.length <= 200;
   const publico = u => u && { id: u.id, login: u.login, nome: u.nome, admin: !!u.admin, perm: u.admin ? Object.fromEntries(MOD_IDS.map(m => [m, 2])) : { ...u.perm },
@@ -105,7 +109,11 @@ function criar(DATA, writeJsonAtomic) {
   // ---- tentativas erradas: 5 por login+IP em 15 min bloqueiam por 15 min; 30 por IP
   const falhas = new Map();
   const bloqueado = chave => { const f = falhas.get(chave); return f && f.n >= (chave.startsWith('ip:') ? 30 : 5) && Date.now() - f.t < 15 * 60e3; };
-  const falhou = chave => { const f = falhas.get(chave); falhas.set(chave, f && Date.now() - f.t < 15 * 60e3 ? { n: f.n + 1, t: f.t } : { n: 1, t: Date.now() }); };
+  const falhou = chave => {
+    // tentativas antigas saem da lista (cada login digitado errado vira uma chave; sem isto a lista só cresce)
+    if (falhas.size > 5000) for (const [k, v] of falhas) if (Date.now() - v.t >= 15 * 60e3) falhas.delete(k);
+    const f = falhas.get(chave); falhas.set(chave, f && Date.now() - f.t < 15 * 60e3 ? { n: f.n + 1, t: f.t } : { n: 1, t: Date.now() });
+  };
 
   return {
     MODULOS, MOD_IDS,
@@ -158,7 +166,7 @@ function criar(DATA, writeJsonAtomic) {
       return { token, usuario: publicoVis() };
     },
     async entrar(login, senha, lembrar, ip, ua) {
-      const l = String(login || '').trim().toLowerCase(), k1 = 'l:' + l + '|' + ip, k2 = 'ip:' + ip;
+      const l = String(login || '').trim().toLowerCase().slice(0, 100), k1 = 'l:' + l + '|' + ip, k2 = 'ip:' + ip;
       if (bloqueado(k1) || bloqueado(k2)) return { erro: 'Muitas tentativas erradas. Aguarde 15 minutos.', codigo: 429 };
       if (l === 'visitante') return this.entrarVisitante(senha, ip, ua); // "visitante" no campo de usuário também entra
       const u = db.usuarios.find(x => x.login === l && x.ativo !== false);

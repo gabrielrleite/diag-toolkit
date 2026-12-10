@@ -11,9 +11,6 @@ const crypto = require('crypto');
 const { DATA, audit, ipOf, json, readJsonBody, txt, withLock, writeJsonAtomic } = require('../lib/base');
 const { ehAdmin } = require('../lib/acesso');
 
-// ------------------------------------------------------------------ estoque local (reserva de tinta, toner e caixa)
-// Itens por código com quantidade, mínimo e onde ficam guardados; cada entrada/saída/contagem vira uma
-// movimentação (histórico). O id do item pode vir do navegador (cadastro offline na fila).
 // ------------------------------------------------------------------ etiquetas numeradas (QR em branco)
 // Lotes de etiquetas com número sequencial (impressas antes de usar). Escaneando, a etiqueta é vinculada a uma
 // impressora/SELB, local, patrimônio ou descrição livre, e guarda o histórico de reparos e serviços.
@@ -54,7 +51,8 @@ async function etiquetasNumRoute(req, res, url, num, acao, sid) {
   const out = await withLock('etiquetas-num', async () => {
     const e = await lerEtiquetasNum(), agora = new Date().toISOString();
     if (!num && acao === 'lote' && req.method === 'POST') {
-      const qtd = Math.max(1, Math.min(1000, parseInt(b.qtd, 10) || 0));
+      const qtd = parseInt(b.qtd, 10);
+      if (!(qtd >= 1 && qtd <= 1000)) return { code: 400, erro: 'Informe a quantidade de etiquetas (1 a 1000).' }; // antes, sem qtd, criava um lote de 1
       if (e.prox + qtd > 999999) return { code: 400, erro: 'Limite de numeração atingido.' };
       const lote = { id: crypto.randomBytes(5).toString('hex'), de: e.prox, ate: e.prox + qtd - 1, qtd, criadoEm: agora, por, obs: txt(b.obs, 120).trim() };
       for (let n = lote.de; n <= lote.ate; n++) e.tags[n] = { n, lote: lote.id, criadoEm: agora, vinculo: null, servicos: [] };

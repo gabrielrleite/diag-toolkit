@@ -13,7 +13,7 @@ const {
   DIR, ID_RE, SEC, audit, baseUrl, criarZip, ipOf, json, quem, readJsonBody, txt, withLock, writeJsonAtomic,
 } = require('../lib/base');
 const {
-  EQUIP_CAMPOS, EQUIP_FILE, EQUIP_LISTAS, EQUIP_TIPOS, addServico, lerEquipamentos, limparLista, resumoLista,
+  EQUIP_CAMPOS, EQUIP_FILE, EQUIP_LISTAS, EQUIP_TIPOS, addServico, chaveAtual, lerEquipamentos, limparLista, resumoLista,
 } = require('./equipamentos');
 const mDownloads = () => require('./downloads'); // carregado depois deste (evita ciclo): zipler
 
@@ -32,6 +32,7 @@ async function aplicarConsulta(patr, dados, por, via) {
   return withLock('equipamentos', async () => {
     const e = await lerEquipamentos(), agora = new Date().toISOString();
     const sug = consultaPc.sugestao(dados);
+    patr = chaveAtual(e, patr); // código gerado (ou coleta enviada) com o número antigo: vai para a ficha atual, não cria outra
     let item = e.itens[patr];
     const novo = !item;
     if (novo) {
@@ -63,7 +64,7 @@ async function aplicarConsulta(patr, dados, por, via) {
 async function consultaEquipRoute(req, res, patr, por, ip) {
   if (req.method === 'DELETE') {
     req.resume();
-    const ok = await withLock('equipamentos', async () => { const e = await lerEquipamentos(); const it = e.itens[patr]; if (!it || !it.consulta) return false; delete it.consulta; await writeJsonAtomic(EQUIP_FILE, e); return true; });
+    const ok = await withLock('equipamentos', async () => { const e = await lerEquipamentos(); const it = e.itens[chaveAtual(e, patr)]; if (!it || !it.consulta) return false; delete it.consulta; await writeJsonAtomic(EQUIP_FILE, e); return true; });
     return json(res, ok ? 200 : 404, ok ? { ok: true } : { erro: 'Nada para descartar.' });
   }
   if (req.method !== 'POST') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }

@@ -4,8 +4,8 @@
     (DIR = coletas, LDIR = laudos, RDIR = recebimentos) com os formatos de id (ID_RE, LID_RE, RID_RE, AID_RE).
   - HTTP: cabeçalhos de segurança (SEC), tipos de arquivo (MIME), json(), readJsonBody(), lerCorpo(), ipOf(),
     tokenOf(), hdr(), safeEq(), baseUrl().
-  - Gravação segura: withLock() (uma operação por vez em cada chave) e writeJsonAtomic() (grava em .tmp e
-    renomeia, para o arquivo nunca ficar pela metade).
+  - Gravação segura: withLock() (uma operação por vez em cada chave) e writeJsonAtomic() (grava num .tmp
+    próprio e renomeia, para o arquivo nunca ficar pela metade; gravações do mesmo arquivo vão em fila).
   - Auditoria: audit() acrescenta uma linha em DATA/audit.log com o usuário do pedido (quem, AsyncLocalStorage);
     rotacionarAuditoria() manda os meses anteriores para o arquivo (arquivo.js, DATA/arquivo/).
   - Texto: txt() (limita e limpa), normRec() (sem acento, minúsculo), chaveSelbRec() (compara SELBs).
@@ -97,10 +97,20 @@ const LDIR = path.join(DATA, 'laudos');
 const LID_RE = /^\d{4}-\d{4}$/;
 const RDIR = path.join(DATA, 'recebimentos');
 const RID_RE = /^\d{8}-[0-9a-f]{6}$/;
-async function writeJsonAtomic(file, data) {
-  const tmp = file + '.tmp';
-  await fsp.writeFile(tmp, JSON.stringify(data, null, 2));
-  await fsp.rename(tmp, file);
+// Grava em um temporário próprio de cada gravação e troca pelo arquivo (rename é atômico). As gravações do mesmo
+// arquivo entram numa fila, na ordem em que foram pedidas: duas ao mesmo tempo (ex.: logins simultâneos gravando
+// sessoes.json) não disputam o mesmo .tmp — antes uma delas dava erro 500 e o conteúdo podia sair misturado.
+// O conteúdo é tirado na hora da chamada (o objeto pode mudar enquanto espera a vez).
+const filaGravacao = new Map();
+function writeJsonAtomic(file, data) {
+  const texto = JSON.stringify(data, null, 2);
+  const vez = (filaGravacao.get(file) || Promise.resolve()).catch(() => {}).then(async () => {
+    const tmp = `${file}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    try { await fsp.writeFile(tmp, texto); await fsp.rename(tmp, file); } catch (e) { await fsp.rm(tmp, { force: true }).catch(() => {}); throw e; }
+  });
+  filaGravacao.set(file, vez);
+  vez.catch(() => {}).then(() => { if (filaGravacao.get(file) === vez) filaGravacao.delete(file); });
+  return vez;
 }
 // serializa alteracoes concorrentes no mesmo recurso
 const locks = new Map();

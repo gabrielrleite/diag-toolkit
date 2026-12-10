@@ -426,8 +426,9 @@ async function baixarPdfLaudo() {
 function faixaAssinatura(L) {
   const d = L.assinaturaDigital, f = L.assinaturaFisica;
   if (d) return `<div class="panel sig-ok noprint"><div><b>Assinado digitalmente</b> ·
-      ${d.assinaturas.map(s => `${esc(s.nome)}${s.cpf ? ' (CPF ' + esc(s.cpf) + ')' : ''} em ${fmt(new Date(s.data || d.recebidoEm))} · ${esc(s.emissor || '')}`).join('<br>')}
-      <br><small>SHA-256 do PDF assinado: <span class="mono">${esc(d.sha256)}</span> · integridade e assinatura conferidas pelo servidor. A cadeia ICP-Brasil pode ser validada em validar.iti.gov.br.</small></div>
+      ${d.assinaturas.map(s => `${esc(s.nome)}${s.cpf ? ' (CPF ' + esc(s.cpf) + ')' : ''} em ${fmt(new Date(s.data || d.recebidoEm))} · ${esc(s.emissor || '')}${s.cadeia === 'confiavel' ? ' · cadeia conferida até ' + esc(s.raiz) : ''}`).join('<br>')}
+      <br><small>SHA-256 do PDF assinado: <span class="mono">${esc(d.sha256)}</span> · integridade e assinatura conferidas pelo servidor.
+      ${d.assinaturas.some(s => s.cadeia === 'confiavel') ? '' : 'A autoridade que emitiu o certificado não foi conferida pelo servidor (sem raízes cadastradas): valide a cadeia ICP-Brasil em validar.iti.gov.br.'}</small></div>
       <a class="btn" href="api/laudos/${encodeURIComponent(L.id)}/assinado${tokUrl()}">Baixar PDF assinado</a></div>`;
   if (f) return `<div class="panel sig-ok noprint"><div><b>Via física assinada registrada</b> · ${esc(f.nome)} · ${tamanhoTxt(f.tamanho)} · enviada em ${fmt(new Date(f.recebidoEm))}
       <br><small>SHA-256 <span class="mono">${esc(f.sha256)}</span></small></div>

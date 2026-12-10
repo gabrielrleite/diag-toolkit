@@ -89,6 +89,10 @@ async function roteiro({ log = () => {} } = {}) {
     await pedir('senha errada', 'POST', '/api/sessao', { login: 'admin', senha: 'errada' });
     const ent = await pedir('login', 'POST', '/api/sessao', { login: 'admin', senha: 'senha-forte-1' });
     token = ent.dados.token;
+    // logins ao mesmo tempo (todos gravam sessoes.json): nenhum pode dar erro 500
+    const lgs = await Promise.all(Array.from({ length: 20 }, () => pedir('login simultâneo', 'POST', '/api/sessao', { login: 'admin', senha: 'senha-forte-1' }, { semToken: true })));
+    for (let i = linhas.length - 1; i >= 0; i--) if (linhas[i].passo === 'login simultâneo') linhas.splice(i, 1);
+    linhas.push({ passo: 'logins simultâneos', status: 0, corpo: lgs.map(x => x.status).filter(st => st !== 200) });
     const link = (await pedir('eu', 'GET', '/api/eu')).dados.link;
     // token de link (vai no endereço dos downloads): só leitura
     await pedir('download com token de link', 'GET', '/api/laudos?token=' + link, undefined, { semToken: true });
@@ -124,6 +128,7 @@ async function roteiro({ log = () => {} } = {}) {
 
     // ---------------------------------------------------------------- etiquetas numeradas
     await pedir('gera lote', 'POST', '/api/etiquetas-num/lote', { qtd: 3 });
+    await pedir('lote sem quantidade', 'POST', '/api/etiquetas-num/lote', {});
     await pedir('vincula ao local', 'PUT', '/api/etiquetas-num/1', { vinculo: { tipo: 'l', id: v.local, texto: 'UBS Centro' } });
     await pedir('vincula ao patrimônio', 'PUT', '/api/etiquetas-num/2', { vinculo: { tipo: 'e', id: '026586', texto: '' } });
     await pedir('vínculo inválido', 'PUT', '/api/etiquetas-num/3', { vinculo: { tipo: 'x' } });
@@ -160,6 +165,11 @@ async function roteiro({ log = () => {} } = {}) {
     await pedir('ficha pelo nº antigo', 'GET', '/api/equipamentos/11111');
     await pedir('ficha nova com nº antigo', 'PUT', '/api/equipamentos/11111', { tipo: 'outro', novo: true });
     await pedir('etiqueta da ficha trocada', 'GET', '/api/etiquetas-num/3');
+    // editar depois de trocar o número mantém os números antigos; foto e atendimento pelo número antigo vão para a ficha atual
+    await pedir('edita ficha trocada', 'PUT', '/api/equipamentos/22222', { tipo: 'outro', rev: 2, marca: 'Dell' });
+    await pedir('ficha pelo nº antigo depois de editar', 'GET', '/api/equipamentos/11111');
+    await pedir('atendimento pelo nº antigo', 'POST', '/api/equipamentos/11111/servicos', { tipo: 'obs', texto: 'pela etiqueta antiga' });
+    await pedir('consulta pelo nº antigo', 'POST', '/api/equipamentos/11111/consulta', { gerar: true });
     await pedir('apaga ficha trocada', 'DELETE', '/api/equipamentos/22222');
     await pedir('atendimento', 'POST', '/api/equipamentos/026586/servicos', { tipo: 'manutencao', feitos: ['Limpeza'], texto: 'Limpeza interna', resultado: 'ok' });
     await pedir('atendimento vazio', 'POST', '/api/equipamentos/026586/servicos', { tipo: 'reparo' });
@@ -268,6 +278,18 @@ async function roteiro({ log = () => {} } = {}) {
     }
     await pedir('correção em lote', 'POST', '/api/recebimentos/lote', { campo: 'local', de: 'UBS Velha', para: 'UBS Centro' });
     await pedir('entrega manual sem assinatura', 'POST', '/api/recebimentos/manual', { local: 'UBS Centro', selb: 'SELB123' });
+    // entrega manual (sem assinatura obrigatória) + reenvio simultâneo da fila offline: uma folha só
+    await pedir('campos sem assinatura', 'PUT', '/api/receb-entrega-campos', { campos: [], assinatura: { obrigatoria: false } });
+    const ents = await Promise.all([1, 2, 3].map(() => pedir('entrega manual (reenvio)', 'POST', '/api/recebimentos/manual', { local: 'UBS Velha', selb: 'SELB555', recebedor: 'Maria', documento: '123', idCliente: 'fila-offline-0001' })));
+    for (let i = linhas.length - 1; i >= 0; i--) if (linhas[i].passo === 'entrega manual (reenvio)') linhas.splice(i, 1); // a ordem varia: vale o resumo
+    linhas.push({ passo: 'reenvios simultâneos', status: 0, corpo: { status: ents.map(e => e.status).sort(), folhas: new Set(ents.map(e => e.dados && e.dados.id)).size } });
+    if (!ents.some(e => e.status === 201)) throw new Error('entrega manual: ' + JSON.stringify(ents.map(e => [e.status, e.dados])));
+    const folhaM = ents.find(e => e.status === 201).dados.id;
+    await pedir('correção em lote (UBS Velha)', 'POST', '/api/recebimentos/lote', { campo: 'local', de: 'UBS Velha', para: 'UBS Nova' });
+    // a cópia da revisão 1 guarda o local como era antes da correção
+    const bak = JSON.parse(fs.readFileSync(path.join(dir, 'recebimentos', folhaM + '.r1.json.bak'), 'utf8'));
+    linhas.push({ passo: 'cópia da revisão anterior', status: 0, corpo: { local: bak.linhas[0].local, revisao: bak.revisao } });
+    await pedir('apaga folha manual', 'DELETE', '/api/recebimentos/' + folhaM);
     await pedir('campos da entrega', 'PUT', '/api/receb-entrega-campos', { campos: [], assinatura: { obrigatoria: true } });
     await pedir('textos', 'PUT', '/api/receb-textos', { titulo: 'Recebimento' });
     await pedir('categorias', 'PUT', '/api/receb-locais/categorias', { categorias: [{ nome: 'Saúde', cor: 'verde' }] });
