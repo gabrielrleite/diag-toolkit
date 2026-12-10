@@ -70,6 +70,7 @@ const ESPERADO = new Map([
   ["saída maior que o saldo", 409],
   ["estoque", 200],
   ["gera lote", 201],
+  ["lote sem quantidade", 400],
   ["vincula ao local", 200],
   ["vincula ao patrimônio", 200],
   ["vínculo inválido", 400],
@@ -105,6 +106,10 @@ const ESPERADO = new Map([
   ["ficha pelo nº antigo", 200],
   ["ficha nova com nº antigo", 409],
   ["etiqueta da ficha trocada", 200],
+  ["edita ficha trocada", 200],
+  ["ficha pelo nº antigo depois de editar", 200],
+  ["atendimento pelo nº antigo", 201],
+  ["consulta pelo nº antigo", 200],
   ["apaga ficha trocada", 200],
   ["atendimento", 201],
   ["atendimento vazio", 400],
@@ -172,6 +177,9 @@ const ESPERADO = new Map([
   ["apaga folha", 200],
   ["correção em lote", 200],
   ["entrega manual sem assinatura", 400],
+  ["campos sem assinatura", 200],
+  ["correção em lote (UBS Velha)", 200],
+  ["apaga folha manual", 200],
   ["campos da entrega", 200],
   ["textos", 200],
   ["categorias", 200],
@@ -272,6 +280,14 @@ test('API de ponta a ponta', { timeout: 120000 }, async () => {
   assert.deepStrictEqual([cbk.tem, cbk.zips, cbk.fora], [['equipamentos.json', 'etiquetas.json', 'usuarios.json', 'audit.log'], [], []]);
   assert.ok(cbk.arquivos > 10, 'backup com poucos arquivos: ' + cbk.arquivos);
   // troca do número do patrimônio
+  // gravações simultâneas: nenhum login com erro; reenvios da mesma entrega viram uma folha; o .bak guarda o antes
+  assert.deepStrictEqual(por.get('logins simultâneos').corpo, []);
+  assert.deepStrictEqual(por.get('reenvios simultâneos').corpo, { status: [200, 200, 201], folhas: 1 });
+  assert.deepStrictEqual(por.get('cópia da revisão anterior').corpo, { local: 'UBS Velha', revisao: 1 });
+  // número antigo: editar mantém, atendimento vai para a ficha atual
+  assert.deepStrictEqual(por.get('edita ficha trocada').corpo.antigos, ['11111']);
+  assert.deepStrictEqual([por.get('ficha pelo nº antigo depois de editar').corpo.patrimonio, por.get('ficha pelo nº antigo depois de editar').corpo.marca], ['22222', 'Dell']);
+  assert.strictEqual(por.get('atendimento pelo nº antigo').corpo.patrimonio, '22222');
   const troca = por.get('troca nº').corpo;
   assert.deepStrictEqual([troca.patrimonio, troca.antigos, troca.etiquetas, troca.rev], ['22222', ['11111'], 1, 2]);
   assert.match(troca.servicos.slice(-1)[0].texto, /11111 → 22222 — digitado errado/);

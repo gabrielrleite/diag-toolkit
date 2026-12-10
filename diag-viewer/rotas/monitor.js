@@ -169,6 +169,10 @@ async function rodadaMonitor({ forcar = false } = {}) {
     for (const c of cads) (porIp.get(c.ip) || porIp.set(c.ip, []).get(c.ip)).push(c.selb);
     const ips = [...porIp.keys()].filter(ip => porIp.get(ip).some(s => !selbPausado(s)));
     const fila = [...ips], linhas = [], mudancas = [];
+    // local de cada SELB (lê todas as folhas): uma vez por rodada, só se alguma impressora caiu/voltou
+    // (antes era uma leitura completa por impressora — numa queda geral da rede, uma por impressora)
+    let locaisRodada = null;
+    const locaisDaRodada = () => locaisRodada || (locaisRodada = ultimosLocais());
     const trabalhar = async () => {
       while (fila.length) {
         const ip = fila.shift();
@@ -182,7 +186,7 @@ async function rodadaMonitor({ forcar = false } = {}) {
           mudancas.push({ ip, selb: sel, online: r.online, quando });
           await audit({ acao: r.online ? 'impressora_voltou' : 'impressora_caiu', ip, selb: sel });
           console.log(`[monitor] ${sel} (${ip}) ${r.online ? 'voltou' : 'FORA DO AR'}`);
-          const c0 = cads.find(c => c.ip === ip), loc = c0 ? await localCompleto(((await ultimosLocais()).get(chaveSelbRec(c0.selb)) || {}).local) : '';
+          const c0 = cads.find(c => c.ip === ip), loc = c0 ? await localCompleto(((await locaisDaRodada()).get(chaveSelbRec(c0.selb)) || {}).local) : '';
           await registrarAlerta({ tipo: r.online ? 'retorno' : 'queda', selb: sel, ip,
             texto: r.online ? `✅ Impressora voltou: ${descImp({ ...c0, selb: sel }, loc)} (${ip})` : `🔴 Impressora fora do ar: ${descImp({ ...c0, selb: sel }, loc)} (${ip})` });
         }

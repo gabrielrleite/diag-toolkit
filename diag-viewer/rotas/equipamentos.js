@@ -87,8 +87,10 @@ function limparAtendimento(b, por, agora) {
   return a;
 }
 const addServico = (item, s) => { item.servicos = (item.servicos || []).concat(s).sort((x, y) => x.t.localeCompare(y.t)).slice(-1000); };
-async function lerEquipamentos() { try { const e = JSON.parse(await fsp.readFile(EQUIP_FILE, 'utf8')); return { itens: e.itens || {} }; } catch { return { itens: {} }; } }
+async function lerEquipamentos() { try { const e = JSON.parse(await fsp.readFile(EQUIP_FILE, 'utf8')); return { itens: e.itens || {}, ...(e.removidos ? { removidos: e.removidos } : {}) }; } catch { return { itens: {} }; } }
 const chavePatr = v => txt(v, 40).replace(/[\r\n\t/\\]+/g, ' ').replace(/\s+/g, ' ').trim();
+// número antigo (patrimônio trocado) -> chave atual da ficha; sem ficha, o próprio número
+const chaveAtual = (e, patr) => e.itens[patr] ? patr : ((Object.values(e.itens).find(x => (x.antigos || []).includes(patr)) || {}).patrimonio || patr);
 const arqFotoEquip = patr => path.join(EQUIP_FOTOS, crypto.createHash('sha1').update(patr).digest('hex') + '.jpg');
 async function equipamentosRoute(req, res, url, patr, acao, sid) {
   const ip = ipOf(req), por = req.acesso && req.acesso.usuario ? req.acesso.usuario.login : '';
@@ -96,7 +98,7 @@ async function equipamentosRoute(req, res, url, patr, acao, sid) {
   if (req.method === 'GET') {
     req.resume();
     if (acao === 'foto') {
-      const buf = await fsp.readFile(arqFotoEquip(patr)).catch(() => null);
+      const buf = await fsp.readFile(arqFotoEquip(chaveAtual(await lerEquipamentos(), patr))).catch(() => null);
       if (!buf) return json(res, 404, { erro: 'Sem foto.' });
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=60' }); return res.end(buf);
     }
@@ -111,7 +113,10 @@ async function equipamentosRoute(req, res, url, patr, acao, sid) {
   if (req.method !== 'DELETE') { try { b = await readJsonBody(req, acao === 'foto' ? 4 * 1048576 : 40000); } catch { return json(res, 400, { erro: 'Dados inválidos (foto grande demais?).' }); } } else req.resume();
   if (!patr) return json(res, 405, { erro: 'Método não permitido.' });
   const out = await withLock('equipamentos', async () => {
-    const e = await lerEquipamentos(), agora = new Date().toISOString(), atual = e.itens[patr];
+    const e = await lerEquipamentos(), agora = new Date().toISOString();
+    // foto e atendimentos pelo número antigo (link ou etiqueta antiga) vão para a ficha atual; PUT/DELETE/troca usam o número exato
+    if (acao === 'foto' || acao === 'servicos') patr = chaveAtual(e, patr);
+    const atual = e.itens[patr];
     if (acao === 'foto') {
       if (!atual) return { code: 404, erro: 'Salve a ficha antes da foto.' };
       if (req.method === 'DELETE') { await fsp.rm(arqFotoEquip(patr), { force: true }); atual.foto = false; }
@@ -202,6 +207,7 @@ async function equipamentosRoute(req, res, url, patr, acao, sid) {
       let atd = null;
       if (b.atendimento) { atd = limparAtendimento(b.atendimento, por, agora); if (atd && atd.erro) return { code: 400, erro: atd.erro }; }
       const item = { ...f, rev: ((atual && atual.rev) || 0) + 1, foto: !!(atual && atual.foto), servicos: (atual && atual.servicos) || [], criadoEm: atual ? atual.criadoEm : agora, criadoPor: atual ? atual.criadoPor : por, atualizadoEm: agora, atualizadoPor: por };
+      if (atual && atual.antigos && atual.antigos.length) item.antigos = atual.antigos; // números antigos (troca de patrimônio) continuam achando a ficha
       if (atual && atual.consulta) item.consulta = b.consultaAplicada ? { ...atual.consulta, aplicadaEm: agora, aplicadaPor: por } : atual.consulta;
       // histórico: o cadastro e cada alteração da ficha (campo: antes → depois)
       if (novo) addServico(item, { id: crypto.randomBytes(5).toString('hex'), t: agora, tipo: 'cadastro', sistema: true, feitos: [], texto: 'Ficha criada', por, registradoEm: agora });
@@ -221,7 +227,10 @@ async function equipamentosRoute(req, res, url, patr, acao, sid) {
     }
     if (req.method === 'DELETE') {
       if (!atual) return { code: 404, erro: 'Equipamento sem ficha.' };
-      delete e.itens[patr]; await fsp.rm(arqFotoEquip(patr), { force: true });
+      // a ficha apagada (com o histórico de atendimentos) fica guardada em removidos, como os SELBs; a foto vai junto para o lixo
+      e.removidos = [...(e.removidos || []), { ...atual, removidoEm: agora, removidoPor: por }].slice(-500);
+      delete e.itens[patr];
+      if (atual.foto) await fsp.rename(arqFotoEquip(patr), arqFotoEquip(patr).replace(/\.jpg$/, `.${Date.now()}.removida.jpg`)).catch(() => {});
       await writeJsonAtomic(EQUIP_FILE, e);
       return { code: 200, obj: { ok: true }, audit: { acao: 'equip_ficha_apagada', patrimonio: patr } };
     }
@@ -233,5 +242,5 @@ async function equipamentosRoute(req, res, url, patr, acao, sid) {
 }
 
 Object.assign(module.exports, {
-  EQUIP_CAMPOS, EQUIP_FILE, EQUIP_LISTAS, EQUIP_TIPOS, addServico, equipamentosRoute, lerEquipamentos, limparLista, resumoLista,
+  EQUIP_CAMPOS, EQUIP_FILE, EQUIP_LISTAS, EQUIP_TIPOS, addServico, chaveAtual, equipamentosRoute, lerEquipamentos, limparLista, resumoLista,
 });

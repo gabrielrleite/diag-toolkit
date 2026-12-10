@@ -182,15 +182,21 @@ async function salvarImagemAnexo(o, dataUrl, nome, legenda, ip) {
 async function entregaManualRoute(req, res, url) {
   if (!canRead(req, url)) { req.resume(); return json(res, 401, { erro: 'Token de leitura necessário.' }); }
   if (req.method !== 'POST') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
-  let b; try { b = await readJsonBody(req, 12 * config.ANX_MAX); } catch { return json(res, 413, { erro: 'Entrega grande demais (fotos). Use menos fotos.' }); }
-  const ip = ipOf(req), cfg = await lerCamposEntrega();
+  // limite do corpo: as fotos permitidas + a assinatura, em base64 (antes eram sempre 12 anexos inteiros, ~300 MB na memória)
+  const cfg = await lerCamposEntrega();
+  const maxCorpo = Math.min(12, (cfg.fotos.ativo ? cfg.fotos.max : 0) + 1) * Math.ceil(config.ANX_MAX * 4 / 3) + 1048576;
+  let b; try { b = await readJsonBody(req, maxCorpo); } catch { return json(res, 413, { erro: 'Entrega grande demais (fotos). Use menos fotos.' }); }
+  const ip = ipOf(req);
   const lim = (v, n) => txt(v, n).replace(/[\r\n\t]+/g, ' ').trim();
   // reenvio da fila offline: a mesma entrega (idCliente) não é gravada duas vezes
   const idCliente = /^[A-Za-z0-9-]{8,64}$/.test(b.idCliente || '') ? b.idCliente : '';
-  if (idCliente) for (const f of await listFolhas(false)) if (f.manual) {
-    const full = JSON.parse(await fsp.readFile(path.join(RDIR, f.id + '.json'), 'utf8').catch(() => 'null'));
-    if (full && full.manual && full.manual.idCliente === idCliente) return json(res, 200, full);
-  }
+  const jaGravada = async () => {
+    if (idCliente) for (const f of await listFolhas(false)) if (f.manual) {
+      const full = JSON.parse(await fsp.readFile(path.join(RDIR, f.id + '.json'), 'utf8').catch(() => 'null'));
+      if (full && full.manual && full.manual.idCliente === idCliente) return full;
+    }
+    return null;
+  };
   const local = lim(b.local, 160), selb = RecebOCR.juntarSelbs(RecebOCR.separarSelbs(lim(b.selb, 300)).map(x => x.toUpperCase().slice(0, 40)).slice(0, 30));
   const dataIso = /^\d{4}-\d{2}-\d{2}$/.test(b.dataIso || '') ? b.dataIso : new Date().toISOString().slice(0, 10);
   const recebedor = lim(b.recebedor, 160), documento = lim(b.documento, 40);
@@ -219,7 +225,9 @@ async function entregaManualRoute(req, res, url) {
     titulo: `Entrega manual · ${local}`, obs: txt(b.obs, 2000), dataFolha: dataIso, linhas: [linha], grade: null,
     manual: { idCliente, recebedor, documento, hora, campos, termo: cfg.termo, feitaEm: /^\d{4}-\d{2}-\d{2}T/.test(b.feitaEm || '') ? b.feitaEm.slice(0, 30) : agora.toISOString(), assinatura: '', fotos: [] },
   };
-  await writeJsonAtomic(path.join(RDIR, nid + '.json'), f);
+  // conferir e gravar juntos: dois reenvios da mesma entrega ao mesmo tempo (fila offline + clique) não viram duas folhas
+  const dup = await withLock('receb-manual', async () => { const j = await jaGravada(); if (!j) await writeJsonAtomic(path.join(RDIR, nid + '.json'), f); return j; });
+  if (dup) return json(res, 200, dup);
   const o = owner('receb', nid);
   if (b.assinatura) { const s = await salvarImagemAnexo(o, b.assinatura, 'assinatura', 'Assinatura de quem recebeu', ip); if (s) f.manual.assinatura = s.aid; }
   for (const [i, ft] of (Array.isArray(b.fotos) ? b.fotos : []).slice(0, cfg.fotos.ativo ? cfg.fotos.max : 0).entries()) {
@@ -250,7 +258,8 @@ async function loteRoute(req, res, url) {
   for (const n of names) {
     const id = n.slice(0, -5), file = path.join(RDIR, n);
     const mudou = await withLock('receb:' + id, async () => {
-      const f = JSON.parse(await fsp.readFile(file, 'utf8').catch(() => 'null'));
+      const original = await fsp.readFile(file, 'utf8').catch(() => 'null');
+      const f = JSON.parse(original);
       if (!f) return 0;
       let c = 0;
       for (const l of f.linhas || []) {
@@ -274,7 +283,8 @@ async function loteRoute(req, res, url) {
         if (l.conf) delete l.conf[campo];
       }
       if (!c) return 0;
-      await fsp.writeFile(path.join(RDIR, `${id}.r${f.revisao}.json.bak`), JSON.stringify(f, null, 2));
+      // a cópia da revisão anterior é o arquivo como estava (antes as linhas já iam alteradas para o .bak)
+      await fsp.writeFile(path.join(RDIR, `${id}.r${f.revisao}.json.bak`), original);
       f.revisao++; f.atualizadoEm = new Date().toISOString();
       await writeJsonAtomic(file, f);
       return c;
