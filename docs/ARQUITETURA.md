@@ -68,7 +68,7 @@ impressoras ◀── ping / SNMP ──────    diag-ocr (opcional, TrOC
 ### Regras do código
 
 - **Sem dependências externas** no servidor: só módulos do Node.js.
-- **Gravação**: todo arquivo de dados é lido e gravado dentro de `withLock('<chave>')` e gravado com `writeJsonAtomic()`. Assim, dois pedidos ao mesmo tempo não se atropelam e o arquivo nunca fica pela metade.
+- **Gravação**: todo arquivo de dados é lido e gravado dentro de `withLock('<chave>')` e gravado com `writeJsonAtomic()`. Assim, dois pedidos ao mesmo tempo não se atropelam e o arquivo nunca fica pela metade. `writeJsonAtomic()` grava num `.tmp` próprio de cada gravação e põe as gravações do mesmo arquivo em fila: mesmo quem grava sem `withLock` (sessões, leituras de suprimentos) não disputa o temporário.
 - **Entrada**: todo texto vindo do navegador passa por `txt(valor, máximo)` e listas de opções são conferidas (`['a','b'].includes(x) ? x : padrão`). `readJsonBody(req, limite)` recusa corpo grande demais ou que não seja objeto/lista.
 - **Edição simultânea** (fichas de equipamento): a ficha tem `rev`, que sobe a cada gravação. O formulário manda o `rev` que abriu (ou `novo: true`); se mudou, o servidor responde **409** com `conflito`, quem e quando, e a tela pergunta antes de gravar por cima. Ficha nova parecida com outra (mesma série, ou patrimônio igual sem pontuação e zeros à esquerda) também volta 409 (`parecida`) até confirmar (`ignorarParecida`).
 - **Patrimônio trocado**: a chave da ficha é o patrimônio. Ao trocar (`POST /api/equipamentos/:patr/patrimonio`), o número antigo vai para `antigos`; o servidor acha a ficha também por ele (GET) e atualiza os vínculos das etiquetas numeradas. Na interface, `chaveEquip()` passa o número antigo para o atual (`EQ_ALIAS`, preenchido por `registrarAliasEquip()` sempre que a lista de fichas é lida): coletas e laudos guardam o número que tinham na época e não são reescritos.
@@ -86,7 +86,7 @@ impressoras ◀── ping / SNMP ──────    diag-ocr (opcional, TrOC
 | `modelos/` | Modelos de laudo. |
 | `recebimentos/` | Folhas (uma por arquivo), `locais.json`, `selbs.json`, `estoque.json`, `codigos.json`, `textos.json`, `entrega-campos.json`. |
 | `recebimentos/monitor/` | Ping por dia (`ping-AAAA-MM-DD.jsonl`), quedas, alertas, suprimentos, histórico mensal (com o contador de páginas), trocas, intensivo, `contador-paginas.json`. |
-| `equipamentos.json`, `equip-fotos/` | Fichas dos equipamentos e fotos das plaquetas. |
+| `equipamentos.json`, `equip-fotos/` | Fichas dos equipamentos (`itens`; as apagadas ficam em `removidos`, últimas 500) e fotos das plaquetas. |
 | `etiquetas.json` | Etiquetas numeradas, lotes e vínculos. |
 | `usuarios.json` | Contas, sessões e acesso de visitante. |
 | `config.json` | Configurações alteradas pela interface. |
@@ -94,6 +94,7 @@ impressoras ◀── ping / SNMP ──────    diag-ocr (opcional, TrOC
 | `arquivo/<tipo>/` | Meses antigos (auditoria, pings, alertas...) em `.jsonl.gz`. |
 | `downloads/`, `treino/`, `mapa-ruas/`, `app/` | Downloads personalizados, treino do OCR, imagens do mapa, APK. |
 | `backups/` | Backups automáticos (`central-AAAA-MM-DD-HHMM.zip`) e `estado.json` (último resultado). Feitos por `rotas/backup.js`. |
+| `assinatura-raizes/` | Opcional: certificados raiz confiáveis (`.crt`/`.cer`/`.pem`, ex.: ICP-Brasil). Com eles, a assinatura digital do laudo só é aceita se a cadeia do certificado chegar a uma dessas raízes. |
 | `mapa-segredo` | Segredo que gera a chave diária das imagens do mapa (criado sozinho). |
 
 ### Tarefas em segundo plano
