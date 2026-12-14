@@ -74,7 +74,7 @@ test('coletor da unidade: envelope, caixa postal e o coletor de verdade', { time
   // 1) envelope como o coletor monta, direto
   const { versao, valores } = await snmp.percorrer('127.0.0.1', 'public', snmp.RAIZES(), { porta: imp.address().port, timeout: 500 });
   const vbs = [...valores].map(([o, v]) => Buffer.isBuffer(v) ? [o, 's', v.toString('base64')] : typeof v === 'number' ? [o, 'i', v] : [o, 'n', null]);
-  const leitura = { tipo: 'leitura', t: new Date().toISOString(), n: 'aa11bb22cc33', pc: 'PC-UBS', versao: '1.0', impressoras: [{ ip: '127.0.0.1', selb: 'SELBU1', t: new Date().toISOString(), online: true, via: 'ping', ms: 3, snmp: { versao, vbs } }] };
+  const leitura = { tipo: 'leitura', t: new Date().toISOString(), n: 'aa11bb22cc33', pc: 'PC-UBS', versao: '1.0', impressoras: [{ ip: '127.0.0.1', selb: 'SELBU1', t: new Date().toISOString(), online: true, via: 'ping', ms: 777, snmp: { versao, vbs } }] };
   const env = cifra.fechar(id, cfg.CHAVE, leitura);
   const r1 = await fetch(`${base}/coletor/${id}`, { method: 'POST', body: env });
   const j1 = await r1.json();
@@ -91,8 +91,10 @@ test('coletor da unidade: envelope, caixa postal e o coletor de verdade', { time
   const mon = (await P('GET', '/api/monitor')).j.impressoras;
   const u1 = mon.find(i => i.selb === 'SELBU1'), p100 = mon.find(i => i.selb === 'SELB100');
   assert.deepStrictEqual([u1.online, u1.unidade.nome, u1.unidade.semNoticias], [true, 'UBS Vila Nova', false]);
-  // a da rede principal tem o próprio estado (o monitor da Central verifica 127.0.0.1, onde não há impressora): não herdou o da unidade
-  assert.notStrictEqual(p100.online, true, 'a impressora da rede principal com o mesmo IP não pode receber o estado da unidade');
+  // a da rede principal tem o próprio estado (o monitor da Central verifica 127.0.0.1 por conta própria; online ou não,
+  // conforme a máquina): o que o coletor mandou (ms 777) vale só para a da unidade
+  assert.strictEqual(u1.ms, 777);
+  assert.notStrictEqual(p100.ms, 777, 'a impressora da rede principal com o mesmo IP não pode receber o estado da unidade');
 
   // 2) o coletor de verdade (PowerShell), se houver
   const ps = acharPwsh();
