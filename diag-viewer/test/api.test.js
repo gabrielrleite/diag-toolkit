@@ -145,6 +145,7 @@ const ESPERADO = new Map([
   ["técnico não vê usuários", 403],
   ["técnico não muda config", 403],
   ["técnico não põe link secreto", 403],
+  ["técnico não captura página da impressora", 403],
   ["técnico sai", 200],
   ["sessão encerrada", 401],
   ["liga visitante", 200],
@@ -168,6 +169,11 @@ const ESPERADO = new Map([
   ["contadores em planilha", 200],
   ["contadores: período invertido", 400],
   ["página de contadores inválida", 400],
+  ["captura da página da impressora", 200],
+  ["captura: página que pede senha", 200],
+  ["captura: redireciona para fora", 422],
+  ["captura: caminho inválido", 400],
+  ["captura: SELB sem cadastro", 404],
   ["página de contadores", 200],
   ["remove SELB", 200],
   ["folha sem dados", 201],
@@ -288,6 +294,8 @@ test('API de ponta a ponta', { timeout: 120000 }, async () => {
   assert.deepStrictEqual(por.get('edita ficha trocada').corpo.antigos, ['11111']);
   assert.deepStrictEqual([por.get('ficha pelo nº antigo depois de editar').corpo.patrimonio, por.get('ficha pelo nº antigo depois de editar').corpo.marca], ['22222', 'Dell']);
   assert.strictEqual(por.get('atendimento pelo nº antigo').corpo.patrimonio, '22222');
+  assert.deepStrictEqual(por.get('conteúdo capturado').corpo, { status: 200, final: '/contadores.html', texto: true });
+  assert.strictEqual(por.get('captura: página que pede senha').corpo.status, 401);
   const troca = por.get('troca nº').corpo;
   assert.deepStrictEqual([troca.patrimonio, troca.antigos, troca.etiquetas, troca.rev], ['22222', ['11111'], 1, 2]);
   assert.match(troca.servicos.slice(-1)[0].texto, /11111 → 22222 — digitado errado/);

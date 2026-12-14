@@ -36,8 +36,16 @@ function normalizar(v, chave = '') {
 async function roteiro({ log = () => {} } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'diag-api-'));
   const porta = await portaLivre();
+  // site da impressora (para a captura da página de contadores): responde no IP do SELB777 (127.0.0.1)
+  const portaImp = await portaLivre();
+  const impWeb = require('http').createServer((rq, rs) => {
+    if (rq.url === '/contadores.html') { rs.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return rs.end('<html><body><table><tr><th>Total</th><td>12345</td></tr></table></body></html>'); }
+    if (rq.url === '/fora') { rs.writeHead(302, { Location: 'http://example.com/' }); return rs.end(); }
+    if (rq.url === '/senha') { rs.writeHead(401); return rs.end(); }
+    rs.writeHead(404); rs.end();
+  }).listen(portaImp, '127.0.0.1');
   const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
-    env: { ...process.env, DATA_DIR: dir, PORT: String(porta), UPLOAD_TOKEN: 'envio-teste', READ_TOKEN: '', MONITOR_MIN: '0', SUPRIMENTOS_HORAS: '0', ALERTA_WEBHOOK: '', OCR_URL: '' },
+    env: { ...process.env, DATA_DIR: dir, PORT: String(porta), UPLOAD_TOKEN: 'envio-teste', READ_TOKEN: '', MONITOR_MIN: '0', SUPRIMENTOS_HORAS: '0', ALERTA_WEBHOOK: '', OCR_URL: '', IMP_WEB_PORTA: String(portaImp) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let saida = ''; srv.stdout.on('data', d => { saida += d; }); srv.stderr.on('data', d => { saida += d; });
@@ -224,6 +232,7 @@ async function roteiro({ log = () => {} } = {}) {
     await pedir('técnico não vê usuários', 'GET', '/api/usuarios');
     await pedir('técnico não muda config', 'PUT', '/api/config', {});
     await pedir('técnico não vê backups', 'GET', '/api/backup');
+    await pedir('técnico não captura página da impressora', 'GET', '/api/suprimentos/contadores/pagina?selb=SELB777');
     await pedir('técnico não põe link secreto', 'PUT', '/api/etiquetas-num/1', { redireciona: 'https://example.com' });
     await pedir('técnico sai', 'DELETE', '/api/sessao');
     await pedir('sessão encerrada', 'GET', '/api/laudos');
@@ -265,6 +274,13 @@ async function roteiro({ log = () => {} } = {}) {
     await pedir('contadores em planilha', 'GET', '/api/suprimentos/contadores?formato=csv');
     await pedir('contadores: período invertido', 'GET', '/api/suprimentos/contadores?de=2026-05-10&ate=2026-05-01');
     await pedir('página de contadores inválida', 'PUT', '/api/suprimentos/contadores', { marca: 'Epson', caminho: 'http://outro/x' });
+    // captura da página da impressora (o servidor busca no IP do SELB; a interface monta a folha)
+    const pag = await pedir('captura da página da impressora', 'GET', '/api/suprimentos/contadores/pagina?selb=SELB777&u=/contadores.html');
+    linhas.push({ passo: 'conteúdo capturado', status: 0, corpo: pag.dados && { status: pag.dados.status, final: pag.dados.final, texto: Buffer.from(pag.dados.dados || '', 'base64').toString('utf8').includes('12345') } });
+    await pedir('captura: página que pede senha', 'GET', '/api/suprimentos/contadores/pagina?selb=SELB777&u=/senha');
+    await pedir('captura: redireciona para fora', 'GET', '/api/suprimentos/contadores/pagina?selb=SELB777&u=/fora');
+    await pedir('captura: caminho inválido', 'GET', '/api/suprimentos/contadores/pagina?selb=SELB777&u=//outro/x');
+    await pedir('captura: SELB sem cadastro', 'GET', '/api/suprimentos/contadores/pagina?selb=NAOEXISTE');
     await pedir('página de contadores', 'PUT', '/api/suprimentos/contadores', { marca: 'Epson', caminho: '/contadores.html' });
     await pedir('remove SELB', 'DELETE', '/api/receb-selbs/SELB777');
 
@@ -353,7 +369,7 @@ async function roteiro({ log = () => {} } = {}) {
     const aud = await pedir('auditoria', 'GET', '/api/auditoria', undefined, { resumo: true });
     linhas.push({ passo: 'ações auditadas', status: 0, corpo: [...new Set((aud.dados.registros || []).filter(r => !r.sistema).map(r => r.acao))].sort() });
   } finally {
-    srv.kill();
+    srv.kill(); impWeb.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
   return { linhas, saida };

@@ -2,12 +2,13 @@
 /*
   Impressoras › "Contadores": páginas impressas por impressora num período, pelo contador que a impressora informa pela
   rede (Printer MIB, lido junto com os suprimentos). Mostra o contador no início e no fim do período e a diferença,
-  imprime o relatório (ou salva em PDF) e baixa a planilha. O relatório oficial da impressora fica na página dela:
-  o botão "Contadores na impressora" abre http://IP/<caminho da marca> no navegador para imprimir por lá.
+  imprime o relatório (ou salva em PDF) e baixa a planilha. A página de contadores da própria impressora é capturada e
+  impressa com a moldura da Central por receb-ct-pagina.js (uma ou várias); "Contadores na impressora" abre
+  http://IP/<caminho da marca> no navegador de quem usa.
   Rota #receb/contadores. API: GET/PUT /api/suprimentos/contadores.
   Depende de comum.js, servidor.js, relatorio.js (setPageFooter), modulos.js (needServer) e receb-locais.js (categorias, nrm).
 */
-const CT = { de: '', ate: '', cat: '', q: '', dados: null };
+const CT = { de: '', ate: '', cat: '', q: '', dados: null, sel: new Set() }; // sel: SELBs marcados para capturar a página
 const ctIso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const ctDiaBr = s => s ? s.split('-').reverse().join('/') : '';
 const ctNum = n => n == null ? '—' : Number(n).toLocaleString('pt-BR');
@@ -35,7 +36,8 @@ async function renderContadoresPagina() {
         <div class="filters" style="margin:0"><button type="button" class="btn ghost small" id="ctLer" title="Lê agora, pela rede, os suprimentos e o contador de todas as impressoras">${IC('relogio')}Ler agora</button></div></div>
       <p class="muted">O contador é o total de páginas que a própria impressora informa pela rede, lido junto com os suprimentos.
         As páginas do período são a diferença entre a leitura de antes do início e a última até o fim.
-        Para o relatório oficial da impressora, use <b>Contadores na impressora</b> e imprima pela página dela.</p>
+        Para imprimir a página da própria impressora, use <b>Capturar e imprimir</b> na linha, ou marque várias e use <b>Páginas das impressoras</b>:
+        a Central traz a página de contadores de cada uma e imprime como ela é, numa moldura com o SELB, o local e o contador.</p>
       <div class="filters" style="margin:6px 0 0">
         <label>De <input type="date" id="ctDe" value="${esc(CT.de)}"></label>
         <label>Até <input type="date" id="ctAte" value="${esc(CT.ate)}"></label>
@@ -104,7 +106,8 @@ function desenharContadores() {
   box.innerHTML = `<div class="panel rel-doc">
     <div class="head-row"><div><h2>Contadores de páginas</h2>
       <p class="muted" style="margin:2px 0 0">${esc(ctDiaBr(j.de))} a ${esc(ctDiaBr(j.ate))}${CT.cat ? ' · ' + esc((catPorId(CT.cat) || {}).nome || '') : ''}${CT.q ? ' · busca: ' + esc(CT.q) : ''}</p></div>
-      <div class="filters noprint" style="margin:0"><button type="button" class="btn ghost small" id="ctImprimir">${IC('impressora')}Imprimir / PDF</button>
+      <div class="filters noprint" style="margin:0"><button type="button" class="btn small" id="ctCapturar" title="Traz a página de contadores de cada impressora marcada e imprime como ela é, com a moldura da Central">${IC('doc')}Páginas das impressoras</button>
+        <button type="button" class="btn ghost small" id="ctImprimir">${IC('impressora')}Imprimir / PDF</button>
         <button type="button" class="btn ghost small" id="ctCsv">${IC('download')}Planilha (CSV)</button></div></div>
     <div class="stats">
       ${statHtml(ctNum(total), 'páginas no período', 'doc', '')}
@@ -112,13 +115,14 @@ function desenharContadores() {
       ${semLeitura.length ? statHtml(semLeitura.length, 'sem leitura do contador', 'alerta', 'warn') : ''}
     </div>
     ${!imps.length ? `<p class="muted">${IC('impressora')} Nenhuma impressora com IP no cadastro${CT.q || CT.cat ? ' com esse filtro' : ''}.</p>` : `
-    <div class="tablewrap"><table class="rel-tab ct-tab"><thead><tr><th class="nosort">SELB</th><th class="nosort">Impressora / local</th>
+    <div class="tablewrap"><table class="rel-tab ct-tab"><thead><tr><th class="nosort noprint ct-sel"><input type="checkbox" id="ctSelTodas" title="Marcar todas (para capturar as páginas)"></th><th class="nosort">SELB</th><th class="nosort">Impressora / local</th>
       <th class="nosort t">Início</th><th class="nosort t">Fim</th><th class="nosort t">Páginas</th><th class="nosort noprint">Página da impressora</th></tr></thead><tbody>
-      ${imps.map(i => `<tr><td><b>${esc(i.selb)}</b><br><small class="muted mono">${esc(i.ip)}</small></td>
+      ${imps.map(i => `<tr><td class="noprint ct-sel"><input type="checkbox" data-ct-sel="${esc(i.selb)}"${CT.sel.has(i.selb) ? ' checked' : ''} aria-label="Marcar ${esc(i.selb)}"></td><td><b>${esc(i.selb)}</b><br><small class="muted mono">${esc(i.ip)}</small></td>
         <td>${esc(nome(i))}${i.serie ? ` <small class="muted">· série ${esc(i.serie)}</small>` : ''}${local(i) ? `<br><small class="muted">${esc(local(i))}</small>` : ''}${obs(i) ? '<br>' + obs(i) : ''}</td>
         <td class="t">${pontoHtml(i.inicio)}</td><td class="t">${pontoHtml(i.fim)}</td>
         <td class="t ct-pag">${i.paginas != null ? `<b>${ctNum(i.paginas)}</b>${unid(i)}` : '—'}</td>
         <td class="noprint"><div class="ct-links">
+          <button type="button" class="btn ghost small" data-ct-capturar="${esc(i.selb)}" title="Traz a página de contadores desta impressora e imprime com a moldura da Central">${IC('impressora')}Capturar e imprimir</button>
           ${ctCaminho(i) ? `<a class="btn ghost small" href="${esc(ctUrl(i, ctCaminho(i)))}" target="_blank" rel="noopener" data-ct-abrir title="Abre a página de contadores da impressora (${esc(i.marca)}) para imprimir por lá">${IC('doc')}Contadores na impressora</a>` : ''}
           <a class="btn ghost small" href="${esc(ctUrl(i))}" target="_blank" rel="noopener" data-ct-abrir title="Abre a página inicial da impressora (http://${esc(i.ip)})">${IC('impressora')}Página inicial</a></div></td></tr>`).join('')}
     </tbody></table></div>`}
@@ -127,6 +131,19 @@ function desenharContadores() {
   </div>
   ${paginasMarcaHtml(j)}`;
   $('#ctImprimir').onclick = () => { setPageFooter('Central diag – contadores de páginas'); window.print(); };
+  // captura da página da própria impressora (receb-ct-pagina.js): uma pelo botão da linha, ou as marcadas
+  const porSelb = s => imps.find(i => i.selb === s);
+  const marcadas = () => imps.filter(i => CT.sel.has(i.selb));
+  const atualizarSel = () => {
+    const b = $('#ctCapturar'), n = marcadas().length, t = $('#ctSelTodas');
+    if (b) b.innerHTML = IC('doc') + (n ? `Páginas das impressoras (${n})` : 'Páginas das impressoras');
+    if (t) { t.checked = !!imps.length && n === imps.length; t.indeterminate = n > 0 && n < imps.length; }
+  };
+  box.querySelectorAll('[data-ct-sel]').forEach(c => c.onchange = () => { if (c.checked) CT.sel.add(c.dataset.ctSel); else CT.sel.delete(c.dataset.ctSel); atualizarSel(); });
+  if ($('#ctSelTodas')) $('#ctSelTodas').onchange = e => { for (const i of imps) if (e.target.checked) CT.sel.add(i.selb); else CT.sel.delete(i.selb); desenharContadores(); };
+  box.querySelectorAll('[data-ct-capturar]').forEach(b => b.onclick = () => ctpImprimir([porSelb(b.dataset.ctCapturar)].filter(Boolean)));
+  $('#ctCapturar').onclick = () => { const l = marcadas(); if (!l.length) return alert('Marque na lista as impressoras (a caixa à esquerda do SELB) ou use "Capturar e imprimir" numa linha.'); ctpImprimir(l); };
+  atualizarSel();
   $('#ctCsv').onclick = async e => {
     const q = new URLSearchParams({ de: j.de, ate: j.ate, formato: 'csv' }).toString(), nomeArq = `contadores-${j.de}-a-${j.ate}.csv`;
     if (APP) return DiagApp.abrirNoNavegador(srv.base + 'api/suprimentos/contadores?' + q + tokUrl('&'));

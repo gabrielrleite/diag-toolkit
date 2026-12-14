@@ -1586,3 +1586,41 @@ kbd { font-family: inherit; font-size: .85em; padding: 1px 5px; border: 1px soli
 /* Configurações › Backup automático */
 .cfg-backup { margin-top: 14px; border-top: 1px solid var(--line, rgba(127,127,127,.25)); padding-top: 10px; }
 .cfg-backup h3 { margin: 0 0 6px; font-size: 15px; }
+
+/* Contadores › página da impressora capturada (receb-ct-pagina.js): prévia em tela cheia e folhas com a moldura */
+.ct-sel { width: 28px; text-align: center; }
+#ctPrint { position: fixed; inset: 0; z-index: 60; overflow: auto; background: #5b6472; }
+body.vendo-ct { overflow: hidden; }
+.ct-barra { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 16px;
+  background: var(--panel); color: var(--ink); border-bottom: 1px solid var(--line); }
+.ct-barra-acoes { margin-left: auto; display: flex; gap: 8px; }
+/* a folha tem sempre a largura do A4 (a página da impressora é ajustada a ela): no celular a prévia rola para o lado */
+.ct-folhas { display: flex; flex-direction: column; align-items: safe center; gap: 18px; padding: 18px 16px 40px; width: max-content; min-width: 100%; box-sizing: border-box; }
+.ct-folha { width: 190mm; flex: none; background: #fff; color: #111; box-shadow: 0 4px 18px rgba(0, 0, 0, .35); padding: 6mm; box-sizing: border-box; }
+.ct-moldura { border: 1.5px solid #1e293b; border-radius: 3mm; padding: 3.5mm 4mm; min-height: 100%; }
+.ct-cab { border-bottom: 1px solid #94a3b8; padding-bottom: 2.5mm; margin-bottom: 3mm; }
+.ct-cab-tit { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.ct-cab-tit .ic { width: 16px; height: 16px; align-self: center; color: #1e293b; }
+.ct-cab-tit b { font-size: 17px; }
+.ct-cab-tit span { font-size: 14px; }
+.ct-cab-tit small { margin-left: auto; color: #475569; font-size: 10.5px; }
+.ct-cab-dados { display: grid; grid-template-columns: repeat(auto-fit, minmax(38mm, 1fr)); gap: 1.5mm 4mm; margin-top: 2mm; font-size: 12px; }
+.ct-cab-dados small { display: block; color: #475569; font-size: 9.5px; text-transform: uppercase; letter-spacing: .03em; }
+.ct-cab-dados b small { display: inline; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.ct-conteudo { overflow: hidden; }
+.ct-pagina-imp { width: 100%; }
+.ct-aviso { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border: 1px solid #f59e0b; background: #fffbeb; color: #78350f; border-radius: 6px; font-size: 12.5px; }
+.ct-aviso .ic { width: 16px; height: 16px; flex: none; margin-top: 1px; }
+.ct-rodape .mono { font-size: inherit; }
+.ct-rodape { border-top: 1px solid #cbd5e1; margin-top: 3mm; padding-top: 2mm; font-size: 9.5px; color: #475569; overflow-wrap: anywhere; }
+@media (max-width: 760px) { .ct-folhas { padding: 10px 8px 30px; } }
+@media print {
+  body.imprimindo-ct > :not(#ctPrint) { display: none !important; }
+  body.imprimindo-ct, body.vendo-ct { overflow: visible; margin: 0 !important; padding: 0 !important; background: #fff !important; }
+  body.imprimindo-ct #ctPrint { position: static; overflow: visible; background: #fff; }
+  #ctPrint, #ctPrint * { visibility: visible !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  #ctPrint .ct-barra { display: none; }
+  #ctPrint .ct-folhas { display: block; padding: 0; width: auto; min-width: 0; }
+  #ctPrint .ct-folha { width: auto; box-shadow: none; padding: 0; break-after: page; }
+  #ctPrint .ct-folha:last-child { break-after: auto; }
+}
