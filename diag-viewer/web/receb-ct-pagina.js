@@ -165,7 +165,8 @@ async function ctpCapturar(i) {
 
 // ---- folhas para imprimir
 const CTP_BASE_CSS = `:host { display: block; }
-.ctp-raiz { contain: layout paint; background: #fff; color: #000; font: 12px Arial, Helvetica, sans-serif; transform-origin: 0 0; width: max-content; min-width: 100%; }
+.ctp-raiz { contain: layout paint; background: #fff; color: #000; font: 12px Arial, Helvetica, sans-serif; transform-origin: 0 0; width: fit-content; column-rule: 1px solid #e2e8f0; }
+.ctp-raiz table { break-inside: auto; } .ctp-raiz tr, .ctp-raiz img, .ctp-raiz h1, .ctp-raiz h2, .ctp-raiz h3 { break-inside: avoid; }
 .ctp-raiz .ctp-corpo { margin: 0; }
 .ctp-quadro { border-top: 1px dashed #bbb; padding-top: 6px; margin-top: 6px; }
 .ctp-campo { border: 1px solid #bbb; padding: 0 4px; border-radius: 2px; }
@@ -184,6 +185,27 @@ function ctpFolhaHtml(i, k) {
     <div class="ct-conteudo"><p class="muted">Capturando a página da impressora…</p></div>
     <footer class="ct-rodape"></footer></div></section>`;
 }
+// cabe a página da impressora na folha (uma página A4; nada passa para a seguinte): reduz pela largura e pela altura;
+// página comprida e estreita vai em 2 ou 3 colunas, se assim ficar maior. Devolve a redução usada (1 = tamanho real).
+function ctpAjustar(host, raiz) {
+  const mw = host.clientWidth, mh = host.clientHeight;
+  if (!(mw > 0 && mh > 0)) return 1;
+  Object.assign(raiz.style, { zoom: '', columnCount: '', width: '' });
+  const w = Math.max(1, raiz.scrollWidth), h = Math.max(1, raiz.scrollHeight), GAP = 24;
+  let melhor = { z: Math.min(1, mw / w, mh / h), n: 1, larg: w };
+  if (melhor.z < 1 && mh / h < mw / w) {
+    for (const n of [2, 3]) {
+      const larg = w * n + GAP * (n - 1);
+      Object.assign(raiz.style, { width: larg + 'px', columnCount: String(n), columnGap: GAP + 'px' });
+      const z = Math.min(1, mw / larg, mh / Math.max(1, raiz.scrollHeight));
+      if (z > melhor.z * 1.05) melhor = { z, n, larg };
+    }
+  }
+  // largura travada antes de reduzir (senão o texto se espalha na largura que sobra e a página muda de altura)
+  Object.assign(raiz.style, { width: melhor.larg + 'px', columnCount: melhor.n > 1 ? String(melhor.n) : '', columnGap: melhor.n > 1 ? GAP + 'px' : '' });
+  if (melhor.z < 1) raiz.style.zoom = String(Math.max(0.2, melhor.z));
+  return melhor.z;
+}
 function ctpPreencher(folha, i, cap) {
   const cont = folha.querySelector('.ct-conteudo'), rod = folha.querySelector('.ct-rodape');
   cont.innerHTML = cap.aviso ? `<p class="ct-aviso">${IC('alerta')}${esc(cap.aviso)}</p>` : '';
@@ -195,7 +217,8 @@ function ctpPreencher(folha, i, cap) {
     sh.append(st, raiz); cont.appendChild(host);
     // página mais larga que a folha: reduz para caber (como "ajustar à página")
     Promise.all([...raiz.querySelectorAll('img')].map(im => im.decode().catch(() => {}))).then(() => requestAnimationFrame(() => {
-      const w = raiz.scrollWidth, max = host.clientWidth; if (w > max && max > 0) raiz.style.zoom = String(Math.max(0.35, max / w));
+      const z = ctpAjustar(host, raiz);
+      if (z < 0.2) folha.querySelector('.ct-rodape').insertAdjacentText('beforeend', ' A página da impressora é muito longa: o fim dela ficou de fora da folha.');
     }));
   }
   rod.innerHTML = `${cap.url ? `Capturada de <span class="mono">${esc(cap.url)}</span>` : 'Página da impressora não capturada'} em ${esc(new Date().toLocaleString('pt-BR'))}.
