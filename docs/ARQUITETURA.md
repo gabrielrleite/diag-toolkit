@@ -60,6 +60,7 @@ impressoras ◀── ping / SNMP ──────    diag-ocr (opcional, TrOC
 | `usuarios.js` | Contas, senhas (scrypt), sessões e o catálogo de módulos/permissões (`MODULOS`, `regraDaRota`). |
 | `consulta-pc.js` | Leitura dos dados enviados pelo PC (ou de uma coleta) e a sugestão para a ficha. |
 | `snmp.js` | Cliente SNMP v1/v2c mínimo e a leitura da Printer MIB. |
+| `impressora-web.js` | Busca a página (e os arquivos) do site de uma impressora para a captura da página de contadores: só GET, só o IP pedido, limite de tamanho e tempo. |
 | `arquivo.js` | Arquivo dos dados que passam do prazo (`.jsonl.gz` por mês) e CSV. |
 | `zipler.js`, `interface-ps1.js` | Leitura de .zip e edição dos textos/cores dos scripts com janela (downloads). |
 
@@ -118,7 +119,7 @@ JavaScript puro, um arquivo por tela, carregados por `index.html` na ordem certa
 | `laudos.js`, `laudo-documento.js`, `laudo-modelos.js`, `assinatura.js` | Laudos: lista e editor, documento impresso, modelos, assinatura. |
 | `equipamentos.js`, `equip-ficha.js` | Lista de equipamentos; ficha, atendimentos e consulta do PC. |
 | `etiquetas.js` | Etiquetas QR e numeradas (impressão). |
-| `monitor.js`, `receb-intensivo.js`, `receb-relatorio.js`, `receb-contadores.js` | Impressoras: status, suprimentos, intensivo, trocas, contadores. |
+| `monitor.js`, `receb-intensivo.js`, `receb-relatorio.js`, `receb-contadores.js`, `receb-ct-pagina.js` | Impressoras: status, suprimentos, intensivo, trocas, contadores e a captura da página de contadores da impressora (limpa com DOMParser e isolada em shadow DOM). |
 | `recebimentos.js`, `receb-importar.js`, `receb-leitura.js`, `receb-ocr.js` | Folhas de recebimento: lista e editor, importação, leitura com OCR (grade, células, motor). |
 | `receb-locais.js`, `receb-selbs.js`, `receb-treino.js`, `receb-manual.js`, `receb-mapa.js`, `receb-estoque.js`, `receb-textos.js` | Locais, SELBs, treinamento do OCR, entrega manual, mapa, estoque, textos. |
 | `config.js`, `downloads.js`, `auditoria.js`, `xaml-previa.js` | Configurações, downloads personalizados, auditoria, prévia das janelas dos scripts. |

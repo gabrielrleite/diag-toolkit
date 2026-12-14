@@ -311,6 +311,7 @@ async function suprimentosRoute(req, res, url, acao) {
   if (!canRead(req, url)) { req.resume(); return json(res, 401, { erro: 'Token de leitura necessário.' }); }
   if (acao === 'intensivo') return intensivoRoute(req, res);
   if (acao === 'contadores') return contadoresRoute(req, res, url);
+  if (acao === 'contadores/pagina') return paginaImpressoraRoute(req, res, url);
   if (acao === 'testar') {
     // teste avulso (botão "Testar leitura" no cadastro): não grava nada
     if (req.method !== 'POST') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
@@ -427,6 +428,31 @@ const PAGINAS_PADRAO = {
 };
 async function lerPaginasCont() { try { return { ...PAGINAS_PADRAO, ...JSON.parse(await fsp.readFile(PAG_FILE, 'utf8')) }; } catch { return { ...PAGINAS_PADRAO }; } }
 const dataDia = v => { v = String(v || ''); return /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v)) ? v : ''; };
+// ---- captura da página de contadores: o servidor busca a página no site da impressora (só IPs do cadastro de SELBs:
+// PCs nunca) e devolve o conteúdo em base64; a interface limpa (sem scripts), embute CSS e imagens e imprime dentro
+// da moldura da Central. GET /api/suprimentos/contadores/pagina?selb=X[&u=/caminho] (u: quadros, CSS e imagens da página)
+const impWeb = require('../impressora-web');
+async function paginaImpressoraRoute(req, res, url) {
+  req.resume();
+  if (req.method !== 'GET') return json(res, 405, { erro: 'Método não permitido.' });
+  const selb = txt(url.searchParams.get('selb'), 40).trim(), k = chaveSelbRec(selb);
+  const c = k && (await lerSelbsCad()).selbs.find(x => chaveSelbRec(x.selb) === k);
+  if (!c || !ipOk(c.ip)) return json(res, 404, { erro: 'Impressora sem IP no cadastro de SELBs.' });
+  let caminho = url.searchParams.get('u');
+  const principal = caminho == null;
+  if (principal) {
+    const pags = await lerPaginasCont(), marca = c.marca || ((supr.selbs[k] || {}).equipamento || {}).marca || '';
+    const chave = Object.keys(pags).find(m => m.toLowerCase() === marca.toLowerCase());
+    caminho = (chave && pags[chave]) || '/';
+  }
+  try {
+    const r = await impWeb.buscar(c.ip, txt(caminho, 600));
+    if (principal) await audit({ acao: 'contador_pagina_capturada', selb: c.selb, ip: c.ip, caminho, status: r.status, ipCliente: ipOf(req) });
+    return json(res, 200, { selb: c.selb, ip: c.ip, caminho, final: r.final, https: r.https, status: r.status, tipo: r.tipo, dados: r.corpo.toString('base64') });
+  } catch (e) {
+    return json(res, e.codigo || 502, { erro: e.codigo === 400 ? e.message : `Não foi possível abrir a página da impressora (${e.message}).` });
+  }
+}
 async function contadoresRoute(req, res, url) {
   if (req.method === 'PUT') {
     // { marca, caminho }: caminho vazio = sem página de contadores (abre a página inicial); { padrao: true } = volta ao padrão

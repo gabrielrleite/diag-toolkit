@@ -239,7 +239,7 @@ function regraDaRota(p, metodo) {
   if (/^\/api\/laudos(\/|$)/.test(p)) return ver ? r(['laudos.laudos', 'laudos.equip']) : r('laudos.laudos');
   if (/^\/api\/estoque(\/|$)/.test(p)) return ver ? r('estoque') : r(/\/mov$/.test(p) ? 'estoque.mov' : 'estoque.itens');
   if (/^\/api\/suprimentos\/intensivo$/.test(p)) return r('impressoras.intensivo');
-  if (/^\/api\/suprimentos\/contadores$/.test(p)) return r('impressoras.contadores');
+  if (/^\/api\/suprimentos\/contadores(\/pagina)?$/.test(p)) return r('impressoras.contadores');
   if (/^\/api\/monitor\/(pausa|alerta-teste)$/.test(p)) return r('impressoras.status');
   if (/^\/api\/monitor\/verificar$/.test(p)) return r('impressoras.status', 1); // só dispara uma verificação
   if (/^\/api\/suprimentos\/ler$/.test(p)) return r(['impressoras.suprimentos', 'impressoras.intensivo'], 1);
