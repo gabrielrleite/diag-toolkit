@@ -34,6 +34,10 @@ fs.mkdirSync(MON_DIR, { recursive: true });
 const QUEDAS_FILE = path.join(MON_DIR, 'quedas.json');
 const IP_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 const ipOk = ip => IP_RE.test(ip || '') && ip.split('.').every(n => +n <= 255);
+// estado de cada impressora: pelo IP na rede da Central; impressora de unidade (coletor) por "unidade|IP" (o mesmo IP
+// pode existir em outra rede)
+const chaveEst = c => c.coletor ? c.coletor + '|' + c.ip : c.ip;
+const mColetores = () => require('./coletores'); // carregado depois deste (evita ciclo)
 // estados[ip] = { online, desde, verificadoEm, ms, via }; pausa = { geral: {ate, em} | null, selbs: { SELB: {ate, em, motivo} } }
 let monitor = { rodada: null, ping: null, estados: {}, pausa: { geral: null, selbs: {} } };
 let monitorRodando = null, resumoCache = null;
@@ -163,7 +167,8 @@ async function rodadaMonitor({ forcar = false } = {}) {
     if (monitor.pausa.geral && !forcar) return; // monitoramento pausado
     // Só impressoras (cadastro de SELBs). IP de PC/equipamento (fichas) NUNCA é pingado nem consultado:
     // é só informação da ficha — muitos são DHCP e PC desligado não é queda.
-    const cads = (await lerSelbsCad()).selbs.filter(c => ipOk(c.ip));
+    // impressoras de unidade (coletor) ficam de fora: quem verifica é o coletor de lá (a Central nunca chama esses IPs)
+    const cads = (await lerSelbsCad()).selbs.filter(c => ipOk(c.ip) && !c.coletor);
     // IP é verificado se ao menos um SELB dele não estiver pausado
     const porIp = new Map();
     for (const c of cads) (porIp.get(c.ip) || porIp.set(c.ip, []).get(c.ip)).push(c.selb);
@@ -195,7 +200,9 @@ async function rodadaMonitor({ forcar = false } = {}) {
     await Promise.all(Array.from({ length: Math.min(16, ips.length) }, trabalhar)); // até 16 ao mesmo tempo
     if (linhas.length) await fsp.appendFile(arqPing(diaDe(new Date().toISOString())), linhas.join('\n') + '\n');
     await registrarQuedas(mudancas);
-    for (const ip of Object.keys(monitor.estados)) if (!porIp.has(ip)) delete monitor.estados[ip]; // IP saiu do cadastro
+    for (const ip of Object.keys(monitor.estados)) if (!ip.includes('|') && !porIp.has(ip)) delete monitor.estados[ip]; // IP saiu do cadastro (os de unidade: abaixo)
+    const deUnidade = new Set((await lerSelbsCad()).selbs.filter(c => c.coletor && ipOk(c.ip)).map(chaveEst));
+    for (const k of Object.keys(monitor.estados)) if (k.includes('|') && !deUnidade.has(k)) delete monitor.estados[k];
     monitor.rodada = new Date().toISOString();
     resumoCache = null;
     await salvarMonitor();
@@ -203,6 +210,25 @@ async function rodadaMonitor({ forcar = false } = {}) {
   return monitorRodando;
 }
 
+// estado que o coletor da unidade mediu (ping/portas lá): mesmo registro de quedas, histórico e alertas da rodada local
+async function estadoDoColetor(c, r) {
+  if (limparPausasVencidas()) await salvarMonitor();
+  if (monitor.pausa.geral || selbPausado(c.selb)) return; // pausada: não registra (como na rodada local)
+  const k = chaveEst(c), quando = r.quando || new Date().toISOString(), ant = monitor.estados[k];
+  if (ant && ant.verificadoEm && Date.parse(ant.verificadoEm) > Date.parse(quando)) return; // chegou fora de ordem (caixa postal)
+  const mudou = !ant || ant.online !== r.online;
+  monitor.estados[k] = { online: r.online, desde: mudou ? quando : ant.desde, verificadoEm: quando, ms: r.ms ?? null, via: r.via || 'coletor', coletor: c.coletor };
+  await fsp.appendFile(arqPing(diaDe(quando)), JSON.stringify({ t: quando, ip: k, s: c.selb, on: r.online ? 1 : 0, ms: r.ms ?? null, v: 'coletor ' + (r.via || '') }) + '\n');
+  if ((ant && mudou) || (!ant && !r.online)) {
+    await registrarQuedas([{ ip: k, selb: c.selb, online: r.online, quando }]);
+    await audit({ acao: r.online ? 'impressora_voltou' : 'impressora_caiu', ip: c.ip, selb: c.selb, unidade: c.coletor });
+    const loc = await localCompleto(((await ultimosLocais()).get(chaveSelbRec(c.selb)) || {}).local);
+    await registrarAlerta({ tipo: r.online ? 'retorno' : 'queda', selb: c.selb, ip: c.ip,
+      texto: r.online ? `✅ Impressora voltou: ${descImp(c, loc)} (${c.ip}, pelo coletor da unidade)` : `🔴 Impressora fora do ar: ${descImp(c, loc)} (${c.ip}, pelo coletor da unidade)` });
+  }
+  resumoCache = null;
+  await salvarMonitor();
+}
 // ---- histórico
 async function lerPings(dias, filtro) {
   const out = [], hoje = Date.now();
@@ -303,9 +329,11 @@ async function monitorRoute(req, res, url, acao) {
   const ultimoLocal = await ultimosLocais(), principal = principalDe((await lerLocais()).locais);
   const resumo = await resumoMonitor();
   const impressoras = (await lerSelbsCad()).selbs.filter(c => ipOk(c.ip)).map(c => {
-    const e = monitor.estados[c.ip] || null, k = chaveSelbRec(c.selb), p = monitor.pausa.selbs[k] || null, r = resumo[k] || {};
-    return { selb: c.selb, ip: c.ip, tipo: c.tipo, marca: c.marca, modelo: c.modelo, local: (ultimoLocal.get(k) || {}).local || '', localPrincipal: principal((ultimoLocal.get(k) || {}).local),
-      online: e ? e.online : null, desde: e ? e.desde : null, verificadoEm: e ? e.verificadoEm : null, ms: e ? e.ms : null, via: e ? e.via : null,
+    const e = monitor.estados[chaveEst(c)] || null, k = chaveSelbRec(c.selb), p = monitor.pausa.selbs[k] || null, r = resumo[k] || {};
+    // de unidade: coletor sem notícias = estado desconhecido (não é "fora do ar")
+    const un = c.coletor ? mColetores().situacao(c.coletor) : null, semNoticias = !!(un && un.semNoticias);
+    return { selb: c.selb, ip: c.ip, coletor: c.coletor || '', unidade: un ? { nome: un.nome, ultimo: un.ultimo, semNoticias } : null, tipo: c.tipo, marca: c.marca, modelo: c.modelo, local: (ultimoLocal.get(k) || {}).local || '', localPrincipal: principal((ultimoLocal.get(k) || {}).local),
+      online: e && !semNoticias ? e.online : null, desde: e ? e.desde : null, verificadoEm: e ? e.verificadoEm : null, ms: e ? e.ms : null, via: e ? e.via : null,
       pausada: p ? { ate: p.ate, em: p.em, motivo: p.motivo } : null,
       d24: r.d24 ?? null, d7: r.d7 ?? null, faixas: r.faixas || Array(48).fill(null), quedas7: r.quedas7 || 0 };
   });
@@ -318,7 +346,7 @@ setTimeout(() => limparHistoricoMonitor().catch(() => {}), 60000).unref();
 setInterval(() => limparHistoricoMonitor().catch(() => {}), 86400000).unref();
 
 Object.assign(module.exports, {
-  MON_DIR, descImp, ipOk, limparPausasVencidas, localCompleto, monitorRoute, principalDe, registrarAlerta, rodadaMonitor,
+  MON_DIR, chaveEst, descImp, estadoDoColetor, ipOk, limparPausasVencidas, localCompleto, monitorRoute, principalDe, registrarAlerta, rodadaMonitor,
   selbPausado, ultimosLocais,
 });
 // valores que mudam (configuração, estado): lidos na hora por quem usa

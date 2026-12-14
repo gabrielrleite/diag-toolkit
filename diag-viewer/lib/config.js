@@ -44,6 +44,9 @@ const CFG_DEF = [
   { k: 'alertaSuprimento', tipo: 'bool', padrao: true, grupo: 'alertas', rotulo: 'Enviar suprimento baixo / para trocar' },
   { k: 'alertaTroca', tipo: 'bool', padrao: true, grupo: 'alertas', rotulo: 'Enviar troca antecipada' },
   // monitoramento intensivo
+  // coletores das unidades (impressoras de outras redes: rotas/coletores.js)
+  { k: 'coletorMin', env: 'COLETOR_MIN', tipo: 'int', min: 5, max: 240, padrao: 15, grupo: 'impressoras', un: 'min', rotulo: 'Coletores das unidades: ler as impressoras a cada', ajuda: 'O coletor recebe o valor no próximo envio.' },
+  { k: 'coletorNtfy', env: 'COLETOR_NTFY', tipo: 'url', max: 300, padrao: 'https://ntfy.sh', grupo: 'impressoras', rotulo: 'Caixa postal dos coletores (ntfy)', ajuda: 'Onde os coletores sem caminho até a Central deixam os envios cifrados. Mudar exige baixar e instalar o pacote de novo nas unidades.' },
   { k: 'intMinutos', tipo: 'lista', min: 1, max: 1440, padrao: [5, 10, 15, 30, 60], grupo: 'intensivo', un: 'min', rotulo: 'Intervalos oferecidos', ajuda: 'Separados por vírgula (ex.: 5, 10, 15, 30, 60).' },
   { k: 'intMaxDias', tipo: 'int', min: 1, max: 365, padrao: 31, grupo: 'intensivo', un: 'dias', rotulo: 'Prazo máximo' },
   // mapa e endereços

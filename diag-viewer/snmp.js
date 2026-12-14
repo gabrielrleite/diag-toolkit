@@ -225,15 +225,12 @@ function nivelBrother(buf) {
   return out;
 }
 const estadoPct = pct => pct <= LIMITE_VAZIO ? 'vazio' : pct <= LIMITE_BAIXO ? 'baixo' : 'ok';
-async function completarBrother(ip, comunidade, opc, versao, r) {
-  if (!/brother/i.test(r.modelo + ' ' + r.sysDescr)) return;
-  const faltam = ['preto', 'azul', 'magenta', 'amarelo'].filter(c => !r.itens.some(i => i.item === c && i.pct != null));
-  if (!faltam.length) return;
-  let niveis = {};
-  try {
-    const { valores } = await percorrer(ip, comunidade, [BROTHER_MANUT], { ...opc, versao: versao === 'v1' ? 'v1' : 'auto' });
-    niveis = nivelBrother([...valores.values()][0]);
-  } catch { return; } // sem a MIB da Brother: fica o que o padrão informou
+// Brother: completa tinta/toner sem % com os níveis da MIB da Brother (valor do OID BROTHER_MANUT)
+const faltamBrother = r => /brother/i.test(r.modelo + ' ' + r.sysDescr) ? ['preto', 'azul', 'magenta', 'amarelo'].filter(c => !r.itens.some(i => i.item === c && i.pct != null)) : [];
+function aplicarBrother(r, buf) {
+  const faltam = faltamBrother(r);
+  if (!faltam.length || !buf) return;
+  const niveis = nivelBrother(buf);
   const tinta = r.itens.some(i => [5, 6].includes(i.tipo) || /\bink\b|tinta/i.test(i.desc));
   const NOME = { preto: 'preto', azul: 'ciano', magenta: 'magenta', amarelo: 'amarelo' };
   for (const cor of faltam) {
@@ -245,9 +242,19 @@ async function completarBrother(ip, comunidade, opc, versao, r) {
       item: cor, codigo: '', classe: 3, tipo: tinta ? 5 : 3, tipoTxt: tinta ? 'tinta' : 'toner', max: 100, nivel: pct, pct, receptaculo: false, estado: estadoPct(pct), fonte: 'brother' });
   }
 }
-async function lerSuprimentos(ip, comunidade = 'public', opc = {}) {
-  const t0 = Date.now();
-  const { versao, valores } = await percorrer(ip, comunidade, Object.values(MIB), opc);
+const valorBrother = valores => { for (const [o, v] of valores) if (o === BROTHER_MANUT || o.startsWith(BROTHER_MANUT + '.')) return v; return null; };
+async function completarBrother(ip, comunidade, opc, versao, r) {
+  if (!faltamBrother(r).length) return;
+  try {
+    const { valores } = await percorrer(ip, comunidade, [BROTHER_MANUT], { ...opc, versao: versao === 'v1' ? 'v1' : 'auto' });
+    aplicarBrother(r, valorBrother(valores));
+  } catch { /* sem a MIB da Brother: fica o que o padrão informou */ }
+}
+// raízes lidas numa leitura de suprimentos (o coletor da unidade percorre as mesmas, mais a da Brother)
+const RAIZES = () => [...Object.values(MIB), BROTHER_MANUT];
+// valores lidos (OID -> valor) -> leitura: itens, modelo, série, contador. Usado na leitura direta e no que o
+// coletor da unidade envia (ele só percorre a MIB; a interpretação fica toda aqui).
+function interpretar(versao, valores) {
   const col = (raiz) => { const m = new Map(); for (const [o, v] of valores) if (o.startsWith(raiz + '.')) m.set(o.slice(raiz.length + 1), v); return m; };
   const desc = col(MIB.desc), classe = col(MIB.classe), tipo = col(MIB.tipo), max = col(MIB.max), nivel = col(MIB.nivel), corIdx = col(MIB.corIdx), corante = col(MIB.corante);
   if (!desc.size && !nivel.size) {
@@ -272,17 +279,24 @@ async function lerSuprimentos(ip, comunidade = 'public', opc = {}) {
     return { idx: k, desc: ds, cor, item, codigo: codigoDe(ds), classe: cl, tipo: tp, tipoTxt: TIPO_TXT[tp] || '', max: mx, nivel: nv, pct, receptaculo, estado };
   });
   const r = {
-    ok: true, versao, ms: Date.now() - t0, lidoEm: new Date().toISOString(),
+    ok: true, versao, lidoEm: new Date().toISOString(),
     modelo: texto([...col(MIB.modelo).values()][0]) || texto([...col(MIB.sysDescr).values()][0]).slice(0, 120),
     serie: texto([...col(MIB.serie).values()][0]), itens,
   };
   r.sysDescr = texto([...col(MIB.sysDescr).values()][0]);
   const cont = contadorDe(col(MIB.contTotal), col(MIB.contUnid));
   if (cont) r.contador = cont;
-  await completarBrother(ip, comunidade, opc, versao, r);
-  r.ms = Date.now() - t0;
+  aplicarBrother(r, valorBrother(valores));
   r.equipamento = equipamentoDe(r);
   return r;
+}
+async function lerSuprimentos(ip, comunidade = 'public', opc = {}) {
+  const t0 = Date.now();
+  const { versao, valores } = await percorrer(ip, comunidade, Object.values(MIB), opc);
+  const r = interpretar(versao, valores);
+  await completarBrother(ip, comunidade, opc, versao, r);
+  r.equipamento = equipamentoDe(r);
+  return { ok: r.ok, versao: r.versao, ms: Date.now() - t0, ...r };
 }
 
 // ------------------------------------------------------------------ equipamento a partir da leitura
@@ -314,4 +328,4 @@ function equipamentoDe(r) {
   return out;
 }
 
-module.exports = { percorrer, sondar, lerSuprimentos, contadorDe, equipamentoDe, classificar, codigoDe, nivelBrother, definirLimites, estadoPct, get LIMITE_BAIXO() { return LIMITE_BAIXO; }, get LIMITE_VAZIO() { return LIMITE_VAZIO; }, _ber: { mensagem, decodificar, oid, int, tlv, seq } };
+module.exports = { percorrer, sondar, lerSuprimentos, interpretar, RAIZES, contadorDe, equipamentoDe, classificar, codigoDe, nivelBrother, definirLimites, estadoPct, get LIMITE_BAIXO() { return LIMITE_BAIXO; }, get LIMITE_VAZIO() { return LIMITE_VAZIO; }, _ber: { mensagem, decodificar, oid, int, tlv, seq } };

@@ -34,6 +34,7 @@ const { buscaLugarRoute, cepRoute, locaisRoute, posicaoLocalRoute, textosRoute }
 const { selbsRoute } = require('./rotas/selbs');
 const { monitorRoute } = require('./rotas/monitor');
 const { suprimentosRoute } = require('./rotas/suprimentos');
+const { coletoresRoute, envioDiretoRoute } = require('./rotas/coletores');
 const { estoqueRoute } = require('./rotas/estoque');
 const { etiquetasNumRoute, linkSecretoEtq } = require('./rotas/etiquetas');
 const { equipamentosRoute } = require('./rotas/equipamentos');
@@ -66,6 +67,9 @@ const server = http.createServer(async (req, res) => {
     }
   }
   try {
+    // coletor da unidade: envio cifrado (vale a assinatura do envelope, não o login)
+    const cl = p.match(/^\/coletor\/([0-9a-f]{10})$/);
+    if (cl) return await envioDiretoRoute(req, res, cl[1]);
     const pcq = p.match(/^\/pc\/([A-Z2-9]{10})(\.zip)?$/);
     if (pcq) return await pcConsultaRoute(req, res, pcq[1], !!pcq[2]);
     if (p === '/app/manifesto.json' && req.method === 'GET') return json(res, 200, await manifestoApp());
@@ -148,6 +152,8 @@ const server = http.createServer(async (req, res) => {
     if (su) return await suprimentosRoute(req, res, url, su[1]);
     const mo = p.match(/^\/api\/monitor(?:\/(verificar|pausa|historico|quedas|alertas|alerta-teste))?$/);
     if (mo) return await monitorRoute(req, res, url, mo[1]);
+    const co = p.match(/^\/api\/coletores(?:\/([^/]+)(?:\/(pacote\.zip|chave))?)?$/);
+    if (co) return await coletoresRoute(req, res, url, co[1], co[2]);
     const sc = p.match(/^\/api\/receb-selbs(?:\/([^/]+))?$/);
     if (sc) return await selbsRoute(req, res, url, sc[1]);
     if (p === '/api/receb-textos') return await textosRoute(req, res, url);
