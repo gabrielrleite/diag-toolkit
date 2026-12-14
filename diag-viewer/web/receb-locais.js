@@ -413,8 +413,9 @@ function ligarRecolhiveis(raiz) {
 
 // IP: o campo já vem com o começo da rede; repetidos são bloqueados
 const IP_PREFIXO = '192.168.';
-const donoDoIp = (ip, exceto = '') => ip ? [...RB.selbsCad.values()].find(x => x.ip === ip && kSelb(x.selb) !== kSelb(exceto || '')) || null : null;
-const ipsRepetidos = () => { const n = new Map(); for (const x of RB.selbsCad.values()) if (x.ip) n.set(x.ip, (n.get(x.ip) || 0) + 1); return new Set([...n].filter(([, q]) => q > 1).map(([ip]) => ip)); };
+// IP repetido só conta na mesma rede: a da Central, ou a mesma unidade (coletor)
+const donoDoIp = (ip, exceto = '', coletor = '') => ip ? [...RB.selbsCad.values()].find(x => x.ip === ip && (x.coletor || '') === (coletor || '') && kSelb(x.selb) !== kSelb(exceto || '')) || null : null;
+const ipsRepetidos = () => { const n = new Map(); for (const x of RB.selbsCad.values()) if (x.ip) n.set(chaveImp(x), (n.get(chaveImp(x)) || 0) + 1); return new Set([...n].filter(([, q]) => q > 1).map(([ip]) => ip)); };
 
 // filtros "Mostrar" da aba Locais: [valor, rótulo, teste]
 const FILTROS_USADOS = [

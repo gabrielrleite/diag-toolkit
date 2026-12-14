@@ -17,7 +17,8 @@ const MODULOS = [
     ['suprimentos', 'Suprimentos', 'níveis de tinta/toner/caixa, leitura e cadastro dos cartuchos'],
     ['trocas', 'Trocas e relatórios', 'trocas registradas e relatório de trocas antecipadas'],
     ['intensivo', 'Monitoramento intensivo', 'leitura mais frequente até um prazo'],
-    ['contadores', 'Contadores', 'páginas impressas por período, relatório e página da impressora']]],
+    ['contadores', 'Contadores', 'páginas impressas por período, relatório e página da impressora'],
+    ['unidades', 'Unidades (coletores)', 'impressoras de outras redes: unidades, pacote do coletor e chave']]],
   ['estoque', 'Estoque', 'Reserva de tinta, toner e caixa', [
     ['itens', 'Itens e mínimo', 'cadastrar itens, códigos e quantidade mínima'],
     ['mov', 'Entradas e saídas', 'registrar movimentações']]],
@@ -238,6 +239,8 @@ function regraDaRota(p, metodo) {
   if (/^\/api\/modelos(\/|$)/.test(p)) return ver ? r(['laudos.modelos', 'laudos.laudos']) : r('laudos.modelos');
   if (/^\/api\/laudos(\/|$)/.test(p)) return ver ? r(['laudos.laudos', 'laudos.equip']) : r('laudos.laudos');
   if (/^\/api\/estoque(\/|$)/.test(p)) return ver ? r('estoque') : r(/\/mov$/.test(p) ? 'estoque.mov' : 'estoque.itens');
+  if (/^\/api\/coletores\/[^/]+\/pacote\.zip$/.test(p)) return r('impressoras.unidades', 2); // o pacote leva a chave da unidade
+  if (/^\/api\/coletores(\/|$)/.test(p)) return ver ? r(['impressoras', 'cadastros']) : r('impressoras.unidades');
   if (/^\/api\/suprimentos\/intensivo$/.test(p)) return r('impressoras.intensivo');
   if (/^\/api\/suprimentos\/contadores(\/pagina)?$/.test(p)) return r('impressoras.contadores');
   if (/^\/api\/monitor\/(pausa|alerta-teste)$/.test(p)) return r('impressoras.status');

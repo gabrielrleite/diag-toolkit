@@ -59,16 +59,23 @@ const lendoSelb = new Map();
 function lerEProcessar(c) {
   const k = chaveSelbRec(c.selb);
   if (lendoSelb.has(k)) return lendoSelb.get(k);
-  const p = (async () => {
-    const r = await lerUma(c);
-    const ant = supr.selbs[k];
-    supr.selbs[k] = { selb: c.selb, ...r };
-    if (r.ok) await alertasSuprimento(c, ant, r).catch(e => console.error('alertas:', e.message));
-    if (r.ok) await registrarTrocas(c, ant, r).catch(e => console.error('trocas:', e.message));
-    return { r, linha: r.ok ? JSON.stringify({ t: r.lidoEm, s: c.selb, i: r.itens.map(i => [i.item, i.pct, i.estado, i.desc]), ...(r.contador ? { c: r.contador.total } : {}) }) : null };
-  })().finally(() => lendoSelb.delete(k));
+  const p = (async () => processarLeitura(c, await lerUma(c)))().finally(() => lendoSelb.delete(k));
   lendoSelb.set(k, p);
   return p;
+}
+// leitura pronta (feita aqui ou enviada pelo coletor da unidade) -> último resultado, alertas e trocas; devolve a linha do histórico
+async function processarLeitura(c, r) {
+  const k = chaveSelbRec(c.selb), ant = supr.selbs[k];
+  if (ant && ant.lidoEm && r.lidoEm && Date.parse(ant.lidoEm) > Date.parse(r.lidoEm)) return { r, linha: null }; // chegou fora de ordem (caixa postal)
+  supr.selbs[k] = { selb: c.selb, ...r };
+  if (r.ok) await alertasSuprimento(c, ant, r).catch(e => console.error('alertas:', e.message));
+  if (r.ok) await registrarTrocas(c, ant, r).catch(e => console.error('trocas:', e.message));
+  return { r, linha: r.ok ? JSON.stringify({ t: r.lidoEm, s: c.selb, i: r.itens.map(i => [i.item, i.pct, i.estado, i.desc]), ...(r.contador ? { c: r.contador.total } : {}) }) : null };
+}
+// leituras que o coletor da unidade enviou: histórico e último resultado gravados
+async function gravarLeiturasColetor(linhas) {
+  await gravarHistSup(linhas);
+  await writeJsonAtomic(SUPR_FILE, supr);
 }
 const gravarHistSup = linhas => linhas.length ? fsp.appendFile(path.join(MON_DIR, `suprimentos-${new Date().toISOString().slice(0, 7)}.jsonl`), linhas.join('\n') + '\n') : null;
 async function rodadaSuprimentos({ selb = '', forcar = false } = {}) {
@@ -77,7 +84,8 @@ async function rodadaSuprimentos({ selb = '', forcar = false } = {}) {
   suprRodando = (async () => {
     limparPausasVencidas();
     if (mMonitor.monitor.pausa.geral && !forcar) return { pausado: true };
-    let cads = (await lerSelbsCad()).selbs.filter(c => ipOk(c.ip));
+    // impressoras de unidade: quem lê é o coletor de lá (a Central nunca chama esses IPs)
+    let cads = (await lerSelbsCad()).selbs.filter(c => ipOk(c.ip) && !c.coletor);
     if (selb) cads = cads.filter(c => chaveSelbRec(c.selb) === chaveSelbRec(selb));
     // automática: pula pausadas e fora do ar; manual ("Ler suprimentos"): tenta todas as não pausadas
     else cads = cads.filter(c => !selbPausado(c.selb) && (forcar || !(mMonitor.monitor.estados[c.ip] && mMonitor.monitor.estados[c.ip].online === false)));
@@ -93,7 +101,7 @@ async function rodadaSuprimentos({ selb = '', forcar = false } = {}) {
     await Promise.resolve(gravarHistSup(linhas)).catch(e => { erro = 'gravar o histórico: ' + e.message; });
     if (!selb) supr.rodada = new Date().toISOString();
     // SELB que saiu do cadastro (ou ficou sem IP) sai da lista
-    const validos = new Set((await lerSelbsCad()).selbs.filter(c => ipOk(c.ip)).map(c => chaveSelbRec(c.selb)));
+    const validos = new Set((await lerSelbsCad()).selbs.filter(c => ipOk(c.ip)).map(c => chaveSelbRec(c.selb))); // inclui os de unidade
     for (const k of Object.keys(supr.selbs)) if (!validos.has(k)) delete supr.selbs[k];
     await writeJsonAtomic(SUPR_FILE, supr).catch(e => { console.error('suprimentos:', e.message); erro = erro || 'gravar as leituras: ' + e.message; });
     return { tentadas: cads.length, lidas: linhas.length, erro };
@@ -131,6 +139,7 @@ async function rodadaIntensiva() {
         while (fila.length) {
           const a = fila.shift(), c = cads.get(chaveSelbRec(a.selb));
           if (!c || !ipOk(c.ip)) { encerrarIntensivo(a, 'sem IP no cadastro'); continue; }
+          if (c.coletor) { encerrarIntensivo(a, 'impressora de unidade (lida pelo coletor de lá)'); continue; }
           a.ultima = new Date().toISOString();
           if (mMonitor.monitor.pausa.geral || selbPausado(c.selb)) { a.pulos = (a.pulos || 0) + 1; continue; } // pausada: não lê
           const { r, linha } = await lerEProcessar(c);
@@ -172,6 +181,7 @@ async function intensivoRoute(req, res) {
   for (const s of selbs) {
     const c = cads.get(chaveSelbRec(s));
     if (!c || !ipOk(c.ip)) { erros.push(`${s}: sem IP no cadastro`); continue; }
+    if (c.coletor) { erros.push(`${s}: impressora de unidade — lida pelo coletor de lá, a cada ${CFG.coletorMin} min`); continue; }
     const ja = intensivo.ativos.find(a => chaveSelbRec(a.selb) === chaveSelbRec(c.selb));
     const novo = { selb: c.selb, min, ate: new Date(ate).toISOString(), inicio: ja ? ja.inicio : new Date().toISOString(), ultima: ja ? ja.ultima : null,
       leituras: ja ? ja.leituras || 0 : 0, falhas: ja ? ja.falhas || 0 : 0, niveis: ja ? ja.niveis : null, ultimoErro: ja ? ja.ultimoErro || '' : '' };
@@ -438,6 +448,7 @@ async function paginaImpressoraRoute(req, res, url) {
   const selb = txt(url.searchParams.get('selb'), 40).trim(), k = chaveSelbRec(selb);
   const c = k && (await lerSelbsCad()).selbs.find(x => chaveSelbRec(x.selb) === k);
   if (!c || !ipOk(c.ip)) return json(res, 404, { erro: 'Impressora sem IP no cadastro de SELBs.' });
+  if (c.coletor) return json(res, 422, { erro: 'Impressora de unidade (fora da rede da Central): a Central não acessa a página dela. Abra a página pela rede da unidade.' });
   let caminho = url.searchParams.get('u');
   const principal = caminho == null;
   if (principal) {
@@ -499,7 +510,7 @@ async function contadoresRoute(req, res, url) {
     const local = c.local || ((locs.get(k) || {}).local || '');
     const eq = r.equipamento || {};
     const o = {
-      selb: c.selb, ip: c.ip, marca: c.marca || eq.marca || '', modelo: c.modelo || eq.modelo || r.modelo || '', serie: c.serie || r.serie || '',
+      selb: c.selb, ip: c.ip, coletor: c.coletor || '', marca: c.marca || eq.marca || '', modelo: c.modelo || eq.modelo || r.modelo || '', serie: c.serie || r.serie || '',
       local, localPrincipal: principal(local), unidade: (r.contador && r.contador.unidade) || '',
       inicio, fim: final, parcial: !!(inicio && !e.antes),
       ultimaLeitura: r.lidoEm ? { t: r.lidoEm, ok: !!r.ok, erro: r.ok ? '' : r.erro || '', semContador: !!(r.ok && !r.contador) } : null,
@@ -576,5 +587,5 @@ setTimeout(() => limparHistoricoSuprimentos().catch(() => {}), 90000).unref();
 setInterval(() => limparHistoricoSuprimentos().catch(() => {}), 86400000).unref();
 
 Object.assign(module.exports, {
-  reagendarSup, suprimentosRoute,
+  gravarLeiturasColetor, processarLeitura, reagendarSup, suprimentosRoute,
 });

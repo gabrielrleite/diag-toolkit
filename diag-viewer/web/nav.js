@@ -11,6 +11,7 @@ const NAV = [
     { k: 'suprimentos', t: () => txtAba('suprimentos', 'Suprimentos'), ic: 'caixa', href: '#receb/suprimentos', sub: 'Níveis de tinta, toner e caixa de manutenção; o que comprar' },
     { k: 'trocas', t: () => 'Trocas e relatórios', ic: 'troca', href: '#receb/trocas', sub: 'Trocas de tinta, toner e caixa; relatório de trocas antecipadas' },
     { k: 'contadores', t: () => 'Contadores', ic: 'doc', href: '#receb/contadores', sub: 'Páginas impressas por período; relatório e página de contadores da impressora' },
+    { k: 'unidades', t: () => 'Unidades (coletores)', ic: 'local', href: '#receb/unidades', sub: 'Impressoras de outras redes: coletor no PC da unidade, pela caixa postal cifrada' },
     { k: 'intensivo', t: () => 'Monitoramento intensivo', ic: 'pulso', href: '#receb/intensivo', sub: 'Impressoras lidas com mais frequência até um prazo' },
     { k: 'estoque', t: () => txtAba('estoque', 'Estoque'), ic: 'pasta', href: '#receb/estoque', sub: 'Reserva de tinta, toner e caixa: entradas, saídas e mínimo' },
   ] },
@@ -38,7 +39,7 @@ const NAV = [
 const NAV_ITENS = NAV.flatMap(x => x.itens || [x]);
 const valor = v => typeof v === 'function' ? v() : v;
 // permissão ("modulo.subseção") de cada item do menu; sem permissão = todos veem
-const NAV_MOD = { impressoras: 'impressoras.status', suprimentos: 'impressoras.suprimentos', trocas: 'impressoras.trocas', contadores: 'impressoras.contadores', intensivo: 'impressoras.intensivo', estoque: 'estoque',
+const NAV_MOD = { impressoras: 'impressoras.status', suprimentos: 'impressoras.suprimentos', trocas: 'impressoras.trocas', contadores: 'impressoras.contadores', unidades: ['impressoras.unidades', 'impressoras.status'], intensivo: 'impressoras.intensivo', estoque: 'estoque',
   entregas: 'entregas.lista', nova: 'entregas.nova', importar: 'entregas.importar', locais: 'cadastros.locais', selbs: 'cadastros.selbs', coletas: 'coletas.coletas',
   laudos: 'laudos.laudos', equip: 'laudos.equip', etiquetas: ['impressoras', 'cadastros', 'laudos.equip'], auditoria: ['auditoria.auditoria', 'auditoria.arquivo'], downloads: 'coletas.downloads' };
 // Configurações: aparece com qualquer parte liberada (sistema, textos, códigos, downloads, OCR, modelos, usuários)

@@ -117,12 +117,12 @@ function desenharContadores() {
     ${!imps.length ? `<p class="muted">${IC('impressora')} Nenhuma impressora com IP no cadastro${CT.q || CT.cat ? ' com esse filtro' : ''}.</p>` : `
     <div class="tablewrap"><table class="rel-tab ct-tab"><thead><tr><th class="nosort noprint ct-sel"><input type="checkbox" id="ctSelTodas" title="Marcar todas (para capturar as páginas)"></th><th class="nosort">SELB</th><th class="nosort">Impressora / local</th>
       <th class="nosort t">Início</th><th class="nosort t">Fim</th><th class="nosort t">Páginas</th><th class="nosort noprint">Página da impressora</th></tr></thead><tbody>
-      ${imps.map(i => `<tr><td class="noprint ct-sel"><input type="checkbox" data-ct-sel="${esc(i.selb)}"${CT.sel.has(i.selb) ? ' checked' : ''} aria-label="Marcar ${esc(i.selb)}"></td><td><b>${esc(i.selb)}</b><br><small class="muted mono">${esc(i.ip)}</small></td>
+      ${imps.map(i => `<tr><td class="noprint ct-sel">${i.coletor ? '' : `<input type="checkbox" data-ct-sel="${esc(i.selb)}"${CT.sel.has(i.selb) ? ' checked' : ''} aria-label="Marcar ${esc(i.selb)}">`}</td><td><b>${esc(i.selb)}</b><br><small class="muted mono">${esc(i.ip)}</small></td>
         <td>${esc(nome(i))}${i.serie ? ` <small class="muted">· série ${esc(i.serie)}</small>` : ''}${local(i) ? `<br><small class="muted">${esc(local(i))}</small>` : ''}${obs(i) ? '<br>' + obs(i) : ''}</td>
         <td class="t">${pontoHtml(i.inicio)}</td><td class="t">${pontoHtml(i.fim)}</td>
         <td class="t ct-pag">${i.paginas != null ? `<b>${ctNum(i.paginas)}</b>${unid(i)}` : '—'}</td>
         <td class="noprint"><div class="ct-links">
-          <button type="button" class="btn ghost small" data-ct-capturar="${esc(i.selb)}" title="Traz a página de contadores desta impressora e imprime com a moldura da Central">${IC('impressora')}Capturar e imprimir</button>
+          ${i.coletor ? '<small class="muted" title="A Central não acessa impressoras de outra rede: abra a página dela pela rede da unidade">impressora de unidade: página só pela rede de lá</small>' : `<button type="button" class="btn ghost small" data-ct-capturar="${esc(i.selb)}" title="Traz a página de contadores desta impressora e imprime com a moldura da Central">${IC('impressora')}Capturar e imprimir</button>`}
           ${ctCaminho(i) ? `<a class="btn ghost small" href="${esc(ctUrl(i, ctCaminho(i)))}" target="_blank" rel="noopener" data-ct-abrir title="Abre a página de contadores da impressora (${esc(i.marca)}) para imprimir por lá">${IC('doc')}Contadores na impressora</a>` : ''}
           <a class="btn ghost small" href="${esc(ctUrl(i))}" target="_blank" rel="noopener" data-ct-abrir title="Abre a página inicial da impressora (http://${esc(i.ip)})">${IC('impressora')}Página inicial</a></div></td></tr>`).join('')}
     </tbody></table></div>`}
@@ -133,14 +133,15 @@ function desenharContadores() {
   $('#ctImprimir').onclick = () => { setPageFooter('Central diag – contadores de páginas'); window.print(); };
   // captura da página da própria impressora (receb-ct-pagina.js): uma pelo botão da linha, ou as marcadas
   const porSelb = s => imps.find(i => i.selb === s);
-  const marcadas = () => imps.filter(i => CT.sel.has(i.selb));
+  const capturaveis = imps.filter(i => !i.coletor); // as de unidade ficam de fora (outra rede)
+  const marcadas = () => capturaveis.filter(i => CT.sel.has(i.selb));
   const atualizarSel = () => {
     const b = $('#ctCapturar'), n = marcadas().length, t = $('#ctSelTodas');
     if (b) b.innerHTML = IC('doc') + (n ? `Páginas das impressoras (${n})` : 'Páginas das impressoras');
-    if (t) { t.checked = !!imps.length && n === imps.length; t.indeterminate = n > 0 && n < imps.length; }
+    if (t) { t.checked = !!capturaveis.length && n === capturaveis.length; t.indeterminate = n > 0 && n < capturaveis.length; }
   };
   box.querySelectorAll('[data-ct-sel]').forEach(c => c.onchange = () => { if (c.checked) CT.sel.add(c.dataset.ctSel); else CT.sel.delete(c.dataset.ctSel); atualizarSel(); });
-  if ($('#ctSelTodas')) $('#ctSelTodas').onchange = e => { for (const i of imps) if (e.target.checked) CT.sel.add(i.selb); else CT.sel.delete(i.selb); desenharContadores(); };
+  if ($('#ctSelTodas')) $('#ctSelTodas').onchange = e => { for (const i of capturaveis) if (e.target.checked) CT.sel.add(i.selb); else CT.sel.delete(i.selb); desenharContadores(); };
   box.querySelectorAll('[data-ct-capturar]').forEach(b => b.onclick = () => ctpImprimir([porSelb(b.dataset.ctCapturar)].filter(Boolean)));
   $('#ctCapturar').onclick = () => { const l = marcadas(); if (!l.length) return alert('Marque na lista as impressoras (a caixa à esquerda do SELB) ou use "Capturar e imprimir" numa linha.'); ctpImprimir(l); };
   atualizarSel();

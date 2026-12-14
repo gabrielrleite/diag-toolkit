@@ -1,6 +1,6 @@
 name: Scripts do Windows
 
-# Confere, num Windows de verdade, os scripts PowerShell (diagnóstico, remoção e a consulta da config do PC)
+# Confere, num Windows de verdade, os scripts PowerShell (diagnóstico, remoção, consulta da config do PC e o coletor das unidades)
 # e faz a consulta da config do PC de ponta a ponta no Windows PowerShell 5.1 (o mesmo dos PCs).
 on:
   pull_request:
@@ -12,6 +12,11 @@ on:
       - 'diag-viewer/rotas/coleta-site.js'
       - 'diag-scripts/**'
       - 'diag-viewer/web/coleta/**'
+      - 'diag-viewer/web/coletor/**'
+      - 'diag-viewer/rotas/coletores.js'
+      - 'diag-viewer/coletor-cifra.js'
+      - 'diag-viewer/snmp.js'
+      - 'diag-viewer/test/coletor.test.js'
       - '.github/workflows/windows-scripts.yml'
   workflow_dispatch:
 
@@ -31,7 +36,7 @@ jobs:
       - name: Sintaxe dos scripts PowerShell
         shell: powershell
         run: |
-          $arqs = @(Get-ChildItem diag-scripts, diag-viewer\web\coleta -Filter *.ps1 -Recurse)
+          $arqs = @(Get-ChildItem diag-scripts, diag-viewer\web\coleta, diag-viewer\web\coletor -Filter *.ps1 -Recurse)
           $falhou = $false
           foreach ($a in $arqs) {
             $erros = $null
@@ -72,3 +77,10 @@ jobs:
           if ($de2 -ne 404) { Write-Host "::error::o codigo deveria valer uma vez so (status $de2)"; exit 1 }
           if (-not $f2.consulta -or -not $f2.processador) { Write-Host '::error::a consulta (pacote do diagnostico, codigo digitado) nao preencheu a ficha'; exit 1 }
           Write-Host 'Consulta ok.'
+
+      - name: Coletor de impressoras da unidade de ponta a ponta (Windows PowerShell 5.1, impressora SNMP e caixa postal falsas)
+        shell: powershell
+        run: |
+          $env:PWSH = 'powershell'
+          node --test diag-viewer/test/coletor.test.js
+          if ($LASTEXITCODE -ne 0) { exit 1 }

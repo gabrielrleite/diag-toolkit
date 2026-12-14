@@ -1,41 +1,9 @@
 'use strict';
 // node diag-viewer/test/snmp.test.js — cliente SNMP (snmp.js) contra um agente SNMP mínimo, sem rede externa
 const assert = require('assert'), dgram = require('dgram');
-const snmp = require('../snmp.js'), { decodificar, oid, int, tlv, seq } = snmp._ber;
+const snmp = require('../snmp.js');
 
-// agente: responde GetNext (v1/v2c) e GetBulk (v2c) a partir de uma tabela ordenada
-// maxVbs: descarta respostas com mais valores (simula rede que perde UDP fragmentado); tooBig: responde erro 1
-// mudo: nunca responde; pedidos: conta os pedidos recebidos
-function agente(tabela, { comunidade = 'public', soV1 = false, maxVbs = 0, tooBig = 0, mudo = false } = {}) {
-  const ordem = o => o.split('.').map(Number);
-  const cmp = (a, b) => { const x = ordem(a), y = ordem(b); for (let k = 0; k < Math.min(x.length, y.length); k++) if (x[k] !== y[k]) return x[k] - y[k]; return x.length - y.length; };
-  const t = [...tabela].sort((a, b) => cmp(a[0], b[0]));
-  const prox = o => t.find(([x]) => cmp(x, o) > 0);
-  const valor = ([, tipo, v]) => tipo === 's' ? tlv(0x04, Buffer.from(v)) : tipo === 'x' ? tlv(0x04, Buffer.from(v, 'hex')) : int(v);
-  const sock = dgram.createSocket('udp4');
-  sock.on('message', (buf, rinfo) => {
-    // versão e comunidade: 1º e 2º campos da SEQUENCE (o tamanho pode ocupar 1 ou mais bytes)
-    const tam = p => (buf[p + 1] & 0x80 ? { ini: p + 2 + (buf[p + 1] & 0x7f), n: buf.readUIntBE(p + 2, buf[p + 1] & 0x7f) } : { ini: p + 2, n: buf[p + 1] });
-    let versao, com, req;
-    try {
-      const raiz = tam(0), v = tam(raiz.ini), c = tam(v.ini + v.n);
-      versao = buf[v.ini]; com = buf.subarray(c.ini, c.ini + c.n).toString(); req = decodificar(buf);
-    } catch { return; }
-    sock.pedidos = (sock.pedidos || 0) + 1;
-    if (mudo || com !== comunidade || (soV1 && versao !== 0)) return; // comunidade errada / versão não suportada: silêncio
-    const vbs = [];
-    if (req.tipo === 0xa1) for (const vb of req.vbs) { const n = prox(vb.oid); vbs.push(n ? seq(oid(n[0]), valor(n)) : seq(oid(vb.oid), Buffer.from([0x82, 0]))); }
-    if (req.tipo === 0xa5) {
-      const atuais = req.vbs.map(vb => vb.oid), maxRep = Math.min(req.indice, 50);
-      for (let r = 0; r < maxRep; r++) atuais.forEach((o, k) => { const n = o && prox(o); atuais[k] = n ? n[0] : null; vbs.push(n ? seq(oid(n[0]), valor(n)) : seq(oid(o || '1.3'), Buffer.from([0x82, 0]))); });
-    }
-    if (maxVbs && vbs.length > maxVbs) return;
-    const grande = tooBig && vbs.length > tooBig;
-    const resp = seq(int(versao), tlv(0x04, Buffer.from(com)), tlv(0xa2, Buffer.concat([int(req.id), int(grande ? 1 : 0), int(0), seq(...(grande ? [] : vbs))])));
-    sock.send(resp, rinfo.port, rinfo.address);
-  });
-  return new Promise(ok => sock.bind(0, '127.0.0.1', () => ok(sock)));
-}
+const { agente } = require('./snmp-agente');
 
 const B = '1.3.6.1.2.1.43.11.1.1';
 const brother = [

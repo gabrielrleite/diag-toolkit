@@ -1,0 +1,30 @@
+COLETOR DE IMPRESSORAS DA UNIDADE - Central diag
+
+Para impressoras em redes que nao alcancam a Central (outro provedor, unidade remota).
+Um PC da unidade que fica ligado le as impressoras e manda o resultado para a Central.
+
+INSTALAR (uma vez, no PC que fica ligado)
+  1. Extraia este .zip numa pasta.
+  2. Botao direito em instalar-coletor.bat > Executar como administrador.
+  3. A primeira leitura aparece na tela. Pronto: a tarefa agendada roda sozinha.
+
+O QUE ELE FAZ
+  - Le SO as impressoras cadastradas na Central para esta unidade (a lista vem da Central).
+    Nao varre a rede e nunca acessa os PCs.
+  - Por impressora: ping (ou as portas de impressao) e SNMP (tinta/toner, contador de paginas).
+  - Envia cifrado (AES-256 + HMAC, chave da unidade em coletor.cfg): direto para a Central, se
+    este PC alcancar o servidor; senao, pela caixa postal (ntfy). Quem transporta nao consegue ler.
+  - Sem internet, guarda na fila e manda depois.
+  - Nao instala programas e nao altera configuracoes do PC (so a tarefa agendada).
+
+ARQUIVOS (C:\ProgramData\CentralDiag\coletor, so administradores acessam)
+  coletor.cfg           identificacao e chave da unidade (nao compartilhe)
+  coletor-estado.json   lista de impressoras recebida e fila de envio
+  coletor.log           o que aconteceu em cada leitura
+
+PACOTE PERDIDO OU PC TROCADO
+  Na Central (Impressoras > Unidades) gere uma chave nova e baixe o pacote de novo: o pacote antigo
+  deixa de valer.
+
+REMOVER
+  desinstalar-coletor.bat (como administrador).
