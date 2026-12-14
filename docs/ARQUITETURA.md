@@ -55,6 +55,7 @@ impressoras ◀── ping / SNMP ──────    diag-ocr (opcional, TrOC
 | `rotas/qr.js` | Etiqueta QR abrindo o app Android. |
 | `rotas/ocr.js`, `rotas/treino.js` | Repasse ao diag-ocr e modo treinamento. |
 | `rotas/coleta-site.js`, `rotas/downloads.js` | Pacote de coleta e downloads personalizados. |
+| `rotas/coletores.js`, `coletor-cifra.js` | Unidades (impressoras de outras redes): cadastro, pacote do coletor, envio direto `POST /coletor/:id`, leitura da caixa postal (ntfy) e lista cifrada de volta; envelope AES-256-CBC + HMAC. O coletor fica em `web/coletor/` (PowerShell). |
 | `rotas/backup.js` | Backup automático diário (zip gravado arquivo por arquivo), cópia para a pasta extra, lista e download (só administrador). |
 | `rotas/mapa.js`, `rotas/app.js` | Imagens do mapa (OpenStreetMap) e app Android (APK, manifesto). |
 | `usuarios.js` | Contas, senhas (scrypt), sessões e o catálogo de módulos/permissões (`MODULOS`, `regraDaRota`). |
@@ -94,13 +95,14 @@ impressoras ◀── ping / SNMP ──────    diag-ocr (opcional, TrOC
 | `audit.log` | Auditoria do mês corrente (uma linha JSON por ação). |
 | `arquivo/<tipo>/` | Meses antigos (auditoria, pings, alertas...) em `.jsonl.gz`. |
 | `downloads/`, `treino/`, `mapa-ruas/`, `app/` | Downloads personalizados, treino do OCR, imagens do mapa, APK. |
+| `coletores.json` | Unidades: chave e tópico de cada coletor, último envio, envios já recebidos (anti-repetição). |
 | `backups/` | Backups automáticos (`central-AAAA-MM-DD-HHMM.zip`) e `estado.json` (último resultado). Feitos por `rotas/backup.js`. |
 | `assinatura-raizes/` | Opcional: certificados raiz confiáveis (`.crt`/`.cer`/`.pem`, ex.: ICP-Brasil). Com eles, a assinatura digital do laudo só é aceita se a cadeia do certificado chegar a uma dessas raízes. |
 | `mapa-segredo` | Segredo que gera a chave diária das imagens do mapa (criado sozinho). |
 
 ### Tarefas em segundo plano
 
-Agendadas com `ciclo()` (`lib/config.js`), com o intervalo vindo da configuração: ping das impressoras (`rotas/monitor.js`), leitura de suprimentos e monitoramento intensivo (`rotas/suprimentos.js`), geocodificação dos locais (`rotas/locais.js`), rotação da auditoria e arquivamento, atualização do APK (`rotas/app.js`).
+Agendadas com `ciclo()` (`lib/config.js`), com o intervalo vindo da configuração: ping das impressoras (`rotas/monitor.js`), leitura de suprimentos e monitoramento intensivo (`rotas/suprimentos.js`), caixa postal dos coletores das unidades (`rotas/coletores.js`, a cada 2 min), geocodificação dos locais (`rotas/locais.js`), rotação da auditoria e arquivamento, atualização do APK (`rotas/app.js`).
 
 ## Interface (`diag-viewer/web/`)
 
@@ -119,7 +121,7 @@ JavaScript puro, um arquivo por tela, carregados por `index.html` na ordem certa
 | `laudos.js`, `laudo-documento.js`, `laudo-modelos.js`, `assinatura.js` | Laudos: lista e editor, documento impresso, modelos, assinatura. |
 | `equipamentos.js`, `equip-ficha.js` | Lista de equipamentos; ficha, atendimentos e consulta do PC. |
 | `etiquetas.js` | Etiquetas QR e numeradas (impressão). |
-| `monitor.js`, `receb-intensivo.js`, `receb-relatorio.js`, `receb-contadores.js`, `receb-ct-pagina.js` | Impressoras: status, suprimentos, intensivo, trocas, contadores e a captura da página de contadores da impressora (limpa com DOMParser e isolada em shadow DOM). |
+| `monitor.js`, `receb-intensivo.js`, `receb-relatorio.js`, `receb-contadores.js`, `receb-ct-pagina.js`, `receb-unidades.js` | Impressoras: status, suprimentos, intensivo, trocas, contadores , a captura da página de contadores da impressora (limpa com DOMParser e isolada em shadow DOM) e as unidades (coletores). |
 | `recebimentos.js`, `receb-importar.js`, `receb-leitura.js`, `receb-ocr.js` | Folhas de recebimento: lista e editor, importação, leitura com OCR (grade, células, motor). |
 | `receb-locais.js`, `receb-selbs.js`, `receb-treino.js`, `receb-manual.js`, `receb-mapa.js`, `receb-estoque.js`, `receb-textos.js` | Locais, SELBs, treinamento do OCR, entrega manual, mapa, estoque, textos. |
 | `config.js`, `downloads.js`, `auditoria.js`, `xaml-previa.js` | Configurações, downloads personalizados, auditoria, prévia das janelas dos scripts. |

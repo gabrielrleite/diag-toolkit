@@ -510,7 +510,7 @@ async function contadoresRoute(req, res, url) {
     const local = c.local || ((locs.get(k) || {}).local || '');
     const eq = r.equipamento || {};
     const o = {
-      selb: c.selb, ip: c.ip, marca: c.marca || eq.marca || '', modelo: c.modelo || eq.modelo || r.modelo || '', serie: c.serie || r.serie || '',
+      selb: c.selb, ip: c.ip, coletor: c.coletor || '', marca: c.marca || eq.marca || '', modelo: c.modelo || eq.modelo || r.modelo || '', serie: c.serie || r.serie || '',
       local, localPrincipal: principal(local), unidade: (r.contador && r.contador.unidade) || '',
       inicio, fim: final, parcial: !!(inicio && !e.antes),
       ultimaLeitura: r.lidoEm ? { t: r.lidoEm, ok: !!r.ok, erro: r.ok ? '' : r.erro || '', semContador: !!(r.ok && !r.contador) } : null,

@@ -10,7 +10,7 @@ async function renderSelbs(editar = '') {
   const el = $('#mod-receb');
   el.innerHTML = abasReceb('selbs') + '<div class="panel">Carregando...</div>';
   if (!(await needServer(el, { offline: true }))) return;
-  const [regs, , cads] = await Promise.all([carregarEntregas(), carregarLocais(), carregarSelbsCad(), atualizarMonitor(), carregarCatalogoCodigos()]);
+  const [regs, , cads] = await Promise.all([carregarEntregas(), carregarLocais(), carregarSelbsCad(), atualizarMonitor(), carregarCatalogoCodigos(), carregarUnidades().catch(() => null)]);
   const idxCod = indiceCodigos(); // busca também pelo código da tinta/toner/caixa
   const mapa = new Map();
   const novoS = sel => ({ selb: sel.toUpperCase(), n: 0, locais: new Map(), ult: null, itens: new Map() });
@@ -46,7 +46,7 @@ async function renderSelbs(editar = '') {
       <div class="filters"><label>Buscar <input type="search" id="sbQ" value="${esc(CAD.qSelb)}" placeholder="SELB, local, marca, modelo, IP, código" style="min-width:260px"></label>
         <label class="chk"><input type="checkbox" id="sbMulti" ${CAD.soMulti ? 'checked' : ''}> só com mais de um local</label>
         <label class="chk"><input type="checkbox" id="sbSemCad" ${CAD.soSemCad ? 'checked' : ''}> só sem cadastro</label>
-        <label class="chk" title="Dois ou mais SELBs com o mesmo IP"><input type="checkbox" id="sbIpRep" ${CAD.soIpRep ? 'checked' : ''}> só IP repetido <small class="muted">(${[...RB.selbsCad.values()].filter(x => x.ip && ipsRepetidos().has(x.ip)).length})</small></label>
+        <label class="chk" title="Dois ou mais SELBs com o mesmo IP"><input type="checkbox" id="sbIpRep" ${CAD.soIpRep ? 'checked' : ''}> só IP repetido <small class="muted">(${[...RB.selbsCad.values()].filter(x => x.ip && ipsRepetidos().has(chaveImp(x))).length})</small></label>
         <label class="chk" title="Sem local vinculado no cadastro e sem local nas entregas"><input type="checkbox" id="sbSemLocal" ${CAD.soSemLocal ? 'checked' : ''}> só sem local <small class="muted">(${selbs.filter(x => !x.locais.size && !(cadSelb(x.selb) || {}).local).length})</small></label><span class="muted" id="sbN"></span></div>
       <div id="sbLista"></div>
     </div>`;
@@ -57,7 +57,7 @@ async function renderSelbs(editar = '') {
       const c = cadSelb(s.selb);
       if (CAD.soMulti && s.locais.size <= 1) return false;
       if (CAD.soSemCad && c) return false;
-      if (CAD.soIpRep && !(c && c.ip && repetidos.has(c.ip))) return false;
+      if (CAD.soIpRep && !(c && c.ip && repetidos.has(chaveImp(c)))) return false;
       if (CAD.soSemLocal && (s.locais.size || (c && c.local))) return false;
       return !q || kSelb(s.selb).includes(qk) || [...s.locais.values()].some(o => nrm(o.nome).includes(q)) || (c && nrm([c.marca, c.modelo, c.serie, c.ip, c.obs, c.local].join(' ')).includes(q))
         || (normCod(CAD.qSelb).length >= 3 && codigosDoSelb(s.selb, idxCod).some(x => normCod(x).includes(normCod(CAD.qSelb))));
@@ -70,7 +70,7 @@ async function renderSelbs(editar = '') {
           .sort((a, b) => Object.keys(ITENS).indexOf(a.item) - Object.keys(ITENS).indexOf(b.item));
         return `<tr class="${s.locais.size > 1 ? 'rb-multi' : ''}">
           <td><b>${esc(s.selb)}</b>${s.locais.size > 1 ? ' <span class="badge warn">mais de um local</span>' : ''}${c && c.pendente ? ' <span class="badge" title="Alterado sem conexão: será enviado ao servidor quando ele voltar">aguardando envio</span>' : ''}
-            <br>${c ? `<small>${esc(resumoEquip(c, false))}</small>${c.ip ? ` <a class="ip-link" href="http://${esc(c.ip)}" target="_blank" rel="noopener" title="Abrir o painel da impressora">${situacaoHtml(c.ip)}${esc(c.ip)}</a>${repetidos.has(c.ip) ? ` <span class="badge bad" title="Mesmo IP em: ${esc([...RB.selbsCad.values()].filter(x => x.ip === c.ip).map(x => x.selb).join(', '))}">IP repetido</span>` : ''}` : ''}${c.obs ? `<br><small class="it-obs" title="${esc(c.obs)}">${IC('tag')} ${esc(c.obs.slice(0, 70))}${c.obs.length > 70 ? '…' : ''}</small>` : ''}` : '<span class="badge">sem cadastro</span>'}</td>
+            <br>${c ? `<small>${esc(resumoEquip(c, false))}</small>${c.ip ? ` <a class="ip-link" href="http://${esc(c.ip)}" target="_blank" rel="noopener" title="Abrir o painel da impressora">${situacaoHtml(chaveImp(c))}${esc(c.ip)}</a>${c.coletor ? ` <span class="badge un-badge" title="Impressora de outra rede, lida pelo coletor da unidade">${IC('local')}${esc(nomeUnidade(c.coletor) || 'unidade')}</span>` : ''}${repetidos.has(chaveImp(c)) ? ` <span class="badge bad" title="Mesmo IP em: ${esc([...RB.selbsCad.values()].filter(x => chaveImp(x) === chaveImp(c)).map(x => x.selb).join(', '))}">IP repetido</span>` : ''}` : ''}${c.obs ? `<br><small class="it-obs" title="${esc(c.obs)}">${IC('tag')} ${esc(c.obs.slice(0, 70))}${c.obs.length > 70 ? '…' : ''}</small>` : ''}` : '<span class="badge">sem cadastro</span>'}</td>
           <td>${s.n ? `<button class="linklike" data-ver="${esc(s.selb)}">${s.n}</button>` : '0'}</td>
           <td>${itens.length ? itensHtml(itens, false) : '<span class="muted">—</span>'}</td>
           <td>${c && c.local ? `<div class="rb-loc rb-vinc" title="Local vinculado no cadastro do SELB (vale mesmo sem entrega)">${IC('local')}<b>${esc(localComPrincipal(c.local))}</b> <span class="badge ok">vinculado</span>${localCadastrado(c.local) ? '' : ' <span class="badge warn" title="Local sem cadastro">?</span>'}</div>` : ''}
@@ -218,6 +218,10 @@ function formSelb(c, uso) {
       <label class="sf-local">Local vinculado <input id="sfLocal" value="${esc(c.local || '')}" maxlength="160" list="sfDlLocal" placeholder="${uso && uso.ult && uso.ult.local ? 'pelas entregas: ' + esc(uso.ult.local) : 'ex.: Escola X › Sala 3'}" autocomplete="off"></label>
       <datalist id="sfDlLocal">${[...new Set([...CAD.locais.map(L => L.nome), ...(uso ? [...uso.locais.values()].map(o => o.nome) : [])])].sort().map(v => `<option value="${esc(v)}">`).join('')}</datalist>
       <label>IP da impressora <input id="sfIp" value="${esc(c.ip || IP_PREFIXO)}" maxlength="31" inputmode="decimal" placeholder="ex.: 192.168.0.50" autocomplete="off"><small class="sf-aviso" id="sfIpAviso" hidden></small></label>
+      <label>Rede <select id="sfColetor" title="Impressora de outra rede (unidade remota): lida pelo coletor da unidade, nunca pela Central">
+        <option value="">Rede da Central</option>${((UN.dados && UN.dados.unidades) || []).map(u => `<option value="${esc(u.id)}" ${c.coletor === u.id ? 'selected' : ''}>Unidade: ${esc(u.nome)}</option>`).join('')}
+        ${c.coletor && !nomeUnidade(c.coletor) ? `<option value="${esc(c.coletor)}" selected>Unidade (sem acesso à lista)</option>` : ''}</select>
+        <small class="sf-aviso sf-info" id="sfColetorAviso" hidden>${IC('local')} lida pelo coletor da unidade: o IP é o da rede de lá, e a Central não acessa este IP</small></label>
       <label>Comunidade SNMP <input id="sfCom" value="${esc(c.comunidade || '')}" maxlength="64" placeholder="public" autocomplete="off"></label>
       <div class="sf-testar"><span class="lbl">Níveis e dados da impressora</span><button type="button" class="btn ghost" id="sfTestar">${IC('raio')}Testar leitura</button></div>
     </div>
@@ -295,11 +299,18 @@ function ligarFormSelb(c) {
     return !ja;
   };
   const checarIp = () => {
-    const ip = ipDoForm(), dono = ip && ipValido(ip) && donoDoIp(ip, c.novo ? '' : c.selb), av = $('#sfIpAviso');
+    const ip = ipDoForm(), dono = ip && ipValido(ip) && donoDoIp(ip, c.novo ? '' : c.selb, $('#sfColetor').value), av = $('#sfIpAviso');
     av.hidden = !dono;
     if (dono) av.innerHTML = `${IC('alerta')} IP já usado pelo SELB <a href="#receb/selbs~${encodeURIComponent(dono.selb)}">${esc(dono.selb)}</a>`;
-    return !dono || dono.ip === c.ip; // repetição antiga (já salva assim) não trava a edição
+    return !dono || (dono.ip === c.ip && (c.coletor || '') === $('#sfColetor').value); // repetição antiga (já salva assim) não trava a edição
   };
+  // impressora de unidade: a Central não lê nem testa o IP (é de outra rede); quem lê é o coletor de lá
+  const redeMudou = () => {
+    const un = !!$('#sfColetor').value;
+    $('#sfColetorAviso').hidden = !un; $('#sfTestar').hidden = un;
+    checarIp();
+  };
+  $('#sfColetor').addEventListener('change', redeMudou);
   $('#sfSelb').addEventListener('input', checarSelb);
   // colou/digitou o IP inteiro por cima do "192.168." já escrito: fica só o IP
   $('#sfIp').addEventListener('input', e => {
@@ -309,18 +320,18 @@ function ligarFormSelb(c) {
   });
   // começa com "192.168.": o cursor vai para o fim
   $('#sfIp').addEventListener('focus', e => { const t = e.target; if (t.value === IP_PREFIXO) setTimeout(() => t.setSelectionRange(t.value.length, t.value.length)); });
-  checarIp();
+  redeMudou();
   $('#sfSalvar').addEventListener('click', async e => {
     const selb = $('#sfSelb').value.trim().toUpperCase();
     if (!selb || RecebOCR.separarSelbs(selb).length !== 1) { alert('Informe um SELB (um só).'); return $('#sfSelb').focus(); }
     if (!checarSelb()) { alert(`O SELB ${selb} já tem cadastro. Abra o cadastro dele para alterar.`); return $('#sfSelb').focus(); }
     const ip = ipDoForm();
     if (ip && !ipValido(ip)) { alert('IP inválido. Use o formato 192.168.0.50.'); return $('#sfIp').focus(); }
-    if (!checarIp()) { alert(`O IP ${ip} já é do SELB ${donoDoIp(ip, c.selb).selb}. Cada impressora precisa de um IP próprio.`); return $('#sfIp').focus(); }
+    if (!checarIp()) { alert(`O IP ${ip} já é do SELB ${donoDoIp(ip, c.selb, $('#sfColetor').value).selb} nesta rede. Cada impressora precisa de um IP próprio.`); return $('#sfIp').focus(); }
     const corpo = {
       tipo: $('#sfTipo').value, marca: $('#sfMarca').value, modelo: $('#sfModelo').value, serie: $('#sfSerie').value,
       cor: f.querySelector('input[name="sfCor"]:checked').value, suprimento: f.querySelector('input[name="sfSup"]:checked').value,
-      cores: [...f.querySelectorAll('#sfCores input:checked')].map(cb => cb.value), ip, novo: !!c.novo, comunidade: $('#sfCom').value.trim(), obs: $('#sfObs').value, local: $('#sfLocal').value.trim(),
+      cores: [...f.querySelectorAll('#sfCores input:checked')].map(cb => cb.value), ip, coletor: $('#sfColetor').value, novo: !!c.novo, comunidade: $('#sfCom').value.trim(), obs: $('#sfObs').value, local: $('#sfLocal').value.trim(),
     };
     e.target.disabled = true;
     const r = await api('api/receb-selbs/' + encodeURIComponent(selb), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) }).catch(() => null);

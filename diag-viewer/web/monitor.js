@@ -103,9 +103,14 @@ const nomeImp = i => [i.marca, i.modelo].filter(Boolean).join(' ') || ({ impress
 const ateTxt = p => p && p.ate ? `até ${dataHora(p.ate)}` : 'até retomar';
 const pctTxt = v => v == null ? '—' : `${String(v).replace('.', ',')}%`;
 
-// bolinha de situação (usada também na aba SELBs)
-function situacaoHtml(ip) {
-  const i = MON.porIp.get(ip);
+// chave da impressora no monitor: o IP na rede da Central; "unidade|IP" para as de unidade (o mesmo IP pode existir lá)
+const chaveImp = x => x && x.coletor ? x.coletor + '|' + x.ip : x && x.ip;
+// selo da unidade (impressora lida pelo coletor de outra rede)
+const unidadeBadge = i => i && i.unidade ? ` <span class="badge un-badge${i.unidade.semNoticias ? ' warn' : ''}" title="${i.unidade.semNoticias ? 'Coletor da unidade sem notícias' + (i.unidade.ultimo ? ' desde ' + esc(dataHora(i.unidade.ultimo)) : '') : 'Lida pelo coletor da unidade'}">${IC('local')}${esc(i.unidade.nome)}</span>` : '';
+// bolinha de situação (usada também na aba SELBs); recebe a chave (chaveImp)
+function situacaoHtml(chave) {
+  const i = MON.porIp.get(chave);
+  if (i && i.unidade && i.unidade.semNoticias) return `<span class="mon-bola" title="Coletor da unidade ${esc(i.unidade.nome)} sem notícias: situação desconhecida"></span>`;
   if (i && (i.pausada || (MON.dados && MON.dados.pausa))) return `<span class="mon-bola pausa" title="Monitoramento pausado ${ateTxt(i.pausada || MON.dados.pausa)}"></span>`;
   if (!i || i.online === null) return `<span class="mon-bola" title="Ainda não verificada"></span>`;
   return i.online
@@ -118,7 +123,7 @@ async function atualizarMonitor(verificarAgora = false) {
   try { r = await api(verificarAgora ? 'api/monitor/verificar' : 'api/monitor', verificarAgora ? { method: 'POST' } : {}); } catch { return; }
   if (!r || !r.ok) { MON.dados = null; desenharMonitor(); return; }
   MON.dados = await r.json();
-  MON.porIp = new Map(MON.dados.impressoras.map(i => [i.ip, i]));
+  MON.porIp = new Map(MON.dados.impressoras.map(i => [chaveImp(i), i]));
   const rs = await api('api/suprimentos').catch(() => null);
   if (rs && rs.ok) { SUP.dados = await rs.json(); pegarLimites(SUP.dados); }
   desenharMonitor();
@@ -224,7 +229,7 @@ function cartaoSup(i) {
         <span class="sup-trilho"><span class="sup-fill it-${x.item}" style="width:${x.pct ?? (x.estado === 'tem' ? 100 : 0)}%"></span></span>
         <span class="sr-val">${x.pct != null ? x.pct + '%' : x.estado === 'tem' ? 'ok' : '?'}</span></div>`; };
   return `<article class="sr-card ${pior}" data-imp="${esc(i.selb)}" tabindex="0">
-    <header><div class="sr-tit">${situacaoHtml(i.ip)}<b>${esc(i.selb)}</b><span class="muted">${esc(nomeImp(i))}</span></div>
+    <header><div class="sr-tit">${situacaoHtml(chaveImp(i))}<b>${esc(i.selb)}</b><span class="muted">${esc(nomeImp(i))}</span>${unidadeBadge(i)}</div>
       ${pior ? `<span class="badge ${pior}">${al.length === 1 ? '1 alerta' : al.length + ' alertas'}</span>` : ''}</header>
     <small class="sr-local">${i.local ? catBadge(categoriaDoLocal(i.local)) + ' ' + esc(localImp(i)) : '<span class="muted">sem local</span>'}</small>
     ${scanner ? '<p class="muted sr-msg">Scanner: sem tinta/toner.</p>'
@@ -468,9 +473,9 @@ function ordenarImps(imps, ordem, inv) {
 }
 
 const linhaImp = (i, D) => `<tr data-imp="${esc(i.selb)}">
-        <td><b>${esc(i.selb)}</b> <span class="muted">${esc(nomeImp(i))}</span><br><small>${i.local ? esc(localImp(i)) + ' · ' : ''}<a class="ip-link" href="http://${esc(i.ip)}" target="_blank" rel="noopener">${esc(i.ip)}</a></small></td>
+        <td><b>${esc(i.selb)}</b> <span class="muted">${esc(nomeImp(i))}</span><br><small>${i.local ? esc(localImp(i)) + ' · ' : ''}<a class="ip-link" href="http://${esc(i.ip)}" target="_blank" rel="noopener">${esc(i.ip)}</a>${unidadeBadge(i)}</small></td>
         <td>${i.pausada || D.pausa ? `<span class="badge">pausada ${esc(ateTxt(i.pausada || D.pausa))}</span>`
-          : i.online === null ? '<span class="badge">aguardando</span>' : i.online ? `<span class="badge ok">online</span><br><small>${i.ms != null ? `~${i.ms} ms · ` : ''}${haQuanto(i.verificadoEm)}</small>`
+          : i.online === null ? (i.unidade && i.unidade.semNoticias ? `<span class="badge warn" title="O coletor da unidade não envia há mais de 3 intervalos (PC desligado, coletor parado ou sem internet)">coletor sem notícias</span>` : '<span class="badge">aguardando</span>') : i.online ? `<span class="badge ok">online</span><br><small>${i.ms != null ? `~${i.ms} ms · ` : ''}${haQuanto(i.verificadoEm)}</small>`
           : `<span class="badge bad">fora do ar</span><br><small>${haQuanto(i.desde)}</small>`}</td>
         <td>${suprimentosMini(supDe(i.selb), i.selb)}</td>
         <td>${barra24h(i.faixas)}</td>
@@ -600,7 +605,7 @@ async function renderImpressora(selb) {
   el.innerHTML = abasReceb('impressoras') + `
     <div class="panel ld-bar"><div><a href="#receb/impressoras" class="btn small ghost">← Impressoras</a>
         <b class="ld-title">${esc(selb)}</b><small>${i ? esc(nomeImp(i)) + (i.local ? ' · ' + esc(localImp(i)) : '') : ''}</small>${i && i.local && localCadastrado(i.local) ? ' ' + botaoGps(i.local, 'Como chegar') : ''}
-        ${i ? `<a class="ip-link" href="http://${esc(i.ip)}" target="_blank" rel="noopener">${situacaoHtml(i.ip)}${esc(i.ip)}</a>` : ''}</div>
+        ${i ? `<a class="ip-link" href="http://${esc(i.ip)}" target="_blank" rel="noopener">${situacaoHtml(chaveImp(i))}${esc(i.ip)}</a>${unidadeBadge(i)}` : ''}</div>
       <div class="filters" style="margin:0">
         <div class="seg2">${[[1, '24 h'], [7, '7 dias'], [30, '30 dias']].map(([d, t]) => `<label class="seg-op"><input type="radio" name="impDias" value="${d}" ${d === dias ? 'checked' : ''}><span>${t}</span></label>`).join('')}</div>
         <a class="btn ghost small" href="#etiquetas~i:${encodeURIComponent(selb)}" title="Etiqueta QR para colar na impressora">${IC('qr')}Etiqueta</a>
