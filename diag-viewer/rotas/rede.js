@@ -252,13 +252,31 @@ async function webDe(h) {
   return null;
 }
 // ARP de um roteador que responde SNMP: o MAC de cada IP da rede dele (ipNetToMediaPhysAddress)
+// se a tabela antiga vier vazia, tenta a nova (ipNetToPhysicalPhysAddress, índice ifIndex.1.4.a.b.c.d), usada por Cisco,
+// Huawei e switches mais novos
 async function arpDoRoteador(ip, comunidade) {
-  try {
-    const { valores } = await snmp.percorrer(ip, comunidade, ['1.3.6.1.2.1.4.22.1.2'], { porta: config.SNMP_PORTA, timeout: 1500, repeticoes: 0, maxVbs: 30 });
-    const out = new Map();
-    for (const [o, v] of valores) { const m = /\.(\d+\.\d+\.\d+\.\d+)$/.exec(o), mac = macTxt(v); if (m && mac) out.set(m[1], mac); }
-    return out;
-  } catch { return new Map(); }
+  const out = new Map();
+  for (const [raiz, re] of [['1.3.6.1.2.1.4.22.1.2', /\.(\d+\.\d+\.\d+\.\d+)$/], ['1.3.6.1.2.1.4.35.1.4', /\.1\.4\.(\d+\.\d+\.\d+\.\d+)$/]]) {
+    try {
+      const { valores } = await snmp.percorrer(ip, comunidade, [raiz], { porta: config.SNMP_PORTA, timeout: 1500, repeticoes: 0, maxVbs: 30 });
+      for (const [o, v] of valores) { const m = re.exec(o), mac = macTxt(v); if (m && mac) out.set(m[1], mac); }
+    } catch { /* sem resposta: tenta a outra tabela */ }
+    if (out.size) break;
+  }
+  return out;
+}
+// "Testar" do campo do gateway: responde ao SNMP? o que é? quantos MACs na tabela ARP?
+async function testarSnmpRoute(req, res) {
+  if (req.method !== 'POST') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
+  let b; try { b = await readJsonBody(req, 2000); } catch { return json(res, 400, { erro: 'Dados inválidos.' }); }
+  const ip = txt(b.ip, 15).trim(), n = ipNum(ip);
+  if (n == null || !privado(n)) return json(res, 400, { erro: 'Informe o IP interno do gateway.' });
+  const comunidade = txt(b.comunidade, 64).trim() || config.SNMP_COMUNIDADE || 'public';
+  const s = await lerSnmpRede(ip, comunidade);
+  if (!s) return json(res, 200, { ok: false, ip, erro: 'Não respondeu ao SNMP com essa comunidade (SNMP desligado, comunidade diferente ou acesso bloqueado a partir do servidor da Central).' });
+  const arp = await arpDoRoteador(ip, comunidade);
+  await audit({ acao: 'rede_snmp_teste', ipTestado: ip, arp: arp.size, ip: ipOf(req) });
+  return json(res, 200, { ok: true, ip, descr: s.descr, nome: s.nome, arp: arp.size, exemplo: [...arp].slice(0, 3).map(([i, m]) => `${i} → ${m}`) });
 }
 const PORTAS_ROT = [80, 443, 8080, 8443, 53, 7547, 8291, 8728, 9100, 631, 445, 3389, 554, 37777, 34567];
 async function identificarRoteadores(hosts, comunidade, ctl, tipo, gateway) {
@@ -479,4 +497,4 @@ async function redeRoute(req, res, url, id) {
   return json(res, 202, resumo(job));
 }
 
-Object.assign(module.exports, { redeRoute, roteadoresRoute, faixa, lerXmlNmap, sinaisRoteador, pontuarRoteador, marcarConfianca, normMac });
+Object.assign(module.exports, { redeRoute, roteadoresRoute, testarSnmpRoute, faixa, lerXmlNmap, sinaisRoteador, pontuarRoteador, marcarConfianca, normMac });

@@ -52,9 +52,10 @@ async function renderRede(id) {
         <label title="Para ler o modelo e as placas de rede (MAC) dos roteadores por SNMP. Não fica guardada.">Comunidade SNMP dos roteadores
           <input id="rdCom" type="password" autocomplete="off" placeholder="a padrão das impressoras" maxlength="64"></label>
         <label title="O roteador principal, switch central ou firewall desta rede conhece o MAC de todos os equipamentos dela (tabela ARP). Precisa de SNMP ligado nele, com a comunidade ao lado.">Ler MACs do gateway (SNMP)
-          <input id="rdGw" class="mono" placeholder="ex.: 192.168.13.1" maxlength="15" value="${esc(lembrado.gateway || '')}"></label>
+          <span class="rd-gw"><input id="rdGw" class="mono" placeholder="ex.: 192.168.13.1" maxlength="15" value="${esc(lembrado.gateway || '')}">
+          <button type="button" class="btn ghost small" id="rdGwTestar">Testar</button></span></label>
         <button type="button" class="btn" id="rdIniciar"${j.andamento ? ' disabled' : ''}>${IC('busca')}Iniciar varredura</button>
-      </div><p class="err" id="rdErro" hidden></p>` : '<p class="muted">Você pode ver as varreduras, mas não iniciar uma.</p>'}
+      </div><p class="muted" id="rdGwRes" hidden></p><p class="err" id="rdErro" hidden></p>` : '<p class="muted">Você pode ver as varreduras, mas não iniciar uma.</p>'}
     </div>
     <div id="rdResultado"></div>
     <div class="panel"><h3 style="margin-top:0">Últimas varreduras</h3>
@@ -69,6 +70,16 @@ async function renderRede(id) {
     const sel = $('#rdLocal'), alvo = $('#rdAlvo');
     if (lembrado.local && locais.some(l => l.local === lembrado.local)) sel.value = lembrado.local;
     sel.onchange = () => { const l = locais.find(x => x.local === sel.value); if (l) alvo.value = l.faixas[0]; };
+    $('#rdGwTestar').onclick = async () => {
+      const box = $('#rdGwRes'), bt = $('#rdGwTestar');
+      bt.disabled = true; box.hidden = false; box.className = 'muted'; box.textContent = 'Consultando o gateway por SNMP...';
+      const r = await rdEnviar('POST', 'api/rede/snmp-teste', { ip: $('#rdGw').value.trim(), comunidade: $('#rdCom').value });
+      bt.disabled = false;
+      if (!r.ok || !r.j) { box.className = 'err'; box.textContent = (r.j && r.j.erro) || 'Não foi possível testar.'; return; }
+      if (!r.j.ok) { box.className = 'err'; box.textContent = `${r.j.ip}: ${r.j.erro}`; return; }
+      box.className = 'ok-txt';
+      box.textContent = `${r.j.ip} respondeu: ${r.j.descr || r.j.nome || 'sem descrição'}. ${r.j.arp ? `${r.j.arp} MAC(s) na tabela ARP (ex.: ${r.j.exemplo.join(', ')}).` : 'Mas a tabela ARP veio vazia: o SNMP dele pode estar limitado (view) ou ele não é o gateway desta rede.'}`;
+    };
     $('#rdIniciar').onclick = async () => {
       const corpo = { alvo: alvo.value.trim(), tipo: $('#rdTipo').value, local: sel.value, gateway: $('#rdGw').value.trim() };
       try { localStorage.setItem('diagRede', JSON.stringify(corpo)); } catch { /* sem armazenamento */ }

@@ -405,7 +405,19 @@ servidor, então o MAC (e o fabricante da placa de rede) não aparece por ARP.
 Roteadores: a tela identifica pelo SNMP do próprio roteador (que também informa
 os MACs dele), pelas portas e pelo nome; os confiáveis são cadastrados no fim da
 página, de preferência com o MAC (etiqueta do roteador ou página dele). Para
-ler por SNMP, digite a comunidade dos roteadores na tela (não fica guardada). Faixas que o servidor não alcança (outro
+ler por SNMP, digite a comunidade dos roteadores na tela (não fica guardada).
+
+MACs de uma rede (ex.: 192.168.13.x): quem conhece é o GATEWAY dela (roteador
+principal, switch central ou firewall). Ligue nele o SNMP de LEITURA (v2c),
+com uma comunidade própria (não use "public"), e permita o acesso só a partir
+do IP do servidor da Central. Exemplos:
+  MikroTik:  /snmp set enabled=yes
+             /snmp community add name=COMUNIDADE addresses=IP-DA-CENTRAL/32 read-access=yes write-access=no
+  Cisco/IOS: snmp-server community COMUNIDADE RO <ACL só com o IP da Central>
+  Outros:    menu SNMP da página de administração (leitura, v2c, restrito ao IP).
+Na tela: "Ler MACs do gateway" = IP do gateway, comunidade ao lado e "Testar".
+O teste diz se respondeu e quantos MACs há na tabela ARP. Firewall entre a
+Central e o gateway precisa liberar UDP 161 (só da Central para o gateway). Faixas que o servidor não alcança (outro
 provedor, unidade remota) não podem ser varridas daqui.
 
 -------------------------------------------------------------------------------

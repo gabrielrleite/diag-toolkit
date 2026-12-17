@@ -177,6 +177,11 @@ test('roteador de ponta a ponta: SNMP, não cadastrado, confiável pelo MAC e MA
   assert.deepStrictEqual((await P('GET', '/api/rede/roteadores')).j.roteadores, []);
   const aud = fs.readFileSync(path.join(dir, 'audit.log'), 'utf8');
   assert.ok(/rede_roteador_confiavel/.test(aud) && /rede_roteador_alterado/.test(aud) && /rede_roteador_removido/.test(aud));
+  // "Testar" do gateway: responde, o que é e quantos MACs; comunidade errada; IP público recusado
+  const tg = await P('POST', '/api/rede/snmp-teste', { ip: '127.0.0.5', comunidade: 'segredo' });
+  assert.deepStrictEqual([tg.s, tg.j.ok, tg.j.descr, tg.j.arp, tg.j.exemplo], [200, true, 'RouterOS RB4011iGS+', 1, ['127.0.0.6 → AA:BB:CC:DD:EE:06']]);
+  assert.deepStrictEqual([(await P('POST', '/api/rede/snmp-teste', { ip: '127.0.0.5', comunidade: 'errada' })).j.ok], [false]);
+  assert.strictEqual((await P('POST', '/api/rede/snmp-teste', { ip: '8.8.8.8' })).s, 400);
   // gateway informado (fora da faixa varrida): MAC do 127.0.0.6 pela tabela ARP dele; IP público recusado
   assert.strictEqual((await P('POST', '/api/rede/varredura', { alvo: '127.0.0.6', gateway: '8.8.8.8' })).s, 400);
   const pg = await P('POST', '/api/rede/varredura', { alvo: '127.0.0.6', comunidade: 'segredo', gateway: '127.0.0.5' });
@@ -217,4 +222,13 @@ test('nmap -O: classe do equipamento', () => {
     <osmatch name="Linux 3.X" accuracy="90"><osclass type="general purpose" vendor="Linux" osfamily="Linux" osgen="3.X" accuracy="90"/></osmatch></os></host>`);
   assert.deepStrictEqual(h.so, { tipo: 'router', fabricante: 'MikroTik', familia: 'RouterOS', precisao: 96, nome: 'MikroTik RouterOS 6.X' });
   assert.ok(sinaisRoteador(h).some(m => /nmap: router MikroTik RouterOS \(96%\)/.test(m)));
+});
+
+test('ARP pela tabela nova (ipNetToPhysical) quando a antiga não existe', { timeout: 60000 }, async t => {
+  const { agente } = require('./snmp-agente');
+  const gw = await agente([['1.3.6.1.2.1.1.1.0', 's', 'Huawei S5735'], ['1.3.6.1.2.1.4.35.1.4.12.1.4.127.0.0.6', 'x', '00e0fc000006']], { comunidade: 'c', host: '127.0.0.5' });
+  t.after(() => gw.close());
+  const { P } = await servidor(t, { SNMP_PORTA: String(gw.address().port) });
+  const r = await P('POST', '/api/rede/snmp-teste', { ip: '127.0.0.5', comunidade: 'c' });
+  assert.deepStrictEqual([r.j.ok, r.j.arp, r.j.exemplo], [true, 1, ['127.0.0.6 → 00:E0:FC:00:00:06']]);
 });

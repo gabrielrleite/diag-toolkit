@@ -1657,3 +1657,6 @@ td .imp-erros { display: flex; margin: 4px 0 0; }
 .rd-novo summary { cursor: pointer; font-weight: 600; margin-bottom: 8px; }
 #rdTab .badge { white-space: normal; text-align: left; }
 .rd-diag { margin: 10px 0; font-size: 13px; } .rd-diag summary { cursor: pointer; font-weight: 600; } .rd-diag ul { margin: 6px 0; padding-left: 20px; } .rd-diag li { margin: 3px 0; }
+.rd-gw { display: flex; gap: 6px; } .rd-gw input { flex: 1; }
+.rd-gw { display: flex; gap: 6px; } .rd-gw input { flex: 1; }
+.ok-txt { color: var(--ok, #15803d); font-size: 13px; }
