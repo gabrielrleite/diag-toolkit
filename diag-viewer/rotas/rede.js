@@ -32,7 +32,8 @@ const ARQ = path.join(DATA, 'rede', 'varreduras.json');
 const ROT_ARQ = path.join(DATA, 'rede', 'roteadores.json');
 const MAX_IPS = 1024, GUARDAR = 20;
 // 53 DNS, 7547 TR-069 (roteador de provedor), 8291/8728 MikroTik (Winbox/API), 8443 administração web
-const PORTAS = [21, 22, 23, 53, 80, 135, 139, 443, 445, 515, 631, 3389, 5900, 7547, 8080, 8291, 8443, 8728, 9100];
+// 554 RTSP, 37777 Intelbras/Dahua, 34567 XMeye: câmeras e gravadores (descartam)
+const PORTAS = [21, 22, 23, 53, 80, 135, 139, 443, 445, 515, 554, 631, 3389, 5900, 7547, 8080, 8291, 8443, 8728, 9100, 34567, 37777];
 let atual = null; // varredura em andamento: { job, filho, cancelar }
 
 // ---- faixa: "192.168.12.0/24", "192.168.12.10-50", "192.168.12.10-192.168.12.80" ou um IP
@@ -141,6 +142,8 @@ async function varreduraSimples(job, fx, ctl) {
 
 // ---- roteadores: sinais somados (3 ou mais = provável roteador)
 const FAB_ROTEADOR = /mikrotik|routerboard|ubiquiti|tp-?link|mercusys|intelbras|huawei|cisco|juniper|fortinet|aruba|d-?link|netgear|zyxel|tenda|multilaser|draytek|ruckus|sonicwall|netgate|zte|nokia|furukawa|greatwall|linksys|edgecore|datacom|sagemcom|askey|arcadyan|technicolor|sophos/i;
+// fabricantes que também fazem câmeras, telefones e switches: a placa sozinha vale 1 ponto
+const FAB_AMPLO = /intelbras|tp-?link|huawei|zte|d-?link|cisco|multilaser|datacom|nokia|linksys/i;
 const SO_ROTEADOR = /routeros|mikrotik|cisco ios|ios-xe|nx-os|junos|edgeos|edgeswitch|unifi|pfsense|opnsense|fortigate|fortios|huawei versatile|\bvrp\b|openwrt|dd-wrt|tp-link|intelbras|draytek|sonicos|vyos|routerboard/i;
 const NOME_ROTEADOR = /(^|[^a-z])(router|roteador|gateway|gw|mikrotik|ubnt|unifi|fw|firewall|pfsense|opnsense|fortigate|rb\d+)([^a-z]|$)/i;
 const macTxt = v => {
@@ -158,11 +161,14 @@ async function lerSnmpRede(ip, comunidade) {
       servicos: +g('1.3.6.1.2.1.1.7.0') || 0, encaminha: g('1.3.6.1.2.1.4.1.0') === 1, macs };
   } catch { return null; }
 }
-const WEB_MARCA = /mikrotik|routeros|webfig|tp-?link|intelbras|unifi|ubiquiti|airos|edgeos|fortigate|fortinet|pfsense|opnsense|huawei|zte|d-?link|tenda|mercusys|netgear|zyxel|draytek|cisco|linksys|openwrt|luci|multilaser|greatek|sophos|sonicwall|aruba|ruckus|omada|datacom|furukawa|nokia|sagemcom|askey|technicolor|arcadyan/i;
+// marcas/sistemas que só fazem roteador, AP ou firewall (ou o servidor web dos roteadores da marca): 3 pontos
+const WEB_MARCA = /mikrotik|routeros|webfig|tp-?link httpd|archer|\bdeco\b|omada|mercusys|unifi|ubiquiti|airos|edgeos|fortigate|fortios|pfsense|opnsense|tenda|netgear|zyxel|draytek|openwrt|luci|sophos|sonicwall|aruba|ruckus|twibi|wi-?force|action rf|action rg|greatek|furukawa|sagemcom|askey|technicolor|arcadyan|wrn ?\d|iwr ?\d|w[45]-\d/i;
+// marcas que fazem de tudo (câmera, telefone, switch, roteador): sozinhas valem 1 ponto
+const WEB_MARCA_AMPLA = /intelbras|tp-?link|huawei|zte|d-?link|cisco|linksys|multilaser|datacom|nokia|elsys/i;
 const WEB_GENERICO = /router|roteador|gateway|wireless|access point|ponto de acesso|firewall|\bap\b|wi-?fi/i;
 // impressoras, PCs, telefones IP, câmeras e relógios de ponto também têm página web (e alguns usam a porta 7547)
-const WEB_NAO = /printer|impressora|epson|brother|ricoh|kyocera|lexmark|xerox|samsung|canon|hp |laserjet|officejet|deskjet|ecotank|workforce|windows|iis|apache tomcat|grandstream|\bgrp\d|\bgxp\d|\bgxv\d|\bht8\d\d|yealink|polycom|fanvil|ip ?phone|telefone|voip|hikvision|dahua|c[âa]mera|\bnvr\b|\bdvr\b|control ?id|\brep\b|rel[óo]gio de ponto/i;
-const tipoNao = t => /grandstream|\bgrp\d|\bgxp\d|\bgxv\d|\bht8\d\d|yealink|polycom|fanvil|ip ?phone|telefone|voip/i.test(t) ? 'telefone IP'
+const WEB_NAO = /web ?service|netsurveillance|\bvip ?\d|\bi?mhdx|\bnvd ?\d|\bipc\b|ip ?camera|video|v[íi]deo|surveillance|isic|printer|impressora|epson|brother|ricoh|kyocera|lexmark|xerox|samsung|canon|hp |laserjet|officejet|deskjet|ecotank|workforce|windows|iis|apache tomcat|grandstream|\bgrp\d|\bgxp\d|\bgxv\d|\bht8\d\d|yealink|polycom|fanvil|ip ?phone|telefone|voip|hikvision|dahua|c[âa]mera|\bnvr\b|\bdvr\b|control ?id|\brep\b|rel[óo]gio de ponto/i;
+const tipoNao = t => /web ?service|netsurveillance|\bvip ?\d|\bi?mhdx|\bnvd ?\d|\bipc\b|ip ?camera|video|v[íi]deo|surveillance|isic/i.test(t) ? 'câmera/gravador' : /grandstream|\bgrp\d|\bgxp\d|\bgxv\d|\bht8\d\d|yealink|polycom|fanvil|ip ?phone|telefone|voip/i.test(t) ? 'telefone IP'
   : /hikvision|dahua|c[âa]mera|\bnvr\b|\bdvr\b/i.test(t) ? 'câmera/gravador' : /control ?id|\brep\b|rel[óo]gio de ponto/i.test(t) ? 'relógio de ponto'
   : /windows|iis|apache tomcat/i.test(t) ? 'computador/servidor' : 'impressora';
 // pontos e motivos de cada sinal (o limite para "roteador" é 3); devolve também os sinais fracos, para o diagnóstico
@@ -173,7 +179,7 @@ function pontuarRoteador(h) {
   if (s && s.encaminha) soma(3, 'SNMP: roteamento ligado (ipForwarding)');
   else if (s && (s.servicos & 4) && !(s.servicos & 64)) soma(3, 'SNMP: equipamento de camada 3 (sysServices)');
   if (s && SO_ROTEADOR.test(s.descr)) soma(3, 'SNMP: ' + s.descr.slice(0, 60));
-  if (h.fabricante && FAB_ROTEADOR.test(h.fabricante)) soma(2, 'fabricante da placa: ' + h.fabricante);
+  if (h.fabricante && FAB_ROTEADOR.test(h.fabricante)) soma(FAB_AMPLO.test(h.fabricante) ? 1 : 2, 'fabricante da placa: ' + h.fabricante);
   if (p.has(8291) || p.has(8728)) soma(3, 'porta de administração MikroTik (8291/8728)');
   if (p.has(7547)) soma(2, 'porta 7547 (roteador de provedor, TR-069)');
   if (p.has(53)) soma(1, 'servidor DNS (porta 53)');
@@ -182,12 +188,15 @@ function pontuarRoteador(h) {
   if (fim === 1 || fim === 254) soma(1, 'IP terminado em .' + fim + ' (comum para o gateway)');
   if (o && /router|wap|firewall|broadband/i.test(o.tipo)) soma(o.precisao >= 85 ? 3 : 2, `nmap: ${o.tipo}${o.fabricante ? ' ' + o.fabricante : ''}${o.familia && o.familia !== o.fabricante ? ' ' + o.familia : ''} (${o.precisao}%)`);
   if (w && !WEB_NAO.test(w.texto)) {
-    const m = WEB_MARCA.exec(w.texto);
-    if (m) soma(3, `página de administração: ${w.resumo}`);
-    else if (WEB_GENERICO.test(w.texto)) soma(2, `página de administração: ${w.resumo}`);
+    if (WEB_MARCA.test(w.texto)) soma(3, `página de administração: ${w.resumo}`);
+    else {
+      if (WEB_GENERICO.test(w.texto)) soma(2, `página de administração: ${w.resumo}`);
+      if (WEB_MARCA_AMPLA.test(w.texto)) soma(1, `página de ${(WEB_MARCA_AMPLA.exec(w.texto) || [])[0]} (a marca também faz câmeras, telefones e switches)`);
+    }
   }
   let menos = '';
   if (p.has(9100) || p.has(631) || p.has(515)) menos = 'portas de impressora';
+  else if (p.has(554) || p.has(37777) || p.has(34567)) menos = 'portas de câmera/gravador (vídeo)';
   else if (p.has(445) || p.has(3389) || p.has(135)) menos = 'portas de computador Windows';
   // "general purpose" não descarta: roteadores TP-Link, MikroTik e outros rodam Linux e o nmap os vê assim
   else if (o && /printer|phone|webcam|storage|media device|game console|terminal/i.test(o.tipo) && o.precisao >= 90) menos = 'nmap: ' + o.tipo;
@@ -223,7 +232,7 @@ function lerWeb(ip, porta, seguro, caminho = '/', saltos = 2, anterior = null) {
         const realm = ((/realm="([^"]{1,120})"/i.exec(String(res.headers['www-authenticate'] || '')) || [])[1] || '').trim();
         const srv = String(res.headers.server || '').slice(0, 80) || (anterior ? anterior.srv : '');
         // marcas que aparecem no corpo (scripts e imagens da página de login)
-        const marca = (WEB_MARCA.exec(corpo) || WEB_NAO.exec(corpo) || [])[0] || '';
+        const marca = (WEB_NAO.exec(corpo) || WEB_MARCA.exec(corpo) || WEB_MARCA_AMPLA.exec(corpo) || [])[0] || '';
         const resumo = [tit, realm, srv].filter(Boolean).join(' · ').slice(0, 120) || (marca ? 'menciona ' + marca : '');
         ok(resumo || marca ? { porta, titulo: tit, realm, servidor: srv, resumo, texto: [tit, realm, srv, marca].join(' ') } : null);
       });
@@ -243,15 +252,33 @@ async function webDe(h) {
   return null;
 }
 // ARP de um roteador que responde SNMP: o MAC de cada IP da rede dele (ipNetToMediaPhysAddress)
+// se a tabela antiga vier vazia, tenta a nova (ipNetToPhysicalPhysAddress, índice ifIndex.1.4.a.b.c.d), usada por Cisco,
+// Huawei e switches mais novos
 async function arpDoRoteador(ip, comunidade) {
-  try {
-    const { valores } = await snmp.percorrer(ip, comunidade, ['1.3.6.1.2.1.4.22.1.2'], { porta: config.SNMP_PORTA, timeout: 1500, repeticoes: 0, maxVbs: 30 });
-    const out = new Map();
-    for (const [o, v] of valores) { const m = /\.(\d+\.\d+\.\d+\.\d+)$/.exec(o), mac = macTxt(v); if (m && mac) out.set(m[1], mac); }
-    return out;
-  } catch { return new Map(); }
+  const out = new Map();
+  for (const [raiz, re] of [['1.3.6.1.2.1.4.22.1.2', /\.(\d+\.\d+\.\d+\.\d+)$/], ['1.3.6.1.2.1.4.35.1.4', /\.1\.4\.(\d+\.\d+\.\d+\.\d+)$/]]) {
+    try {
+      const { valores } = await snmp.percorrer(ip, comunidade, [raiz], { porta: config.SNMP_PORTA, timeout: 1500, repeticoes: 0, maxVbs: 30 });
+      for (const [o, v] of valores) { const m = re.exec(o), mac = macTxt(v); if (m && mac) out.set(m[1], mac); }
+    } catch { /* sem resposta: tenta a outra tabela */ }
+    if (out.size) break;
+  }
+  return out;
 }
-const PORTAS_ROT = [80, 443, 8080, 8443, 53, 7547, 8291, 8728, 9100, 631, 445, 3389];
+// "Testar" do campo do gateway: responde ao SNMP? o que é? quantos MACs na tabela ARP?
+async function testarSnmpRoute(req, res) {
+  if (req.method !== 'POST') { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
+  let b; try { b = await readJsonBody(req, 2000); } catch { return json(res, 400, { erro: 'Dados inválidos.' }); }
+  const ip = txt(b.ip, 15).trim(), n = ipNum(ip);
+  if (n == null || !privado(n)) return json(res, 400, { erro: 'Informe o IP interno do gateway.' });
+  const comunidade = txt(b.comunidade, 64).trim() || config.SNMP_COMUNIDADE || 'public';
+  const s = await lerSnmpRede(ip, comunidade);
+  if (!s) return json(res, 200, { ok: false, ip, erro: 'Não respondeu ao SNMP com essa comunidade (SNMP desligado, comunidade diferente ou acesso bloqueado a partir do servidor da Central).' });
+  const arp = await arpDoRoteador(ip, comunidade);
+  await audit({ acao: 'rede_snmp_teste', ipTestado: ip, arp: arp.size, ip: ipOf(req) });
+  return json(res, 200, { ok: true, ip, descr: s.descr, nome: s.nome, arp: arp.size, exemplo: [...arp].slice(0, 3).map(([i, m]) => `${i} → ${m}`) });
+}
+const PORTAS_ROT = [80, 443, 8080, 8443, 53, 7547, 8291, 8728, 9100, 631, 445, 3389, 554, 37777, 34567];
 async function identificarRoteadores(hosts, comunidade, ctl, tipo, gateway) {
   const diag = { snmpConsultados: 0, snmpResponderam: 0, web: 0, macsArp: 0, macsSnmp: 0, arpRoteadores: [] };
   // na rápida não há portas: confere as que ajudam a separar roteador, impressora e PC
@@ -262,7 +289,7 @@ async function identificarRoteadores(hosts, comunidade, ctl, tipo, gateway) {
   }
   for (const h of hosts) h.portasConferidas = true;
   // SNMP e página web só nos que não parecem impressora nem PC (o monitor nunca faz isso sozinho: só nesta varredura pedida)
-  const fila = hosts.filter(h => !h.portas.some(x => [9100, 631, 515, 445, 3389, 135].includes(x.porta)));
+  const fila = hosts.filter(h => !h.portas.some(x => [9100, 631, 515, 445, 3389, 135, 554, 37777, 34567].includes(x.porta)));
   diag.snmpConsultados = fila.length;
   const trabalhar = async () => {
     while (fila.length && !ctl.cancelada) {
@@ -379,6 +406,7 @@ const PROVAVEL = h => {
   const p = new Set(h.portas.map(x => x.porta));
   if (p.has(9100) || p.has(631) || p.has(515)) return 'impressora';
   if (p.has(3389) || p.has(445) || p.has(135) || p.has(139)) return 'computador (Windows)';
+  if (p.has(554) || p.has(37777) || p.has(34567)) return 'câmera/gravador';
   if (h.roteador) return 'roteador';
   if (h.web && WEB_NAO.test(h.web.texto)) return tipoNao(h.web.texto);
   return '';
@@ -469,4 +497,4 @@ async function redeRoute(req, res, url, id) {
   return json(res, 202, resumo(job));
 }
 
-Object.assign(module.exports, { redeRoute, roteadoresRoute, faixa, lerXmlNmap, sinaisRoteador, pontuarRoteador, marcarConfianca, normMac });
+Object.assign(module.exports, { redeRoute, roteadoresRoute, testarSnmpRoute, faixa, lerXmlNmap, sinaisRoteador, pontuarRoteador, marcarConfianca, normMac });

@@ -265,6 +265,7 @@ function regraDaRota(p, metodo) {
   if (p === '/api/receb-textos') return ver ? { mods: [], nivel: 0 } : r('config.textos'); // textos da interface: todos leem
   if (p === '/api/config') return r('config.sistema');
   if (/^\/api\/rede\/varredura(\/|$)/.test(p)) return r('rede.varredura');
+  if (p === '/api/rede/snmp-teste') return r('rede.varredura', 2);
   if (/^\/api\/rede\/roteadores(\/|$)/.test(p)) return ver ? r(['rede.varredura', 'rede.roteadores']) : r('rede.roteadores');
   if (/^\/api\/backup(\/|$)/.test(p)) return r('config.sistema', 2); // e só administrador (rotas/backup.js)
   if (/^\/api\/etiquetas-num(\/|$)/.test(p)) return r('cadastros.etiquetas');

@@ -111,6 +111,15 @@ test('roteadores: sinais e confiança', () => {
   const fone = { ip: '192.168.13.23', portas: [{ porta: 22 }, { porta: 80 }, { porta: 443 }, { porta: 7547 }], web: { resumo: 'GRP2601', texto: 'GRP2601' }, so: { tipo: 'general purpose', precisao: 95 } };
   assert.strictEqual(sinaisRoteador(fone), null, 'telefone Grandstream');
   assert.strictEqual(sinaisRoteador({ ip: '192.168.13.9', portas: [{ porta: 80 }], web: { resumo: 'R WebServer - REP', texto: 'R WebServer - REP' } }), null, 'relógio de ponto');
+  // câmeras e gravadores Intelbras: a marca sozinha não faz roteador; portas de vídeo e páginas de câmera descartam
+  const intel = (texto, portas = [{ porta: 80 }]) => ({ ip: '192.168.13.230', portas, web: { resumo: texto, texto } });
+  assert.strictEqual(sinaisRoteador(intel('Intelbras')), null, 'só a marca Intelbras');
+  assert.strictEqual(sinaisRoteador({ ...intel('Intelbras'), ip: '192.168.13.1' }), null, 'Intelbras no .1');
+  assert.strictEqual(sinaisRoteador(intel('WEB SERVICE · Intelbras')), null, 'página de câmera');
+  assert.strictEqual(sinaisRoteador(intel('Intelbras', [{ porta: 80 }, { porta: 554 }, { porta: 37777 }])), null, 'portas de vídeo');
+  assert.strictEqual(sinaisRoteador({ ip: '192.168.13.231', fabricante: 'Intelbras', portas: [{ porta: 80 }] }), null, 'placa Intelbras');
+  assert.ok(sinaisRoteador(intel('Intelbras Twibi Giga')), 'roteador Intelbras (Twibi)');
+  assert.ok(sinaisRoteador(intel('Intelbras · Wireless Router')), 'roteador Intelbras (página de roteador)');
   assert.strictEqual(sinaisRoteador({ ip: '192.168.13.106', portas: [{ porta: 9100 }, { porta: 631 }], so: { tipo: 'router', fabricante: 'Linksys', familia: 'embedded', precisao: 85 } }), null, 'impressora');
   const hosts = [
     { ip: '10.0.0.1', mac: 'AA:AA:AA:AA:AA:01', portas: [], roteador: { motivos: [] } },
@@ -168,6 +177,11 @@ test('roteador de ponta a ponta: SNMP, não cadastrado, confiável pelo MAC e MA
   assert.deepStrictEqual((await P('GET', '/api/rede/roteadores')).j.roteadores, []);
   const aud = fs.readFileSync(path.join(dir, 'audit.log'), 'utf8');
   assert.ok(/rede_roteador_confiavel/.test(aud) && /rede_roteador_alterado/.test(aud) && /rede_roteador_removido/.test(aud));
+  // "Testar" do gateway: responde, o que é e quantos MACs; comunidade errada; IP público recusado
+  const tg = await P('POST', '/api/rede/snmp-teste', { ip: '127.0.0.5', comunidade: 'segredo' });
+  assert.deepStrictEqual([tg.s, tg.j.ok, tg.j.descr, tg.j.arp, tg.j.exemplo], [200, true, 'RouterOS RB4011iGS+', 1, ['127.0.0.6 → AA:BB:CC:DD:EE:06']]);
+  assert.deepStrictEqual([(await P('POST', '/api/rede/snmp-teste', { ip: '127.0.0.5', comunidade: 'errada' })).j.ok], [false]);
+  assert.strictEqual((await P('POST', '/api/rede/snmp-teste', { ip: '8.8.8.8' })).s, 400);
   // gateway informado (fora da faixa varrida): MAC do 127.0.0.6 pela tabela ARP dele; IP público recusado
   assert.strictEqual((await P('POST', '/api/rede/varredura', { alvo: '127.0.0.6', gateway: '8.8.8.8' })).s, 400);
   const pg = await P('POST', '/api/rede/varredura', { alvo: '127.0.0.6', comunidade: 'segredo', gateway: '127.0.0.5' });
@@ -208,4 +222,13 @@ test('nmap -O: classe do equipamento', () => {
     <osmatch name="Linux 3.X" accuracy="90"><osclass type="general purpose" vendor="Linux" osfamily="Linux" osgen="3.X" accuracy="90"/></osmatch></os></host>`);
   assert.deepStrictEqual(h.so, { tipo: 'router', fabricante: 'MikroTik', familia: 'RouterOS', precisao: 96, nome: 'MikroTik RouterOS 6.X' });
   assert.ok(sinaisRoteador(h).some(m => /nmap: router MikroTik RouterOS \(96%\)/.test(m)));
+});
+
+test('ARP pela tabela nova (ipNetToPhysical) quando a antiga não existe', { timeout: 60000 }, async t => {
+  const { agente } = require('./snmp-agente');
+  const gw = await agente([['1.3.6.1.2.1.1.1.0', 's', 'Huawei S5735'], ['1.3.6.1.2.1.4.35.1.4.12.1.4.127.0.0.6', 'x', '00e0fc000006']], { comunidade: 'c', host: '127.0.0.5' });
+  t.after(() => gw.close());
+  const { P } = await servidor(t, { SNMP_PORTA: String(gw.address().port) });
+  const r = await P('POST', '/api/rede/snmp-teste', { ip: '127.0.0.5', comunidade: 'c' });
+  assert.deepStrictEqual([r.j.ok, r.j.arp, r.j.exemplo], [true, 1, ['127.0.0.6 → 00:E0:FC:00:00:06']]);
 });
