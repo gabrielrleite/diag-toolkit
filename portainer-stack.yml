@@ -7,7 +7,8 @@
 # Environment variables: UPLOAD_TOKEN e READ_TOKEN (obrigatórios); PORTA, MAX_MB, ANEXO_MAX_MB, VERSAO,
 #   OCR_MODELO, OCR_PRECISAO, MONITOR_MIN, MONITOR_DIAS (opcionais; minutos entre os pings das impressoras e
 #   dias de histórico de ping guardados), SUPRIMENTOS_HORAS (intervalo da leitura de tinta/toner por SNMP),
-#   ALERTA_WEBHOOK (URL do Teams/Google Chat/Discord/Slack/ntfy que recebe os alertas; vazio = só na tela).
+#   ALERTA_WEBHOOK (URL do Teams/Google Chat/Discord/Slack/ntfy que recebe os alertas; vazio = só na tela),
+#   REDE_NMAP (0 = não instala o nmap), REDE_FAIXAS_EXTRA (outras faixas internas para a varredura de rede).
 #
 # Serviço "ocr" (diag-ocr): lê letra à mão das folhas de recebimento com o TrOCR (ONNX Runtime, sem GPU).
 # Na 1ª execução instala as bibliotecas (~230 MB) e baixa o modelo do Hugging Face (~350 MB, q8);
@@ -36,7 +37,8 @@ services:
   diag-viewer:
     image: node:22-alpine
     container_name: diag-viewer
-    user: "1000:1000"
+    # começa como root só para instalar o nmap (varredura de rede sob demanda) e depois roda o node como
+    # usuário "node" (uid 1000), sem privilégios; o nmap recebe só a permissão de rede cap_net_raw
     depends_on:
       permissoes:
         condition: service_completed_successfully
@@ -62,7 +64,19 @@ services:
           echo "ERRO: nenhuma versão do código disponível. Verifique o acesso do servidor a codeload.github.com."
           exit 1
         fi
-        cd /app/atual && exec node server.js
+        chown -R 1000:1000 /app
+        # varredura de rede (Manutenção de TI › Varredura de rede): só roda quando alguém pede na tela.
+        # REDE_NMAP=0 não instala o nmap (a tela usa uma varredura simples, mais lenta)
+        if [ "$${REDE_NMAP}" != "0" ]; then
+          if apk add --no-cache -q nmap su-exec libcap-utils 2>/dev/null || apk add --no-cache -q nmap su-exec libcap; then
+            if setcap cap_net_raw+eip /usr/bin/nmap; then export NMAP_PRIVILEGED=1; else echo "AVISO: sem permissão de rede para o nmap; a varredura usa só conexões TCP."; fi
+          else
+            echo "AVISO: não foi possível instalar o nmap (sem acesso a dl-cdn.alpinelinux.org?); a varredura usa o modo simples."
+          fi
+        fi
+        cd /app/atual
+        if command -v su-exec >/dev/null; then exec su-exec node node server.js; fi
+        exec su -p node -s /bin/sh -c "exec node server.js"
     ports:
       - "${PORTA:-80}:8080"
     environment:
@@ -81,6 +95,10 @@ services:
       ALERTA_WEBHOOK: ${ALERTA_WEBHOOK:-}
       # backup automático diário (Configurações › Sistema › Backup). BACKUP_PASTA: cópia extra em outro disco/NAS
       BACKUP_PASTA: ${BACKUP_PASTA:-}
+      # varredura de rede sob demanda: 0 = não instala o nmap. REDE_FAIXAS_EXTRA: faixas internas fora de
+      # 10.x/172.16-31.x/192.168.x que também podem ser varridas (ex.: 100.64.0.0/10)
+      REDE_NMAP: ${REDE_NMAP:-1}
+      REDE_FAIXAS_EXTRA: ${REDE_FAIXAS_EXTRA:-}
       TZ: America/Sao_Paulo
     volumes:
       - coletas:/data
