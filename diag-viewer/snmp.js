@@ -182,7 +182,11 @@ function contadorDe(tot, unid) {
 }
 const TIPO_TXT = { 3: 'toner', 4: 'toner residual', 5: 'tinta', 6: 'cartucho de tinta', 8: 'tinta residual', 9: 'cilindro (drum)', 10: 'revelador',
   15: 'fusor', 18: 'unidade de limpeza', 20: 'unidade de transferência', 21: 'cartucho de toner' };
-const texto = v => Buffer.isBuffer(v) ? v.toString('utf8').replace(/\u0000+$/g, '').replace(/[\u0000-\u001f]/g, ' ').trim() : String(v ?? '');
+// texto do SNMP: UTF-8 quando é UTF-8 válido; senão Latin-1 (muitas impressoras, como as Ricoh, mandam "assistência" em
+// Latin-1, e lido como UTF-8 vira "assist�ncia")
+const UTF8_ERRO = Buffer.from([0xef, 0xbf, 0xbd]);
+const decodificarTexto = b => { const u = b.toString('utf8'); return u.includes('\ufffd') && !b.includes(UTF8_ERRO) ? b.toString('latin1') : u; };
+const texto = v => Buffer.isBuffer(v) ? decodificarTexto(v).replace(/\u0000+$/g, '').replace(/[\u0000-\u001f]/g, ' ').trim() : String(v ?? '');
 // item da Central diag: preto/azul/magenta/amarelo (tinta ou toner), caixa (manutenção/resíduo) ou outro (drum, fusor...)
 function classificar(desc, corante, classe, tipo) {
   const d = `${desc} ${corante}`.toLowerCase();
@@ -289,7 +293,7 @@ const GRAV_CODIGO = { toner_baixo: 'aviso', pouco_papel: 'aviso', saida_quase_ch
 const ROT_ALERTA = { tampa_aberta: 'Porta/tampa aberta', atolamento: 'Atolamento de papel', suprimento_ausente: 'Cartucho/suprimento ausente', fim_vida: 'Peça no fim da vida útil',
   vazio: 'Suprimento vazio', cheio: 'Recipiente cheio', falha: 'Falha da impressora', bandeja_ausente: 'Bandeja de entrada ausente', sem_papel: 'Sem papel', pouco_papel: 'Pouco papel',
   papel_errado: 'Papel do tamanho errado', saida_ausente: 'Bandeja de saída ausente', saida_cheia: 'Bandeja de saída cheia', sem_toner: 'Sem tinta/toner', toner_baixo: 'Tinta/toner baixo',
-  caixa_quase_cheia: 'Caixa de manutenção quase cheia', caixa_cheia: 'Caixa de manutenção cheia', saida_quase_cheia: 'Bandeja de saída quase cheia' };
+  caixa_quase_cheia: 'Caixa de manutenção quase cheia', caixa_cheia: 'Caixa de manutenção cheia', saida_quase_cheia: 'Bandeja de saída quase cheia', servico: 'Chamada de assistência técnica' };
 const DEV_STATUS = { 1: 'desconhecido', 2: 'funcionando', 3: 'com aviso', 4: 'em teste', 5: 'parada' };
 const PRT_STATUS = { 1: 'outro', 2: 'desconhecido', 3: 'pronta', 4: 'imprimindo', 5: 'aquecendo' };
 // valores lidos -> { dispositivo, impressora, erros: [{ origem: 'snmp', codigo, texto, gravidade }] } (nunca lança)
@@ -311,13 +315,24 @@ function interpretarEstado(valores) {
     if ([4, 6, 7, 10, 19, 20, 21, 23, 24, 25, 26, 27, 28, 502, 503, 504, 505, 506, 507].includes(c)) continue; // eventos: fechou, ligou, economia de energia, aquecendo, pronta...
     algumAlerta = true;
     if (ehAcessorio(d) || (g != null && !GRUPOS_IMPRESSAO.has(g))) { soAcessorio = true; continue; }
-    const codigo = COD_ALERTA[c] || (GENERICO[g] || {})[c] || (s === 3 && GRUPOS_IMPRESSAO.has(g) ? 'alerta' : '');
+    let codigo = COD_ALERTA[c] || (GENERICO[g] || {})[c] || (s === 3 && GRUPOS_IMPRESSAO.has(g) ? 'alerta' : '');
+    // chamada de assistência (ex.: Ricoh "Contactar assistência técnica: SC546"): o código fica no texto
+    if ((!codigo || codigo === 'alerta' || codigo === 'falha') && s === 3 && /assist|service|servi[çc]o t[ée]cnico|\bSC\s?\d{3}|chamada de servi/i.test(d)) codigo = 'servico';
     if (!codigo) continue; // genérico sem parte de impressão definida (ou só aviso): não é erro
     const grav = s === 3 && !GRAV_CODIGO[codigo] ? 'critico' : 'aviso';
-    add(codigo, ROT_ALERTA[codigo] || d || 'Alerta da impressora', grav, d);
+    const codSc = codigo === 'servico' && (/\b(SC\s?\d{3,4}|E-?\d{2,4})\b/i.exec(d) || [])[1]; // código de serviço no selo (ex.: SC546)
+    add(codigo, (ROT_ALERTA[codigo] || d || 'Alerta da impressora') + (codSc ? ` (${codSc.replace(/\s/g, '').toUpperCase()})` : ''), grav, d);
   }
   // "offline"/"precisa de assistência" pelos bits, quando os alertas mostram que o motivo é só um acessório: não é erro
   if (soAcessorio && !erros.some(e => e.detalhe)) for (let k = erros.length - 1; k >= 0; k--) if (['offline', 'servico'].includes(erros[k].codigo)) erros.splice(k, 1);
+  // sem repetir: "assistência" pelo bit some quando um alerta já diz qual é (ex.: SC546); "offline" pelo bit é
+  // consequência quando há outro erro (sem papel, atolamento, chamada de serviço...)
+  for (let k = erros.length - 1; k >= 0; k--) {
+    const e = erros[k];
+    if (e.detalhe) continue;
+    if (e.codigo === 'servico' && erros.some(x => x.codigo === 'servico' && x.detalhe)) erros.splice(k, 1);
+    else if (e.codigo === 'offline' && erros.some(x => x.codigo !== 'offline')) erros.splice(k, 1);
+  }
   void algumAlerta;
   if (dev === 5 && !erros.some(e => e.gravidade === 'critico')) add('parada', 'Impressora parada (erro)', 'critico');
   return { dispositivo: DEV_STATUS[dev] || '', impressora: PRT_STATUS[prt] || '', erros };

@@ -60,3 +60,20 @@ test('acessórios (leitor de cartão, fax, Wi-Fi, USB) não são erro de impress
   const vago = new Map([['1.3.6.1.2.1.43.18.1.1.2.1.1', 4], ['1.3.6.1.2.1.43.18.1.1.7.1.1', 1], ['1.3.6.1.2.1.43.18.1.1.8.1.1', Buffer.from('Some notice')]]);
   assert.deepStrictEqual(snmp.interpretarEstado(vago).erros, []);
 });
+
+test('acentos em Latin-1 (Ricoh) e sem repetir assistência/offline', () => {
+  // Ricoh: alerta em Latin-1 com o código de serviço; bits offline + assistência junto
+  const ricoh = new Map([['1.3.6.1.2.1.25.3.5.1.2.1', Buffer.from([0x03, 0x00])],
+    ['1.3.6.1.2.1.43.18.1.1.2.1.1', 3], ['1.3.6.1.2.1.43.18.1.1.4.1.1', 5], ['1.3.6.1.2.1.43.18.1.1.7.1.1', 1], ['1.3.6.1.2.1.43.18.1.1.8.1.1', Buffer.from('Contactar assistência técnica:SC546 (40800)', 'latin1')]]);
+  const e = snmp.interpretarEstado(ricoh).erros;
+  assert.deepStrictEqual(e.map(x => [x.codigo, x.texto, x.detalhe]), [['servico', 'Chamada de assistência técnica (SC546)', 'Contactar assistência técnica:SC546 (40800)']]);
+  // Epson: sem papel + bit offline -> só "sem papel"
+  const epson = new Map([['1.3.6.1.2.1.25.3.5.1.2.1', Buffer.from([0x42, 0x00])]]); // bits 1 (sem papel) e 6 (offline)
+  assert.deepStrictEqual(snmp.interpretarEstado(epson).erros.map(x => x.codigo), ['sem_papel']);
+  // só offline (nada mais): continua, como aviso
+  assert.deepStrictEqual(snmp.interpretarEstado(new Map([['1.3.6.1.2.1.25.3.5.1.2.1', Buffer.from([0x02, 0x00])]])).erros.map(x => [x.codigo, x.gravidade]), [['offline', 'aviso']]);
+  // painel em Latin-1 sem charset no cabeçalho
+  assert.deepStrictEqual(errosNoTexto(textoVisivel(Buffer.from('<p>Atolamento de papel na bandeja de saída</p>', 'latin1'), 'text/html')).map(x => x.detalhe), ['Atolamento de papel na bandeja de saída']);
+  // texto em UTF-8 continua UTF-8
+  assert.strictEqual(snmp.interpretarEstado(new Map([['1.3.6.1.2.1.43.18.1.1.2.1.1', 3], ['1.3.6.1.2.1.43.18.1.1.7.1.1', 8], ['1.3.6.1.2.1.43.18.1.1.8.1.1', Buffer.from('Atolamento na área de saída')]])).erros[0].detalhe, 'Atolamento na área de saída');
+});

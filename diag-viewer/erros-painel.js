@@ -10,7 +10,11 @@
 
 // texto visível da página (HTML ou XML), sem scripts/estilos, uma linha por bloco
 function textoVisivel(buf, tipo = '') {
-  let t = Buffer.isBuffer(buf) ? buf.toString(/charset=(iso-8859-1|latin1|windows-1252)/i.test(tipo) ? 'latin1' : 'utf8') : String(buf || '');
+  // codificação: a do cabeçalho; sem ela, UTF-8 se for válido, senão Latin-1 (páginas antigas, como as da Ricoh)
+  let t;
+  if (!Buffer.isBuffer(buf)) t = String(buf || '');
+  else if (/charset=(iso-8859-1|latin1|windows-1252)/i.test(tipo)) t = buf.toString('latin1');
+  else { t = buf.toString('utf8'); if (t.includes('\ufffd') && !/charset=utf-?8/i.test(tipo) && !buf.includes(Buffer.from([0xef, 0xbf, 0xbd]))) t = buf.toString('latin1'); }
   t = t.replace(/<(script|style|noscript)[\s\S]*?<\/\1>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/<(br|\/p|\/div|\/tr|\/li|\/h\d|\/td|\/th|\/dt|\/dd|\/option)[^>]*>/gi, '\n')
     // XML do painel (ex.: HP): o nome das marcações também diz o estado (<StatusCategory>jam</StatusCategory>)
