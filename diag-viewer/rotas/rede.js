@@ -279,8 +279,42 @@ async function testarSnmpRoute(req, res) {
   return json(res, 200, { ok: true, ip, descr: s.descr, nome: s.nome, arp: arp.size, exemplo: [...arp].slice(0, 3).map(([i, m]) => `${i} → ${m}`) });
 }
 const PORTAS_ROT = [80, 443, 8080, 8443, 53, 7547, 8291, 8728, 9100, 631, 445, 3389, 554, 37777, 34567];
+// tabela ARP do servidor (o host do Docker): quando o nmap varre a rede do próprio servidor, é o host que fala com
+// cada equipamento e guarda o MAC deles. A stack mostra esse arquivo ao container só para leitura (/host-arp);
+// sem ele (ou fora do Docker), usa a do próprio processo.
+const ARP_HOST = process.env.REDE_ARP_HOST || '/host-arp';
+async function lerArpHost() {
+  for (const arq of [ARP_HOST, '/proc/net/arp']) {
+    let txt; try { txt = await fsp.readFile(arq, 'utf8'); } catch { continue; }
+    const out = new Map();
+    for (const l of txt.split('\n').slice(1)) {
+      const [ip, , flags, mac] = l.trim().split(/\s+/);
+      if (ip && mac && (parseInt(flags, 16) & 2) && macTxt(mac)) out.set(ip, macTxt(mac));
+    }
+    return { arq, macs: out };
+  }
+  return { arq: '', macs: new Map() };
+}
+// fabricante pela lista do nmap (OUI: os 6 primeiros dígitos do MAC)
+let OUI = null;
+async function fabricanteDe(mac) {
+  if (!mac) return '';
+  if (!OUI) {
+    OUI = new Map();
+    for (const arq of ['/usr/share/nmap/nmap-mac-prefixes', '/usr/local/share/nmap/nmap-mac-prefixes']) {
+      try { for (const l of (await fsp.readFile(arq, 'utf8')).split('\n')) { const m = /^([0-9A-F]{6}) (.+)$/.exec(l); if (m) OUI.set(m[1], m[2].trim()); } break; } catch { /* sem nmap */ }
+    }
+  }
+  return OUI.get(mac.replace(/:/g, '').slice(0, 6)) || '';
+}
 async function identificarRoteadores(hosts, comunidade, ctl, tipo, gateway) {
   const diag = { snmpConsultados: 0, snmpResponderam: 0, web: 0, macsArp: 0, macsSnmp: 0, arpRoteadores: [] };
+  // MACs da rede do servidor (antes dos sinais: o fabricante da placa também conta)
+  const arpHost = await lerArpHost();
+  let doServidor = 0;
+  for (const h of hosts) if (!h.mac && arpHost.macs.has(h.ip)) { h.mac = arpHost.macs.get(h.ip); h.macFonte = 'tabela ARP do servidor'; doServidor++; }
+  for (const h of hosts) if (h.mac && !h.fabricante) h.fabricante = await fabricanteDe(h.mac);
+  diag.arpServidor = { lida: !!arpHost.arq && arpHost.arq !== '/proc/net/arp' ? 'host' : arpHost.arq ? 'container' : '', macs: doServidor };
   // na rápida não há portas: confere as que ajudam a separar roteador, impressora e PC
   if (tipo !== 'portas') {
     const fila = [...hosts];
@@ -320,6 +354,7 @@ async function identificarRoteadores(hosts, comunidade, ctl, tipo, gateway) {
     if (arp.size) diag.arpRoteadores.push(gateway);
     for (const x of hosts) if (!x.mac && arp.has(x.ip)) { x.mac = arp.get(x.ip); x.macFonte = 'tabela ARP de ' + gateway; }
   }
+  for (const h of hosts) if (h.mac && !h.fabricante) h.fabricante = await fabricanteDe(h.mac);
   diag.macsArp = hosts.filter(h => h.mac && !h.macFonte).length;
   diag.macsSnmp = hosts.filter(h => h.macFonte || (h.snmp && h.snmp.macs.length)).length;
   for (const h of hosts) delete h.portasConferidas;

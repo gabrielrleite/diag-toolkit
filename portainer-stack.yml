@@ -103,6 +103,9 @@ services:
     volumes:
       - coletas:/data
       - codigo:/app
+      # varredura de rede: tabela ARP do servidor, só leitura (MACs da rede do próprio servidor). Se o container
+      # não subir por causa desta linha, comente-a: a varredura continua funcionando, só sem esses MACs
+      - /proc/net/arp:/host-arp:ro
       # cópia do backup em outro disco ou no NAS: descomente, troque o caminho do servidor e defina BACKUP_PASTA=/backup
       # (a pasta precisa aceitar gravação do usuário 1000)
       # - /mnt/nas/central-backup:/backup
