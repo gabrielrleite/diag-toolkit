@@ -38,6 +38,8 @@ const MODULOS = [
     ['laudos', 'Laudos', 'laudos numerados e assinatura digital'],
     ['modelos', 'Modelos de laudo', 'campos, textos e numeração'],
     ['equip', 'Equipamentos', 'ficha (cadastro pelo celular) e histórico por patrimônio']]],
+  ['rede', 'Rede', 'Varredura de IPs (nmap), só quando alguém pede', [
+    ['varredura', 'Varredura de IPs', 'ver as varreduras e iniciar uma numa faixa da rede interna']]],
   ['config', 'Configurações', 'Sistema (intervalos, alertas...), textos e códigos por modelo', [
     ['sistema', 'Sistema', 'intervalos, limites, alertas, mapa e envios'],
     ['textos', 'Textos', 'nomes das abas, ajudas e campos da entrega manual'],
@@ -261,6 +263,7 @@ function regraDaRota(p, metodo) {
   if (/^\/api\/recebimentos\//.test(p)) return ver ? r('entregas') : r('entregas.lista');
   if (p === '/api/receb-textos') return ver ? { mods: [], nivel: 0 } : r('config.textos'); // textos da interface: todos leem
   if (p === '/api/config') return r('config.sistema');
+  if (/^\/api\/rede\/varredura(\/|$)/.test(p)) return r('rede.varredura');
   if (/^\/api\/backup(\/|$)/.test(p)) return r('config.sistema', 2); // e só administrador (rotas/backup.js)
   if (/^\/api\/etiquetas-num(\/|$)/.test(p)) return r('cadastros.etiquetas');
   if (/^\/api\/equipamentos(\/|$)/.test(p)) return ver ? r(['laudos.equip', 'laudos.laudos', 'cadastros.etiquetas']) : r('laudos.equip');

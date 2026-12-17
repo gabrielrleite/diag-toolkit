@@ -29,6 +29,7 @@ const NAV = [
     { k: 'coletas', t: () => 'Remoção de hardware', ic: 'chip', href: '#coletas', sub: 'Coletas do diag-hardware: linha do tempo, saúde e relatório técnico' },
     { k: 'laudos', t: () => 'Laudos de manutenção', ic: 'doc', href: '#laudos', sub: 'Laudos numerados, modelos personalizáveis e assinatura digital' },
     { k: 'equip', t: () => 'Equipamentos', ic: 'monitor', href: '#equip', sub: 'Fichas, atendimentos, coletas e laudos por patrimônio' },
+    { k: 'rede', t: () => 'Varredura de rede', ic: 'busca', href: '#rede', sub: 'Quem responde numa faixa de IPs (nmap), só quando pedido, cruzado com o cadastro' },
   ] },
   { g: '', itens: [
     { k: 'config', t: () => 'Configurações', ic: 'engrenagem', href: '#config', sub: 'Intervalos, limites, alertas, textos, OCR, códigos e mais' },
@@ -41,7 +42,7 @@ const valor = v => typeof v === 'function' ? v() : v;
 // permissão ("modulo.subseção") de cada item do menu; sem permissão = todos veem
 const NAV_MOD = { impressoras: 'impressoras.status', suprimentos: 'impressoras.suprimentos', trocas: 'impressoras.trocas', contadores: 'impressoras.contadores', unidades: ['impressoras.unidades', 'impressoras.status'], intensivo: 'impressoras.intensivo', estoque: 'estoque',
   entregas: 'entregas.lista', nova: 'entregas.nova', importar: 'entregas.importar', locais: 'cadastros.locais', selbs: 'cadastros.selbs', coletas: 'coletas.coletas',
-  laudos: 'laudos.laudos', equip: 'laudos.equip', etiquetas: ['impressoras', 'cadastros', 'laudos.equip'], auditoria: ['auditoria.auditoria', 'auditoria.arquivo'], downloads: 'coletas.downloads' };
+  laudos: 'laudos.laudos', equip: 'laudos.equip', rede: 'rede.varredura', etiquetas: ['impressoras', 'cadastros', 'laudos.equip'], auditoria: ['auditoria.auditoria', 'auditoria.arquivo'], downloads: 'coletas.downloads' };
 // Configurações: aparece com qualquer parte liberada (sistema, textos, códigos, downloads, OCR, modelos, usuários)
 const CFG_PERMS = ['config', 'entregas.treino', 'laudos.modelos', 'usuarios.usuarios', 'usuarios.visitante'];
 // ocultos por padrão (definido em Usuários): some do menu/Início, mas o acesso continua; "Mostrar ocultos" no fim do menu
@@ -71,7 +72,7 @@ function navChave(hash = location.hash) {
   const [mod, ...resto] = h.split('/'), arg = resto.join('/'), sub = arg.split('~')[0];
   if (!mod || mod === 'inicio') return 'inicio';
   if (['laudos', 'laudo', 'modelos', 'modelo'].includes(mod)) return 'laudos';
-  if (['coletas', 'equip', 'config', 'auditoria'].includes(mod)) return mod;
+  if (['coletas', 'equip', 'config', 'auditoria', 'rede'].includes(mod)) return mod;
   if (mod.split('~')[0] === 'etiquetas' || mod === 'etiqueta') return 'etiquetas';
   if (mod !== 'receb') return 'inicio';
   return { '': 'entregas', manual: 'nova', importar: 'importar', 'relatorio-trocas': 'trocas', textos: 'config', treino: 'config', codigos: 'config' }[sub]

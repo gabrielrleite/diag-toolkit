@@ -33,6 +33,7 @@ const { camposEntregaRoute, entregaManualRoute, loteRoute, recebRoute } = requir
 const { buscaLugarRoute, cepRoute, locaisRoute, posicaoLocalRoute, textosRoute } = require('./rotas/locais');
 const { selbsRoute } = require('./rotas/selbs');
 const { monitorRoute } = require('./rotas/monitor');
+const { redeRoute } = require('./rotas/rede');
 const { suprimentosRoute } = require('./rotas/suprimentos');
 const { coletoresRoute, envioDiretoRoute } = require('./rotas/coletores');
 const { estoqueRoute } = require('./rotas/estoque');
@@ -160,6 +161,8 @@ const server = http.createServer(async (req, res) => {
     if (su) return await suprimentosRoute(req, res, url, su[1]);
     const mo = p.match(/^\/api\/monitor(?:\/(verificar|pausa|historico|quedas|alertas|alerta-teste|status-paginas))?$/);
     if (mo) return await monitorRoute(req, res, url, mo[1]);
+    const rv = p.match(/^\/api\/rede\/varredura(?:\/([0-9a-f]{10}))?$/);
+    if (rv) return await redeRoute(req, res, url, rv[1]);
     const co = p.match(/^\/api\/coletores(?:\/([^/]+)(?:\/(pacote\.zip|chave))?)?$/);
     if (co) return await coletoresRoute(req, res, url, co[1], co[2]);
     const sc = p.match(/^\/api\/receb-selbs(?:\/([^/]+))?$/);

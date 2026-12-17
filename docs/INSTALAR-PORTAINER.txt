@@ -384,6 +384,28 @@ Cópia completa do volume (inclui as coletas originais; terminal do servidor):
 
 
 -------------------------------------------------------------------------------
+VARREDURA DE REDE (Manutenção de TI > Varredura de rede)
+-------------------------------------------------------------------------------
+Mostra quais IPs respondem numa faixa e o que já está cadastrado em cada um.
+Só roda quando alguém pede na tela (nunca sozinha), uma de cada vez, em faixas
+da rede interna (10.x, 172.16-31.x, 192.168.x) e com no máximo 1024 IPs.
+Quem pode: permissão "Rede > Varredura de IPs" (Usuários); administradores já têm.
+
+Stack do método A (portainer-stack.yml): a cada início o container instala o
+nmap (dl-cdn.alpinelinux.org) e dá a ele só a permissão de rede cap_net_raw;
+o servidor continua rodando como usuário "node" (uid 1000), sem privilégios.
+  REDE_NMAP=0            não instala o nmap (a tela usa uma varredura simples:
+                         ping + conexão nas portas comuns, mais lenta)
+  REDE_FAIXAS_EXTRA=...  outras faixas internas aceitas, ex.: 100.64.0.0/10
+Sem acesso ao repositório do Alpine, o log mostra um AVISO e a tela usa a
+varredura simples. Método B (stack manual): sem nmap, também varredura simples.
+
+O container está na rede "bridge" do Docker: o nmap chega às outras redes pelo
+servidor, então o fabricante da placa de rede (MAC) só aparece para os
+equipamentos da mesma rede do servidor. Faixas que o servidor não alcança (outro
+provedor, unidade remota) não podem ser varridas daqui.
+
+-------------------------------------------------------------------------------
 PROBLEMAS COMUNS
 -------------------------------------------------------------------------------
 "Cannot find module '/app/server.js'"  -> código não está em /opt/diag-viewer.

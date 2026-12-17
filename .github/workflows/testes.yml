@@ -35,5 +35,10 @@ jobs:
         run: |
           for f in *.js lib/*.js rotas/*.js test/*.js web/*.js; do node --check "$f" || exit 1; done
 
+      # a varredura de rede (rede.test.js) testa com o nmap, sem privilégio (só TCP), e com a varredura simples
+      - name: nmap
+        run: |
+          sudo apt-get install -y -q nmap || echo "sem nmap, o teste usa a varredura simples"
+
       - name: Testes
         run: node --test test/*.test.js
