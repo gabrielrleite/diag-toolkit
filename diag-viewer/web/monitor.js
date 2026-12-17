@@ -455,9 +455,9 @@ function barra24h(faixas) {
 const legendaStatus = () => `<div class="mon-legenda"><span><i class="on"></i>online</span><span><i class="parc"></i>parcial</span><span><i class="off"></i>fora do ar</span><span><i class="nd"></i>sem dados / pausada</span></div>`;
 
 // "Organizar por" da lista de impressoras (lembrado no aparelho); vazio (sem dado) vai sempre para o fim
-const IMP_ORDENS = { situacao: 'Situação (fora do ar primeiro)', selb: 'SELB', nome: 'Nome / modelo', ip: 'IP', local: 'Local', resposta: 'Tempo de resposta',
+const IMP_ORDENS = { situacao: 'Situação (fora do ar primeiro)', erros: 'Erros (mais graves primeiro)', selb: 'SELB', nome: 'Nome / modelo', ip: 'IP', local: 'Local', resposta: 'Tempo de resposta',
   d24: 'Disponibilidade 24 h', d7: 'Disponibilidade 7 dias', quedas: 'Quedas (7 dias)', suprimento: 'Suprimento mais baixo' };
-const IMP_ORD = (() => { let o = {}; try { o = JSON.parse(localStorage.getItem('diagImpOrdem') || '{}'); } catch { /* sem armazenamento */ } return { ordem: IMP_ORDENS[o.ordem] ? o.ordem : 'situacao', inv: !!o.inv, q: '', faixa: String(o.faixa || ''), de: String(o.de || ''), ate: String(o.ate || '') }; })();
+const IMP_ORD = (() => { let o = {}; try { o = JSON.parse(localStorage.getItem('diagImpOrdem') || '{}'); } catch { /* sem armazenamento */ } return { ordem: IMP_ORDENS[o.ordem] ? o.ordem : 'situacao', inv: !!o.inv, soErro: o.soErro || '', q: '', faixa: String(o.faixa || ''), de: String(o.de || ''), ate: String(o.ate || '') }; })();
 // faixa de IP (sempre 192.168.x.x): "" = todas; "59" = 192.168.59.x; "p" = personalizada de/até (x.y)
 const ipNum = ip => { const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(String(ip || '').trim()); return m ? ((+m[1] * 256 + +m[2]) * 256 + +m[3]) * 256 + +m[4] : null; };
 // "59.10" -> 192.168.59.10; "59" -> 192.168.59.0 (de) / 192.168.59.255 (até); também aceita o IP inteiro
@@ -474,6 +474,8 @@ function ordenarImps(imps, ordem, inv) {
   const foraPrimeiro = i => (i.online === false && !i.pausada ? 0 : i.pausada ? 3 : temErroCritico(i) ? 1 : 2); // fora do ar, com erro, ok, pausada
   const val = {
     situacao: i => foraPrimeiro(i), selb: i => i.selb, nome: i => nomeImp(i).toLowerCase(), ip: i => i.ip ? ipChave(i.ip) : null, local: i => localImp(i).toLowerCase() || null,
+    // erros: críticos antes dos avisos, mais erros antes; sem erro vai para o fim
+    erros: i => { const l = (!i.pausada && i.erros) || []; if (!l.length) return null; return -(l.filter(e => e.gravidade === 'critico').length * 100 + l.length); },
     resposta: i => i.online && i.ms != null ? i.ms : null, d24: i => i.d24, d7: i => i.d7, quedas: i => i.quedas7 || 0, suprimento: i => { const m = menorNivel(supDe(i.selb)); return m > 100 ? null : m; },
   }[ordem] || (i => i.selb);
   // quedas: mais quedas primeiro; disponibilidade: pior primeiro; os demais em ordem crescente
@@ -537,6 +539,9 @@ async function renderImpressoras(arg = '') {
           <option value="p" ${IMP_ORD.faixa === 'p' ? 'selected' : ''}>personalizada…</option></select></label>
         <span class="imp-faixa" id="impFaixaP" ${IMP_ORD.faixa === 'p' ? '' : 'hidden'}><span class="muted">192.168.</span><input id="impDe" inputmode="decimal" placeholder="59.1" value="${esc(IMP_ORD.de)}" aria-label="IP inicial (192.168.)">
           <span class="muted">até 192.168.</span><input id="impAte" inputmode="decimal" placeholder="59.100" value="${esc(IMP_ORD.ate)}" aria-label="IP final (192.168.)"></span>
+        <label>Mostrar <select id="impSoErro"><option value="">todas</option>
+          <option value="erro" ${IMP_ORD.soErro === 'erro' ? 'selected' : ''}>só com erro (${imps.filter(temErroCritico).length})</option>
+          <option value="qualquer" ${IMP_ORD.soErro === 'qualquer' ? 'selected' : ''}>com erro ou aviso (${imps.filter(i => !i.pausada && (i.erros || []).length).length})</option></select></label>
         <label>Organizar por <select id="impOrdem">${Object.entries(IMP_ORDENS).map(([v, t]) => `<option value="${v}" ${IMP_ORD.ordem === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <button type="button" class="btn ghost small" id="impInv" aria-pressed="${IMP_ORD.inv}" title="Inverter a ordem">${IMP_ORD.inv ? '↑ invertida' : '↓ normal'}</button>
         <span class="muted" id="impConta"></span></div>
@@ -570,16 +575,18 @@ async function renderImpressoras(arg = '') {
   const desenhar = () => {
     if (!corpo) return;
     const q = semAcento(IMP_ORD.q.trim());
-    const lista = ordenarImps(imps, IMP_ORD.ordem, IMP_ORD.inv).filter(i => naFaixa(i.ip) && (!q || semAcento([i.selb, nomeImp(i), i.ip, localImp(i)].join(' ')).includes(q)));
+    const soErro = i => IMP_ORD.soErro === 'erro' ? temErroCritico(i) : IMP_ORD.soErro === 'qualquer' ? !i.pausada && (i.erros || []).length > 0 : true;
+    const lista = ordenarImps(imps, IMP_ORD.ordem, IMP_ORD.inv).filter(i => naFaixa(i.ip) && soErro(i) && (!q || semAcento([i.selb, nomeImp(i), i.ip, localImp(i)].join(' ')).includes(q)));
     corpo.innerHTML = lista.length ? lista.map(i => linhaImp(i, D)).join('') : `<tr><td colspan="8" class="muted">Nenhuma impressora ${IMP_ORD.q ? `com "${esc(IMP_ORD.q)}"` : ''}${IMP_ORD.faixa ? ' nessa faixa de IP' : ''}.</td></tr>`;
-    $('#impConta').textContent = q || IMP_ORD.faixa ? `${lista.length} de ${imps.length}` : '';
+    $('#impConta').textContent = q || IMP_ORD.faixa || IMP_ORD.soErro ? `${lista.length} de ${imps.length}` : '';
     ligarPausa(corpo, () => renderImpressoras());
   };
-  const guardar = () => { try { localStorage.setItem('diagImpOrdem', JSON.stringify({ ordem: IMP_ORD.ordem, inv: IMP_ORD.inv, faixa: IMP_ORD.faixa, de: IMP_ORD.de, ate: IMP_ORD.ate })); } catch { /* sem armazenamento */ } };
+  const guardar = () => { try { localStorage.setItem('diagImpOrdem', JSON.stringify({ ordem: IMP_ORD.ordem, inv: IMP_ORD.inv, soErro: IMP_ORD.soErro, faixa: IMP_ORD.faixa, de: IMP_ORD.de, ate: IMP_ORD.ate })); } catch { /* sem armazenamento */ } };
   if (corpo) {
     corpo.addEventListener('click', e => { const tr = e.target.closest('tr[data-imp]'); if (!tr || e.target.closest('a, button, details')) return; location.hash = 'receb/impressoras~' + encodeURIComponent(tr.dataset.imp); });
     $('#impQ').addEventListener('input', e => { IMP_ORD.q = e.target.value; desenhar(); });
     $('#impOrdem').addEventListener('change', e => { IMP_ORD.ordem = e.target.value; guardar(); desenhar(); });
+    $('#impSoErro').addEventListener('change', e => { IMP_ORD.soErro = e.target.value; guardar(); desenhar(); });
     $('#impFaixa').addEventListener('change', e => { IMP_ORD.faixa = e.target.value; $('#impFaixaP').hidden = IMP_ORD.faixa !== 'p'; if (IMP_ORD.faixa === 'p') $('#impDe').focus(); guardar(); desenhar(); });
     const faixaP = () => { IMP_ORD.de = $('#impDe').value; IMP_ORD.ate = $('#impAte').value; const ok = v => !v.trim() || ipDaFaixa(v) != null;
       $('#impDe').classList.toggle('invalido', !ok(IMP_ORD.de)); $('#impAte').classList.toggle('invalido', !ok(IMP_ORD.ate)); guardar(); desenhar(); };
