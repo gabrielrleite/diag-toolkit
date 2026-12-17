@@ -6,7 +6,12 @@
   Usa o nmap quando está instalado (a stack instala no container; NMAP_PRIVILEGED=1 quando o nmap tem a permissão
   de rede); sem ele, uma varredura simples própria (ping + conexão nas portas comuns).
   Resultado cruzado com o cadastro: SELB da rede da Central (IP) e fichas de equipamento (IP ou nome do PC).
-  Dados em DATA/rede/varreduras.json (últimas 20). Rotas: /api/rede/varredura[/:id] (GET, POST, DELETE).
+  Roteadores: identificados por sinais somados (SNMP do próprio equipamento — encaminha pacotes, sistema de roteador —,
+  fabricante da placa de rede, portas de administração, nome, IP .1/.254) e conferidos com a lista dos confiáveis,
+  pelo MAC quando se sabe (ARP na mesma rede do servidor, ou as placas que o próprio roteador informa por SNMP) e,
+  sem MAC, pelo IP. A confiança é calculada na hora de mostrar: cadastrar depois vale para as varreduras antigas.
+  Dados em DATA/rede/varreduras.json (últimas 20) e DATA/rede/roteadores.json (confiáveis).
+  Rotas: /api/rede/varredura[/:id] (GET, POST, DELETE) e /api/rede/roteadores[/:id] (GET, POST, PUT, DELETE).
 */
 const fsp = require('fs').promises;
 const path = require('path');
@@ -18,10 +23,14 @@ const { DATA, audit, ipOf, json, readJsonBody, txt, withLock, writeJsonAtomic } 
 const { lerSelbsCad } = require('./selbs');
 const { lerLocais } = require('./locais');
 const { lerEquipamentos } = require('./equipamentos');
+const snmp = require('../snmp');
+const config = require('../lib/config'); // SNMP_COMUNIDADE, SNMP_PORTA (lidos na hora)
 
 const ARQ = path.join(DATA, 'rede', 'varreduras.json');
+const ROT_ARQ = path.join(DATA, 'rede', 'roteadores.json');
 const MAX_IPS = 1024, GUARDAR = 20;
-const PORTAS = [21, 22, 23, 80, 135, 139, 443, 445, 515, 631, 3389, 5900, 8080, 9100];
+// 53 DNS, 7547 TR-069 (roteador de provedor), 8291/8728 MikroTik (Winbox/API), 8443 administração web
+const PORTAS = [21, 22, 23, 53, 80, 135, 139, 443, 445, 515, 631, 3389, 5900, 7547, 8080, 8291, 8443, 8728, 9100];
 let atual = null; // varredura em andamento: { job, filho, cancelar }
 
 // ---- faixa: "192.168.12.0/24", "192.168.12.10-50", "192.168.12.10-192.168.12.80" ou um IP
@@ -124,11 +133,134 @@ async function varreduraSimples(job, fx, ctl) {
   return hosts;
 }
 
+// ---- roteadores: sinais somados (3 ou mais = provável roteador)
+const FAB_ROTEADOR = /mikrotik|routerboard|ubiquiti|tp-?link|mercusys|intelbras|huawei|cisco|juniper|fortinet|aruba|d-?link|netgear|zyxel|tenda|multilaser|draytek|ruckus|sonicwall|netgate|zte|nokia|furukawa|greatwall|linksys|edgecore|datacom|sagemcom|askey|arcadyan|technicolor|sophos/i;
+const SO_ROTEADOR = /routeros|mikrotik|cisco ios|ios-xe|nx-os|junos|edgeos|edgeswitch|unifi|pfsense|opnsense|fortigate|fortios|huawei versatile|\bvrp\b|openwrt|dd-wrt|tp-link|intelbras|draytek|sonicos|vyos|routerboard/i;
+const NOME_ROTEADOR = /(^|[^a-z])(router|roteador|gateway|gw|mikrotik|ubnt|unifi|fw|firewall|pfsense|opnsense|fortigate|rb\d+)([^a-z]|$)/i;
+const macTxt = v => {
+  const h = Buffer.isBuffer(v) ? v.toString('hex') : String(v || '').replace(/[^0-9a-f]/gi, '');
+  return h.length === 12 && !/^0+$|^f+$/i.test(h) ? h.toUpperCase().match(/../g).join(':') : '';
+};
+const textoSnmp = v => Buffer.isBuffer(v) ? v.toString('utf8').replace(/[\u0000-\u001f]+/g, ' ').trim() : String(v ?? '');
+// SNMP do próprio equipamento: sysDescr, sysName, sysServices, ipForwarding e as placas de rede (ifPhysAddress)
+async function lerSnmpRede(ip, comunidade) {
+  try {
+    const { valores } = await snmp.percorrer(ip, comunidade, ['1.3.6.1.2.1.1', '1.3.6.1.2.1.4.1', '1.3.6.1.2.1.2.2.1.6'], { porta: config.SNMP_PORTA, timeout: 900, repeticoes: 0, maxVbs: 20 });
+    const g = o => valores.get(o);
+    const macs = [...new Set([...valores].filter(([o]) => o.startsWith('1.3.6.1.2.1.2.2.1.6.')).map(([, v]) => macTxt(v)).filter(Boolean))].slice(0, 16);
+    return { descr: textoSnmp(g('1.3.6.1.2.1.1.1.0')).slice(0, 200), nome: textoSnmp(g('1.3.6.1.2.1.1.5.0')).slice(0, 80),
+      servicos: +g('1.3.6.1.2.1.1.7.0') || 0, encaminha: g('1.3.6.1.2.1.4.1.0') === 1, macs };
+  } catch { return null; }
+}
+function sinaisRoteador(h) {
+  const p = new Set(h.portas.map(x => x.porta)), s = h.snmp, mot = [];
+  let pts = 0;
+  const soma = (n, m) => { pts += n; mot.push(m); };
+  if (s && s.encaminha) soma(3, 'SNMP: roteamento ligado (ipForwarding)');
+  else if (s && (s.servicos & 4) && !(s.servicos & 64)) soma(3, 'SNMP: equipamento de camada 3 (sysServices)');
+  if (s && SO_ROTEADOR.test(s.descr)) soma(3, 'SNMP: ' + s.descr.slice(0, 60));
+  if (h.fabricante && FAB_ROTEADOR.test(h.fabricante)) soma(2, 'fabricante da placa: ' + h.fabricante);
+  if (p.has(8291) || p.has(8728)) soma(3, 'porta de administração MikroTik (8291/8728)');
+  if (p.has(7547)) soma(2, 'porta 7547 (roteador de provedor, TR-069)');
+  if (p.has(53)) soma(1, 'servidor DNS (porta 53)');
+  if (NOME_ROTEADOR.test(h.nome || '') || (s && NOME_ROTEADOR.test(s.nome))) soma(1, 'nome: ' + (s && NOME_ROTEADOR.test(s.nome) ? s.nome : h.nome));
+  const fim = ipNum(h.ip) & 255;
+  if (fim === 1 || fim === 254) soma(1, 'IP terminado em .' + fim + ' (comum para o gateway)');
+  if (p.has(9100) || p.has(631) || p.has(515) || p.has(445) || p.has(3389) || p.has(135)) pts -= 5; // impressora ou PC
+  return pts >= 3 ? mot : null;
+}
+async function identificarRoteadores(hosts, comunidade, ctl) {
+  // SNMP só nos que não parecem impressora nem PC (o monitor nunca faz isso sozinho: só nesta varredura pedida)
+  const fila = hosts.filter(h => !h.portas.some(x => [9100, 631, 515, 445, 3389, 135].includes(x.porta)));
+  const trabalhar = async () => { while (fila.length && !ctl.cancelada) { const h = fila.shift(); const s = await lerSnmpRede(h.ip, comunidade); if (s) h.snmp = s; } };
+  await Promise.all(Array.from({ length: Math.min(32, fila.length) }, trabalhar));
+  for (const h of hosts) {
+    const mot = sinaisRoteador(h);
+    if (mot) h.roteador = { motivos: mot };
+  }
+}
+
+// ---- roteadores confiáveis
+const normMac = v => macTxt(String(v || '').replace(/[^0-9a-f]/gi, ''));
+async function lerRoteadores() { try { return JSON.parse(await fsp.readFile(ROT_ARQ, 'utf8')); } catch { return { roteadores: [] }; } }
+async function gravarRoteadores(db) { await fsp.mkdir(path.dirname(ROT_ARQ), { recursive: true }); await writeJsonAtomic(ROT_ARQ, db); }
+// confiança de cada host, na hora de mostrar (cadastrar depois vale para as varreduras antigas)
+function marcarConfianca(hosts, lista) {
+  let desconhecidos = 0, macDiferente = 0;
+  const out = (hosts || []).map(h => {
+    const macs = [...new Set([h.mac, ...((h.snmp && h.snmp.macs) || [])].filter(Boolean))];
+    const porMac = lista.find(t => t.mac && macs.includes(t.mac));
+    const porIp = !porMac && lista.find(t => t.ip && t.ip === h.ip);
+    let confianca = null;
+    if (porMac) confianca = { estado: 'confiavel', id: porMac.id, nome: porMac.nome, por: 'mac', ...(porMac.ip && porMac.ip !== h.ip ? { aviso: `cadastrado com o IP ${porMac.ip}` } : {}) };
+    else if (porIp && porIp.mac && macs.length) { confianca = { estado: 'mac_diferente', id: porIp.id, nome: porIp.nome, aviso: `o roteador confiável deste IP tem o MAC ${porIp.mac}; respondeu ${macs.join(', ')}` }; macDiferente++; }
+    else if (porIp) confianca = { estado: 'confiavel', id: porIp.id, nome: porIp.nome, por: 'ip' };
+    else if (h.roteador) { confianca = { estado: 'desconhecido' }; desconhecidos++; }
+    return confianca ? { ...h, confianca } : h;
+  });
+  return { hosts: out, roteadores: { desconhecidos, macDiferente } };
+}
+// visto pela última vez (atualiza a lista dos confiáveis no fim de cada varredura)
+async function anotarVistos(job) {
+  await withLock('rede-roteadores', async () => {
+    const db = await lerRoteadores();
+    const { hosts } = marcarConfianca(job.hosts, db.roteadores);
+    let mudou = false;
+    for (const h of hosts) {
+      const t = h.confianca && h.confianca.estado === 'confiavel' && db.roteadores.find(x => x.id === h.confianca.id);
+      if (t) { t.visto = { em: job.fim, ip: h.ip, varredura: job.id }; mudou = true; }
+    }
+    if (mudou) await gravarRoteadores(db);
+  });
+}
+function sanitizeRoteador(b) {
+  const t = (k, max) => txt(b && b[k], max).replace(/[\r\n\t]+/g, ' ').trim();
+  const ipv = t('ip', 15);
+  return { nome: t('nome', 80), mac: normMac(b && b.mac), ip: ipNum(ipv) != null ? ipv : '', local: t('local', 160), obs: txt(b && b.obs, 500).trim() };
+}
+async function roteadoresRoute(req, res, url, id) {
+  const ip = ipOf(req), por = req.acesso && req.acesso.usuario ? req.acesso.usuario.login : '';
+  if (req.method === 'GET') { req.resume(); return json(res, 200, await lerRoteadores()); }
+  if (req.method === 'DELETE' && id) {
+    req.resume();
+    const r = await withLock('rede-roteadores', async () => {
+      const db = await lerRoteadores(), t = db.roteadores.find(x => x.id === id);
+      if (!t) return null;
+      db.roteadores = db.roteadores.filter(x => x.id !== id); await gravarRoteadores(db); return t;
+    });
+    if (!r) return json(res, 404, { erro: 'Roteador não encontrado.' });
+    await audit({ acao: 'rede_roteador_removido', nome: r.nome, mac: r.mac, ipRoteador: r.ip, ip });
+    return json(res, 200, { ok: true });
+  }
+  if (!((req.method === 'POST' && !id) || (req.method === 'PUT' && id))) { req.resume(); return json(res, 405, { erro: 'Método não permitido.' }); }
+  let b; try { b = await readJsonBody(req, 5000); } catch { return json(res, 400, { erro: 'Dados inválidos.' }); }
+  const novo = sanitizeRoteador(b);
+  if (b && b.mac && !novo.mac) return json(res, 400, { erro: 'MAC inválido. Ex.: 64:D1:54:12:34:56.' });
+  if (!novo.mac && !novo.ip) return json(res, 400, { erro: 'Informe o MAC (recomendado) ou o IP do roteador.' });
+  if (!novo.nome) novo.nome = novo.mac || novo.ip;
+  const r = await withLock('rede-roteadores', async () => {
+    const db = await lerRoteadores();
+    const i = id ? db.roteadores.findIndex(x => x.id === id) : -1;
+    if (id && i < 0) return { s: 404, erro: 'Roteador não encontrado.' };
+    const outro = db.roteadores.find((x, k) => k !== i && ((novo.mac && x.mac === novo.mac) || (!novo.mac && !x.mac && novo.ip && x.ip === novo.ip)));
+    if (outro) return { s: 409, erro: `Já cadastrado como confiável: ${outro.nome}.` };
+    const reg = id ? { ...db.roteadores[i], ...novo, alterado: new Date().toISOString(), alteradoPor: por }
+      : { id: crypto.randomBytes(5).toString('hex'), ...novo, criado: new Date().toISOString(), por };
+    if (id) db.roteadores[i] = reg; else db.roteadores.push(reg);
+    await gravarRoteadores(db);
+    return { s: id ? 200 : 201, reg };
+  });
+  if (r.erro) return json(res, r.s, { erro: r.erro });
+  await audit({ acao: id ? 'rede_roteador_alterado' : 'rede_roteador_confiavel', nome: r.reg.nome, mac: r.reg.mac, ipRoteador: r.reg.ip, ip });
+  return json(res, r.s, r.reg);
+}
+
 // ---- cadastro: o que já se sabe de cada IP
 const PROVAVEL = h => {
   const p = new Set(h.portas.map(x => x.porta));
   if (p.has(9100) || p.has(631) || p.has(515)) return 'impressora';
   if (p.has(3389) || p.has(445) || p.has(135) || p.has(139)) return 'computador (Windows)';
+  if (h.roteador) return 'roteador';
   return '';
 };
 async function cruzar(hosts) {
@@ -147,8 +279,9 @@ async function cruzar(hosts) {
 
 // ---- histórico
 async function lerHist() { try { return JSON.parse(await fsp.readFile(ARQ, 'utf8')); } catch { return { varreduras: [] }; } }
-const resumo = j => ({ id: j.id, alvo: j.alvo, faixa: j.faixa, n: j.n, tipo: j.tipo, local: j.local, por: j.por, inicio: j.inicio, fim: j.fim || null, estado: j.estado,
-  progresso: j.progresso, metodo: j.metodo, encontrados: j.hosts ? j.hosts.length : null, erro: j.erro || '' });
+const resumo = (j, lista) => ({ id: j.id, alvo: j.alvo, faixa: j.faixa, n: j.n, tipo: j.tipo, local: j.local, por: j.por, inicio: j.inicio, fim: j.fim || null, estado: j.estado,
+  progresso: j.progresso, metodo: j.metodo, encontrados: j.hosts ? j.hosts.length : null, erro: j.erro || '',
+  ...(lista && j.hosts ? { roteadores: marcarConfianca(j.hosts, lista).roteadores } : {}) });
 async function guardar(job) {
   await withLock('rede-varreduras', async () => {
     const h = await lerHist();
@@ -171,14 +304,16 @@ async function redeRoute(req, res, url, id) {
   const ip = ipOf(req), por = req.acesso && req.acesso.usuario ? req.acesso.usuario.login : '';
   if (req.method === 'GET' && !id) {
     req.resume();
-    const h = await lerHist(), info = await nmapDisponivel();
-    return json(res, 200, { nmap: info, maxIps: MAX_IPS, portas: PORTAS, andamento: atual && atual.job.estado === 'rodando' ? resumo(atual.job) : null, varreduras: (atual ? [atual.job, ...h.varreduras.filter(x => x.id !== atual.job.id)] : h.varreduras).map(resumo), sugestoes: await sugestoes() });
+    const h = await lerHist(), info = await nmapDisponivel(), lista = (await lerRoteadores()).roteadores;
+    return json(res, 200, { nmap: info, maxIps: MAX_IPS, portas: PORTAS, andamento: atual && atual.job.estado === 'rodando' ? resumo(atual.job) : null,
+      varreduras: (atual ? [atual.job, ...h.varreduras.filter(x => x.id !== atual.job.id)] : h.varreduras).map(j => resumo(j, lista)), sugestoes: await sugestoes() });
   }
   if (req.method === 'GET') {
     req.resume();
-    if (atual && atual.job.id === id) return json(res, 200, atual.job);
-    const j = (await lerHist()).varreduras.find(x => x.id === id);
-    return j ? json(res, 200, j) : json(res, 404, { erro: 'Varredura não encontrada.' });
+    const j = atual && atual.job.id === id ? atual.job : (await lerHist()).varreduras.find(x => x.id === id);
+    if (!j) return json(res, 404, { erro: 'Varredura não encontrada.' });
+    if (!j.hosts) return json(res, 200, j);
+    return json(res, 200, { ...j, ...marcarConfianca(j.hosts, (await lerRoteadores()).roteadores) });
   }
   if (req.method === 'DELETE' && id) {
     req.resume();
@@ -193,18 +328,23 @@ async function redeRoute(req, res, url, id) {
   const job = { id: crypto.randomBytes(5).toString('hex'), alvo: txt(b.alvo, 60).trim(), faixa: fx.txt, n: fx.n, tipo: b.tipo === 'portas' ? 'portas' : 'rapida', local: txt(b.local, 160).trim(),
     por, inicio: new Date().toISOString(), estado: 'rodando', progresso: 0, metodo: info.ok ? `nmap ${info.versao}${info.privilegiado ? '' : ' (sem privilégio: TCP)'}` : 'varredura simples (nmap não instalado)', hosts: null };
   const ctl = { cancelada: false };
+  // comunidade SNMP para ler os roteadores: a do formulário (não fica guardada) ou a padrão das impressoras
+  const comunidade = txt(b.comunidade, 64).trim() || config.SNMP_COMUNIDADE || 'public';
   atual = { job, ctl };
   await audit({ acao: 'rede_varredura', faixa: fx.txt, ips: fx.n, tipo: job.tipo, local: job.local, ip });
   (async () => {
     try {
       const hosts = info.ok ? await rodarNmap(job, fx, info, ctl) : await varreduraSimples(job, fx, ctl);
+      if (!ctl.cancelada) { job.fase = 'roteadores'; await identificarRoteadores(hosts, comunidade, ctl); }
       job.hosts = await cruzar(hosts); job.estado = 'concluida';
     } catch (e) { job.estado = ctl.cancelada ? 'cancelada' : 'erro'; job.erro = ctl.cancelada ? '' : e.message; job.hosts = job.hosts || []; }
     job.progresso = 100; job.fim = new Date().toISOString();
+    delete job.fase;
     await guardar(job).catch(e => console.error('varredura:', e.message));
+    if (job.estado === 'concluida') await anotarVistos(job).catch(e => console.error('varredura (roteadores):', e.message));
     atual = null;
   })();
   return json(res, 202, resumo(job));
 }
 
-Object.assign(module.exports, { redeRoute, faixa, lerXmlNmap });
+Object.assign(module.exports, { redeRoute, roteadoresRoute, faixa, lerXmlNmap, sinaisRoteador, marcarConfianca, normMac });

@@ -56,7 +56,7 @@ impressoras ◀── ping / SNMP ──────    diag-ocr (opcional, TrOC
 | `rotas/ocr.js`, `rotas/treino.js` | Repasse ao diag-ocr e modo treinamento. |
 | `rotas/coleta-site.js`, `rotas/downloads.js` | Pacote de coleta e downloads personalizados. |
 | `rotas/coletores.js`, `coletor-cifra.js` | Unidades (impressoras de outras redes): cadastro, pacote do coletor, envio direto `POST /coletor/:id`, leitura da caixa postal (ntfy) e lista cifrada de volta; envelope AES-256-CBC + HMAC. O coletor fica em `web/coletor/` (PowerShell). |
-| `rotas/rede.js` | Varredura de rede sob demanda (nmap ou varredura simples), uma por vez, só faixas internas; cruza com SELBs e fichas. |
+| `rotas/rede.js` | Varredura de rede sob demanda (nmap ou varredura simples), uma por vez, só faixas internas; cruza com SELBs e fichas; identifica roteadores (SNMP, fabricante, portas) e confere com os confiáveis (MAC ou IP). |
 | `rotas/backup.js` | Backup automático diário (zip gravado arquivo por arquivo), cópia para a pasta extra, lista e download (só administrador). |
 | `rotas/mapa.js`, `rotas/app.js` | Imagens do mapa (OpenStreetMap) e app Android (APK, manifesto). |
 | `usuarios.js` | Contas, senhas (scrypt), sessões e o catálogo de módulos/permissões (`MODULOS`, `regraDaRota`). |
@@ -99,6 +99,7 @@ impressoras ◀── ping / SNMP ──────    diag-ocr (opcional, TrOC
 | `downloads/`, `treino/`, `mapa-ruas/`, `app/` | Downloads personalizados, treino do OCR, imagens do mapa, APK. |
 | `coletores.json` | Unidades: chave e tópico de cada coletor, último envio, envios já recebidos (anti-repetição). |
 | `rede/varreduras.json` | Últimas 20 varreduras de rede (faixa, quem pediu, resultado). |
+| `rede/roteadores.json` | Roteadores confiáveis (nome, MAC, IP, local, visto pela última vez). |
 | `backups/` | Backups automáticos (`central-AAAA-MM-DD-HHMM.zip`) e `estado.json` (último resultado). Feitos por `rotas/backup.js`. |
 | `assinatura-raizes/` | Opcional: certificados raiz confiáveis (`.crt`/`.cer`/`.pem`, ex.: ICP-Brasil). Com eles, a assinatura digital do laudo só é aceita se a cadeia do certificado chegar a uma dessas raízes. |
 | `mapa-segredo` | Segredo que gera a chave diária das imagens do mapa (criado sozinho). |
@@ -128,7 +129,7 @@ JavaScript puro, um arquivo por tela, carregados por `index.html` na ordem certa
 | `recebimentos.js`, `receb-importar.js`, `receb-leitura.js`, `receb-ocr.js` | Folhas de recebimento: lista e editor, importação, leitura com OCR (grade, células, motor). |
 | `receb-locais.js`, `receb-selbs.js`, `receb-treino.js`, `receb-manual.js`, `receb-mapa.js`, `receb-estoque.js`, `receb-textos.js` | Locais, SELBs, treinamento do OCR, entrega manual, mapa, estoque, textos. |
 | `config.js`, `downloads.js`, `auditoria.js`, `xaml-previa.js` | Configurações, downloads personalizados, auditoria, prévia das janelas dos scripts. |
-| `rede.js` | Varredura de rede (`#rede`): faixa por local, progresso, resultado cruzado com o cadastro, CSV. |
+| `rede.js` | Varredura de rede (`#rede`): faixa por local, progresso, resultado cruzado com o cadastro, roteadores e confiáveis, CSV. |
 | `offline.js`, `sw.js`, `instalar.js`, `tema.js` | Modo offline (impressoras), service worker, instalar como app, tema. |
 
 Cada arquivo começa com um comentário dizendo o que faz e de quais outros depende.

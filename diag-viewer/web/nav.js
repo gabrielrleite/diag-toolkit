@@ -29,7 +29,7 @@ const NAV = [
     { k: 'coletas', t: () => 'Remoção de hardware', ic: 'chip', href: '#coletas', sub: 'Coletas do diag-hardware: linha do tempo, saúde e relatório técnico' },
     { k: 'laudos', t: () => 'Laudos de manutenção', ic: 'doc', href: '#laudos', sub: 'Laudos numerados, modelos personalizáveis e assinatura digital' },
     { k: 'equip', t: () => 'Equipamentos', ic: 'monitor', href: '#equip', sub: 'Fichas, atendimentos, coletas e laudos por patrimônio' },
-    { k: 'rede', t: () => 'Varredura de rede', ic: 'busca', href: '#rede', sub: 'Quem responde numa faixa de IPs (nmap), só quando pedido, cruzado com o cadastro' },
+    { k: 'rede', t: () => 'Varredura de rede', ic: 'busca', href: '#rede', sub: 'Quem responde numa faixa de IPs (nmap), só quando pedido; roteadores e os confiáveis' },
   ] },
   { g: '', itens: [
     { k: 'config', t: () => 'Configurações', ic: 'engrenagem', href: '#config', sub: 'Intervalos, limites, alertas, textos, OCR, códigos e mais' },
