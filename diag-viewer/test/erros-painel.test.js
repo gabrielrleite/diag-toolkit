@@ -39,3 +39,41 @@ test('SNMP: bits de erro, alertas com o texto do painel e estado', () => {
   assert.deepStrictEqual(snmp.interpretarEstado(new Map([['1.3.6.1.2.1.25.3.2.1.5.1', 2]])).erros, []);
   assert.deepStrictEqual(snmp.interpretarEstado(new Map([['1.3.6.1.2.1.25.3.2.1.5.1', 5]])).erros.map(x => x.codigo), ['parada']);
 });
+
+test('acessórios (leitor de cartão, fax, Wi-Fi, USB) não são erro de impressão', () => {
+  // painel
+  assert.deepStrictEqual(cods('<p>Status:</p><p>Leitor de cartão desconectado</p>'), []);
+  assert.deepStrictEqual(cods('<p>Card reader disconnected</p><p>Fax: line not connected</p><p>Wi-Fi Direct desconectado</p><p>Memória USB não encontrada</p>'), []);
+  assert.deepStrictEqual(cods('<p>Status da impressora: Offline</p>'), ['offline']);
+  assert.deepStrictEqual(cods('<p>Leitor de cartão desconectado</p><p>Atolamento de papel</p>'), ['atolamento'], 'o erro de verdade continua');
+  // SNMP: alerta do leitor de cartão (grupo "outro"/canal, código "offline" da subunidade, crítico) e bits de offline/serviço
+  const leitor = new Map([['1.3.6.1.2.1.25.3.5.1.2.1', Buffer.from([0x03, 0x00])], // bits 6 (offline) e 7 (serviço)
+    ['1.3.6.1.2.1.43.18.1.1.2.1.1', 3], ['1.3.6.1.2.1.43.18.1.1.4.1.1', 1], ['1.3.6.1.2.1.43.18.1.1.7.1.1', 22], ['1.3.6.1.2.1.43.18.1.1.8.1.1', Buffer.from('Leitor de cartão desconectado')]]);
+  assert.deepStrictEqual(snmp.interpretarEstado(leitor).erros, [], 'o motivo é só o acessório: offline/serviço pelos bits não contam');
+  const canal = new Map([['1.3.6.1.2.1.43.18.1.1.2.1.1', 3], ['1.3.6.1.2.1.43.18.1.1.4.1.1', 14], ['1.3.6.1.2.1.43.18.1.1.7.1.1', 22], ['1.3.6.1.2.1.43.18.1.1.8.1.1', Buffer.from('Device offline')]]);
+  assert.deepStrictEqual(snmp.interpretarEstado(canal).erros, [], 'alerta do canal (rede/porta) não é erro de impressão');
+  // genérico com a parte certa: suprimento vazio (grupo 11) e bandeja vazia (grupo 8) viram o erro certo
+  const sup = new Map([['1.3.6.1.2.1.43.18.1.1.2.1.1', 3], ['1.3.6.1.2.1.43.18.1.1.4.1.1', 11], ['1.3.6.1.2.1.43.18.1.1.7.1.1', 13], ['1.3.6.1.2.1.43.18.1.1.8.1.1', Buffer.from('Black ink empty')],
+    ['1.3.6.1.2.1.43.18.1.1.2.1.2', 3], ['1.3.6.1.2.1.43.18.1.1.4.1.2', 8], ['1.3.6.1.2.1.43.18.1.1.7.1.2', 13], ['1.3.6.1.2.1.43.18.1.1.8.1.2', Buffer.from('Tray 1 empty')]]);
+  assert.deepStrictEqual(snmp.interpretarEstado(sup).erros.map(e => [e.codigo, e.gravidade]), [['sem_toner', 'critico'], ['sem_papel', 'critico']]);
+  // genérico sem parte definida (aviso de grupo desconhecido): fica de fora
+  const vago = new Map([['1.3.6.1.2.1.43.18.1.1.2.1.1', 4], ['1.3.6.1.2.1.43.18.1.1.7.1.1', 1], ['1.3.6.1.2.1.43.18.1.1.8.1.1', Buffer.from('Some notice')]]);
+  assert.deepStrictEqual(snmp.interpretarEstado(vago).erros, []);
+});
+
+test('acentos em Latin-1 (Ricoh) e sem repetir assistência/offline', () => {
+  // Ricoh: alerta em Latin-1 com o código de serviço; bits offline + assistência junto
+  const ricoh = new Map([['1.3.6.1.2.1.25.3.5.1.2.1', Buffer.from([0x03, 0x00])],
+    ['1.3.6.1.2.1.43.18.1.1.2.1.1', 3], ['1.3.6.1.2.1.43.18.1.1.4.1.1', 5], ['1.3.6.1.2.1.43.18.1.1.7.1.1', 1], ['1.3.6.1.2.1.43.18.1.1.8.1.1', Buffer.from('Contactar assistência técnica:SC546 (40800)', 'latin1')]]);
+  const e = snmp.interpretarEstado(ricoh).erros;
+  assert.deepStrictEqual(e.map(x => [x.codigo, x.texto, x.detalhe]), [['servico', 'Chamada de assistência técnica (SC546)', 'Contactar assistência técnica:SC546 (40800)']]);
+  // Epson: sem papel + bit offline -> só "sem papel"
+  const epson = new Map([['1.3.6.1.2.1.25.3.5.1.2.1', Buffer.from([0x42, 0x00])]]); // bits 1 (sem papel) e 6 (offline)
+  assert.deepStrictEqual(snmp.interpretarEstado(epson).erros.map(x => x.codigo), ['sem_papel']);
+  // só offline (nada mais): continua, como aviso
+  assert.deepStrictEqual(snmp.interpretarEstado(new Map([['1.3.6.1.2.1.25.3.5.1.2.1', Buffer.from([0x02, 0x00])]])).erros.map(x => [x.codigo, x.gravidade]), [['offline', 'aviso']]);
+  // painel em Latin-1 sem charset no cabeçalho
+  assert.deepStrictEqual(errosNoTexto(textoVisivel(Buffer.from('<p>Atolamento de papel na bandeja de saída</p>', 'latin1'), 'text/html')).map(x => x.detalhe), ['Atolamento de papel na bandeja de saída']);
+  // texto em UTF-8 continua UTF-8
+  assert.strictEqual(snmp.interpretarEstado(new Map([['1.3.6.1.2.1.43.18.1.1.2.1.1', 3], ['1.3.6.1.2.1.43.18.1.1.7.1.1', 8], ['1.3.6.1.2.1.43.18.1.1.8.1.1', Buffer.from('Atolamento na área de saída')]])).erros[0].detalhe, 'Atolamento na área de saída');
+});
