@@ -51,6 +51,8 @@ async function renderRede(id) {
           <option value="portas"${lembrado.tipo === 'portas' ? ' selected' : ''}>Com portas: também o que cada um oferece (impressão, compartilhamento, administração de roteador...)</option></select></label>
         <label title="Para ler o modelo e as placas de rede (MAC) dos roteadores por SNMP. Não fica guardada.">Comunidade SNMP dos roteadores
           <input id="rdCom" type="password" autocomplete="off" placeholder="a padrão das impressoras" maxlength="64"></label>
+        <label title="O roteador principal, switch central ou firewall desta rede conhece o MAC de todos os equipamentos dela (tabela ARP). Precisa de SNMP ligado nele, com a comunidade ao lado.">Ler MACs do gateway (SNMP)
+          <input id="rdGw" class="mono" placeholder="ex.: 192.168.13.1" maxlength="15" value="${esc(lembrado.gateway || '')}"></label>
         <button type="button" class="btn" id="rdIniciar"${j.andamento ? ' disabled' : ''}>${IC('busca')}Iniciar varredura</button>
       </div><p class="err" id="rdErro" hidden></p>` : '<p class="muted">Você pode ver as varreduras, mas não iniciar uma.</p>'}
     </div>
@@ -68,7 +70,7 @@ async function renderRede(id) {
     if (lembrado.local && locais.some(l => l.local === lembrado.local)) sel.value = lembrado.local;
     sel.onchange = () => { const l = locais.find(x => x.local === sel.value); if (l) alvo.value = l.faixas[0]; };
     $('#rdIniciar').onclick = async () => {
-      const corpo = { alvo: alvo.value.trim(), tipo: $('#rdTipo').value, local: sel.value };
+      const corpo = { alvo: alvo.value.trim(), tipo: $('#rdTipo').value, local: sel.value, gateway: $('#rdGw').value.trim() };
       try { localStorage.setItem('diagRede', JSON.stringify(corpo)); } catch { /* sem armazenamento */ }
       const r = await rdEnviar('POST', 'api/rede/varredura', { ...corpo, comunidade: $('#rdCom').value });
       if (!r.ok) { const e = $('#rdErro'); e.textContent = (r.j && r.j.erro) || 'Não foi possível iniciar.'; e.hidden = false; return; }
@@ -171,8 +173,9 @@ async function mostrarVarredura(id) {
   const diagHtml = !d || !hosts.length ? '' : `<details class="rd-diag"${!rots.length || semMac ? ' open' : ''}><summary>Diagnóstico desta varredura</summary><ul>
     <li><b>SNMP:</b> ${d.snmpResponderam} de ${d.snmpConsultados} consultados responderam${d.snmpResponderam ? '' : ' — nenhum respondeu com essa comunidade (SNMP desligado nos roteadores, comunidade diferente ou bloqueado pelo firewall). Com SNMP a identificação e o MAC ficam bem mais confiáveis'}.</li>
     <li><b>Página de administração:</b> lida em ${d.web} equipamento(s) (título, servidor e janela de senha).</li>
+    ${d.gateway ? `<li><b>Gateway ${esc(d.gateway.ip)}:</b> ${d.gateway.entradas ? d.gateway.entradas + ' MAC(s) na tabela ARP dele' : 'não respondeu ao SNMP com essa comunidade (ligue o SNMP de leitura nele e libere o acesso a partir do servidor da Central)'}.</li>` : ''}
     <li><b>MAC:</b> ${d.macsArp} pela rede (ARP)${d.macsSnmp ? `, ${d.macsSnmp} pelo SNMP${d.arpRoteadores.length ? ' (tabela ARP de ' + d.arpRoteadores.map(esc).join(', ') + ')' : ''}` : ''}.
-      ${semMac ? 'Nenhum MAC visível: o servidor só enxerga o MAC por ARP dos equipamentos da mesma rede física dele (e, rodando na rede interna do Docker, nem esses). Com um roteador respondendo SNMP, a Central usa a tabela ARP dele; ou digite o MAC no cadastro do confiável.' : ''}</li>
+      ${semMac ? 'Nenhum MAC visível: o servidor só enxerga o MAC por ARP dos equipamentos da mesma rede física dele (e, rodando na rede interna do Docker, nem esses). Informe em <b>Ler MACs do gateway</b> o IP do roteador principal, switch central ou firewall desta rede, com SNMP ligado nele: a tabela ARP dele traz o MAC de todos. Ou digite o MAC no cadastro do confiável.' : ''}</li>
     ${j.tipo !== 'portas' ? '<li>Na varredura <b>com portas</b> o nmap também identifica o tipo de equipamento (roteador, ponto de acesso, firewall) quando tem permissão de rede.</li>' : ''}
   </ul></details>`;
   box.innerHTML = `<div class="panel">

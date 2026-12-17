@@ -160,7 +160,11 @@ async function lerSnmpRede(ip, comunidade) {
 }
 const WEB_MARCA = /mikrotik|routeros|webfig|tp-?link|intelbras|unifi|ubiquiti|airos|edgeos|fortigate|fortinet|pfsense|opnsense|huawei|zte|d-?link|tenda|mercusys|netgear|zyxel|draytek|cisco|linksys|openwrt|luci|multilaser|greatek|sophos|sonicwall|aruba|ruckus|omada|datacom|furukawa|nokia|sagemcom|askey|technicolor|arcadyan/i;
 const WEB_GENERICO = /router|roteador|gateway|wireless|access point|ponto de acesso|firewall|\bap\b|wi-?fi/i;
-const WEB_NAO = /printer|impressora|epson|brother|ricoh|kyocera|lexmark|xerox|samsung|canon|hp |laserjet|officejet|deskjet|ecotank|workforce|windows|iis|apache tomcat/i;
+// impressoras, PCs, telefones IP, câmeras e relógios de ponto também têm página web (e alguns usam a porta 7547)
+const WEB_NAO = /printer|impressora|epson|brother|ricoh|kyocera|lexmark|xerox|samsung|canon|hp |laserjet|officejet|deskjet|ecotank|workforce|windows|iis|apache tomcat|grandstream|\bgrp\d|\bgxp\d|\bgxv\d|\bht8\d\d|yealink|polycom|fanvil|ip ?phone|telefone|voip|hikvision|dahua|c[âa]mera|\bnvr\b|\bdvr\b|control ?id|\brep\b|rel[óo]gio de ponto/i;
+const tipoNao = t => /grandstream|\bgrp\d|\bgxp\d|\bgxv\d|\bht8\d\d|yealink|polycom|fanvil|ip ?phone|telefone|voip/i.test(t) ? 'telefone IP'
+  : /hikvision|dahua|c[âa]mera|\bnvr\b|\bdvr\b/i.test(t) ? 'câmera/gravador' : /control ?id|\brep\b|rel[óo]gio de ponto/i.test(t) ? 'relógio de ponto'
+  : /windows|iis|apache tomcat/i.test(t) ? 'computador/servidor' : 'impressora';
 // pontos e motivos de cada sinal (o limite para "roteador" é 3); devolve também os sinais fracos, para o diagnóstico
 function pontuarRoteador(h) {
   const p = new Set(h.portas.map(x => x.porta)), s = h.snmp, w = h.web, o = h.so, mot = [];
@@ -185,8 +189,9 @@ function pontuarRoteador(h) {
   let menos = '';
   if (p.has(9100) || p.has(631) || p.has(515)) menos = 'portas de impressora';
   else if (p.has(445) || p.has(3389) || p.has(135)) menos = 'portas de computador Windows';
-  else if (o && /printer|general purpose/i.test(o.tipo) && o.precisao >= 90) menos = 'nmap: ' + o.tipo;
-  else if (w && WEB_NAO.test(w.texto)) menos = 'página de impressora/PC';
+  // "general purpose" não descarta: roteadores TP-Link, MikroTik e outros rodam Linux e o nmap os vê assim
+  else if (o && /printer|phone|webcam|storage|media device|game console|terminal/i.test(o.tipo) && o.precisao >= 90) menos = 'nmap: ' + o.tipo;
+  else if (w && WEB_NAO.test(w.texto)) menos = 'página de ' + tipoNao(w.texto);
   if (menos) pts -= 5;
   return { pts, motivos: mot, menos };
 }
@@ -194,17 +199,29 @@ function sinaisRoteador(h) { const r = pontuarRoteador(h); return r.pts >= 3 ? r
 // página de administração: título, cabeçalho Server e o texto da janela de senha (realm), que costumam ter marca e modelo
 // REDE_WEB_PORTAS (testes): outras portas no lugar de 80/8080/443
 const WEB_PORTAS = String(process.env.REDE_WEB_PORTAS || '').split(',').map(Number).filter(n => n > 0 && n < 65536);
-function lerWeb(ip, porta, seguro) {
+// segue até 2 redirecionamentos no mesmo IP (HTTP 30x, <meta refresh> ou location.href), onde fica o título com o modelo
+function lerWeb(ip, porta, seguro, caminho = '/', saltos = 2, anterior = null) {
   return new Promise(ok => {
     const mod = seguro ? https : http;
-    const rq = mod.get({ host: ip, port: porta, path: '/', timeout: 2500, rejectUnauthorized: false, headers: { 'User-Agent': 'Central-diag' } }, res => {
+    const rq = mod.get({ host: ip, port: porta, path: caminho, timeout: 2500, rejectUnauthorized: false, headers: { 'User-Agent': 'Central-diag' } }, res => {
       let corpo = '';
       res.setEncoding('latin1');
       res.on('data', d => { if (corpo.length < 30000) corpo += d; });
       res.on('end', () => {
+        const destino = (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location)
+          || ((/http-equiv=["']?refresh["']?[^>]*content=["'][^"']*url=([^"'>\s]+)/i.exec(corpo) || [])[1])
+          || (corpo.length < 3000 ? ((/(?:window\.|top\.|document\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']/i.exec(corpo) || [])[1]) : '');
+        if (destino && saltos > 0) {
+          let u; try { u = new URL(destino, `${seguro ? 'https' : 'http'}://${ip}:${porta}${caminho}`); } catch { u = null; }
+          if (u && u.hostname === ip && /^https?:$/.test(u.protocol)) {
+            const seg = u.protocol === 'https:', pt = +u.port || (seg ? 443 : 80);
+            const atual = { srv: String(res.headers.server || '').slice(0, 80) };
+            return lerWeb(ip, pt, seg, u.pathname + u.search, saltos - 1, anterior || atual).then(w => ok(w || (anterior || atual).srv ? (w || { porta, titulo: '', realm: '', servidor: atual.srv, resumo: atual.srv, texto: atual.srv }) : null));
+          }
+        }
         const tit = ((/<title[^>]*>([^<]{1,200})/i.exec(corpo) || [])[1] || '').replace(/\s+/g, ' ').trim();
         const realm = ((/realm="([^"]{1,120})"/i.exec(String(res.headers['www-authenticate'] || '')) || [])[1] || '').trim();
-        const srv = String(res.headers.server || '').slice(0, 80);
+        const srv = String(res.headers.server || '').slice(0, 80) || (anterior ? anterior.srv : '');
         // marcas que aparecem no corpo (scripts e imagens da página de login)
         const marca = (WEB_MARCA.exec(corpo) || WEB_NAO.exec(corpo) || [])[0] || '';
         const resumo = [tit, realm, srv].filter(Boolean).join(' · ').slice(0, 120) || (marca ? 'menciona ' + marca : '');
@@ -235,7 +252,7 @@ async function arpDoRoteador(ip, comunidade) {
   } catch { return new Map(); }
 }
 const PORTAS_ROT = [80, 443, 8080, 8443, 53, 7547, 8291, 8728, 9100, 631, 445, 3389];
-async function identificarRoteadores(hosts, comunidade, ctl, tipo) {
+async function identificarRoteadores(hosts, comunidade, ctl, tipo, gateway) {
   const diag = { snmpConsultados: 0, snmpResponderam: 0, web: 0, macsArp: 0, macsSnmp: 0, arpRoteadores: [] };
   // na rápida não há portas: confere as que ajudam a separar roteador, impressora e PC
   if (tipo !== 'portas') {
@@ -268,6 +285,13 @@ async function identificarRoteadores(hosts, comunidade, ctl, tipo) {
     if (!arp.size) continue;
     diag.arpRoteadores.push(h.ip);
     for (const x of hosts) if (!x.mac && arp.has(x.ip)) { x.mac = arp.get(x.ip); x.macFonte = 'tabela ARP de ' + h.ip; }
+  }
+  // gateway informado (roteador principal, switch central ou firewall da rede): mesmo fora da faixa ou sem ser identificado
+  if (gateway && !ctl.cancelada && !diag.arpRoteadores.includes(gateway)) {
+    const arp = await arpDoRoteador(gateway, comunidade);
+    diag.gateway = { ip: gateway, entradas: arp.size };
+    if (arp.size) diag.arpRoteadores.push(gateway);
+    for (const x of hosts) if (!x.mac && arp.has(x.ip)) { x.mac = arp.get(x.ip); x.macFonte = 'tabela ARP de ' + gateway; }
   }
   diag.macsArp = hosts.filter(h => h.mac && !h.macFonte).length;
   diag.macsSnmp = hosts.filter(h => h.macFonte || (h.snmp && h.snmp.macs.length)).length;
@@ -356,6 +380,7 @@ const PROVAVEL = h => {
   if (p.has(9100) || p.has(631) || p.has(515)) return 'impressora';
   if (p.has(3389) || p.has(445) || p.has(135) || p.has(139)) return 'computador (Windows)';
   if (h.roteador) return 'roteador';
+  if (h.web && WEB_NAO.test(h.web.texto)) return tipoNao(h.web.texto);
   return '';
 };
 async function cruzar(hosts) {
@@ -425,12 +450,14 @@ async function redeRoute(req, res, url, id) {
   const ctl = { cancelada: false };
   // comunidade SNMP para ler os roteadores: a do formulário (não fica guardada) ou a padrão das impressoras
   const comunidade = txt(b.comunidade, 64).trim() || config.SNMP_COMUNIDADE || 'public';
+  const gw = txt(b.gateway, 15).trim();
+  if (gw && (ipNum(gw) == null || !privado(ipNum(gw)))) return json(res, 400, { erro: 'Gateway inválido: use o IP interno do roteador ou switch central.' });
   atual = { job, ctl };
   await audit({ acao: 'rede_varredura', faixa: fx.txt, ips: fx.n, tipo: job.tipo, local: job.local, ip });
   (async () => {
     try {
       const hosts = info.ok ? await rodarNmap(job, fx, info, ctl) : await varreduraSimples(job, fx, ctl);
-      if (!ctl.cancelada) { job.fase = 'roteadores'; job.diag = await identificarRoteadores(hosts, comunidade, ctl, job.tipo); }
+      if (!ctl.cancelada) { job.fase = 'roteadores'; job.diag = await identificarRoteadores(hosts, comunidade, ctl, job.tipo, gw); }
       job.hosts = await cruzar(hosts); job.estado = 'concluida';
     } catch (e) { job.estado = ctl.cancelada ? 'cancelada' : 'erro'; job.erro = ctl.cancelada ? '' : e.message; job.hosts = job.hosts || []; }
     job.progresso = 100; job.fim = new Date().toISOString();

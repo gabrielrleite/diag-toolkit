@@ -104,6 +104,14 @@ test('roteadores: sinais e confiança', () => {
   assert.ok(sinaisRoteador({ ip: '192.168.1.20', portas: [], snmp: { encaminha: true, descr: '', nome: '', servicos: 0, macs: [] } }));
   assert.strictEqual(sinaisRoteador({ ip: '192.168.1.1', fabricante: 'TP-LINK', portas: [{ porta: 9100 }] }), null, 'impressora no .1 não é roteador');
   assert.strictEqual(sinaisRoteador({ ip: '192.168.1.1', fabricante: '', portas: [{ porta: 80 }] }), null, 'só o .1 não basta');
+  // casos de uma rede real: TP-Link que o nmap vê como "general purpose" (Linux) é roteador; telefone IP com a porta 7547,
+  // relógio de ponto e impressora que o nmap chama de roteador não são
+  const tp = { ip: '192.168.13.8', portas: [{ porta: 80 }, { porta: 443 }], web: { resumo: 'TP-LINK HTTPD/1.0', texto: 'TP-LINK HTTPD/1.0' }, so: { tipo: 'general purpose', precisao: 95 } };
+  assert.ok(sinaisRoteador(tp), 'TP-Link com Linux');
+  const fone = { ip: '192.168.13.23', portas: [{ porta: 22 }, { porta: 80 }, { porta: 443 }, { porta: 7547 }], web: { resumo: 'GRP2601', texto: 'GRP2601' }, so: { tipo: 'general purpose', precisao: 95 } };
+  assert.strictEqual(sinaisRoteador(fone), null, 'telefone Grandstream');
+  assert.strictEqual(sinaisRoteador({ ip: '192.168.13.9', portas: [{ porta: 80 }], web: { resumo: 'R WebServer - REP', texto: 'R WebServer - REP' } }), null, 'relógio de ponto');
+  assert.strictEqual(sinaisRoteador({ ip: '192.168.13.106', portas: [{ porta: 9100 }, { porta: 631 }], so: { tipo: 'router', fabricante: 'Linksys', familia: 'embedded', precisao: 85 } }), null, 'impressora');
   const hosts = [
     { ip: '10.0.0.1', mac: 'AA:AA:AA:AA:AA:01', portas: [], roteador: { motivos: [] } },
     { ip: '10.0.0.2', mac: '', portas: [], snmp: { macs: ['AA:AA:AA:AA:AA:02'] }, roteador: { motivos: [] } },
@@ -160,6 +168,11 @@ test('roteador de ponta a ponta: SNMP, não cadastrado, confiável pelo MAC e MA
   assert.deepStrictEqual((await P('GET', '/api/rede/roteadores')).j.roteadores, []);
   const aud = fs.readFileSync(path.join(dir, 'audit.log'), 'utf8');
   assert.ok(/rede_roteador_confiavel/.test(aud) && /rede_roteador_alterado/.test(aud) && /rede_roteador_removido/.test(aud));
+  // gateway informado (fora da faixa varrida): MAC do 127.0.0.6 pela tabela ARP dele; IP público recusado
+  assert.strictEqual((await P('POST', '/api/rede/varredura', { alvo: '127.0.0.6', gateway: '8.8.8.8' })).s, 400);
+  const pg = await P('POST', '/api/rede/varredura', { alvo: '127.0.0.6', comunidade: 'segredo', gateway: '127.0.0.5' });
+  const vg = await fim(pg.j.id);
+  assert.deepStrictEqual([vg.hosts[0].mac, vg.hosts[0].macFonte, vg.diag.gateway], ['AA:BB:CC:DD:EE:06', 'tabela ARP de 127.0.0.5', { ip: '127.0.0.5', entradas: 1 }]);
   // sem a comunidade certa: sem SNMP nem outro sinal, não é roteador
   const p3 = await P('POST', '/api/rede/varredura', { alvo: '127.0.0.5', comunidade: 'errada' });
   const v3 = await fim(p3.j.id);
@@ -171,17 +184,21 @@ test('roteador sem SNMP: pela página de administração; impressora com página
   const http = require('http'), pw = await portaLivre();
   const rot = http.createServer((q, r) => { r.writeHead(401, { 'WWW-Authenticate': 'Basic realm="TP-LINK Wireless N Router WR840N"', 'Content-Type': 'text/html' }); r.end('<html><title>Login</title></html>'); });
   const imp = http.createServer((q, r) => { r.writeHead(200, { 'Content-Type': 'text/html' }); r.end('<html><title>EPSON WF-C5790 Series</title><p>Router</p></html>'); });
-  await new Promise(ok => rot.listen(pw, '127.0.0.7', ok)); await new Promise(ok => imp.listen(pw, '127.0.0.8', ok));
-  t.after(() => { rot.close(); imp.close(); });
+  // redireciona para a página de login, onde está o modelo (como muitos TP-Link e Intelbras)
+  const red = http.createServer((q, r) => { if (q.url === '/') { r.writeHead(302, { Location: '/webpages/login.html', Server: 'TP-LINK HTTPD/1.0' }); return r.end(); } r.writeHead(200, { 'Content-Type': 'text/html' }); r.end('<title>Archer C6</title>'); });
+  await new Promise(ok => rot.listen(pw, '127.0.0.7', ok)); await new Promise(ok => imp.listen(pw, '127.0.0.8', ok)); await new Promise(ok => red.listen(pw, '127.0.0.9', ok));
+  t.after(() => { rot.close(); imp.close(); red.close(); });
   const { P, fim, log } = await servidor(t, { REDE_WEB_PORTAS: String(pw), SNMP_PORTA: String(await portaLivre()) });
-  const p = await P('POST', '/api/rede/varredura', { alvo: '127.0.0.7-127.0.0.8' });
+  const p = await P('POST', '/api/rede/varredura', { alvo: '127.0.0.7-127.0.0.9' });
   const v = await fim(p.j.id);
-  const [r7, r8] = v.hosts;
+  const [r7, r8, r9] = v.hosts;
+  assert.ok(r9.roteador && /Archer C6 · TP-LINK HTTPD/.test(r9.web.resumo), 'seguiu o redirecionamento: ' + JSON.stringify(r9));
+  assert.strictEqual(r8.provavel, 'impressora');
   assert.ok(r7.roteador && r7.roteador.motivos.some(m => /página de administração: .*TP-LINK Wireless N Router WR840N/.test(m)), JSON.stringify(r7) + '\n' + log());
   assert.deepStrictEqual([r7.provavel, r7.confianca && r7.confianca.estado], ['roteador', 'desconhecido']);
   assert.ok(!r8.roteador, 'impressora não é roteador: ' + JSON.stringify(r8));
   assert.match(r8.web.resumo, /EPSON/);
-  assert.deepStrictEqual([v.diag.web, v.diag.snmpResponderam], [2, 0]);
+  assert.deepStrictEqual([v.diag.web, v.diag.snmpResponderam], [3, 0]);
 });
 
 test('nmap -O: classe do equipamento', () => {
