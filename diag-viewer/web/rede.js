@@ -160,9 +160,21 @@ async function mostrarVarredura(id) {
     : `<a class="chip" href="#equip/${encodeURIComponent(c.id)}">${IC('monitor')}${esc(c.id)}${c.texto ? ' <small>' + esc(c.texto) + '</small>' : ''}</a>`).join(' ');
   const semCad = hosts.filter(h => !(h.cadastro || []).length && !(h.confianca && h.confianca.estado === 'confiavel')).length;
   const rots = hosts.filter(h => h.roteador || h.confianca), alerta = rots.filter(h => h.confianca && h.confianca.estado !== 'confiavel');
+  const ident = h => (h.snmp && h.snmp.descr) || (h.web && h.web.resumo) || (h.so && h.so.nome) || '';
   const provavel = h => h.roteador
-    ? `<span class="badge" title="${esc(h.roteador.motivos.join(' · '))}">roteador</span>${h.snmp && h.snmp.descr ? `<br><small class="muted">${esc(h.snmp.descr.slice(0, 80))}</small>` : ''}`
-    : esc(h.provavel || '');
+    ? `<span class="badge">roteador</span>${ident(h) ? `<br><small class="muted">${esc(ident(h).slice(0, 80))}</small>` : ''}
+      <br><small class="muted">por: ${esc(h.roteador.motivos.join(' · '))}</small>`
+    : esc(h.provavel || '') + (h.sinais && h.sinais.motivos.length ? `<br><small class="muted" title="Precisa de 3 pontos para contar como roteador">sinais fracos (${h.sinais.pontos}): ${esc(h.sinais.motivos.join(' · '))}${h.sinais.menos ? ' · descartado: ' + esc(h.sinais.menos) : ''}</small>` : '')
+      + (!h.roteador && ident(h) ? `<br><small class="muted">${esc(ident(h).slice(0, 80))}</small>` : '');
+  // diagnóstico: o que respondeu, para entender por que um roteador não foi identificado ou o MAC não apareceu
+  const d = j.diag, semMac = hosts.length && !hosts.some(h => rdMacs(h).length);
+  const diagHtml = !d || !hosts.length ? '' : `<details class="rd-diag"${!rots.length || semMac ? ' open' : ''}><summary>Diagnóstico desta varredura</summary><ul>
+    <li><b>SNMP:</b> ${d.snmpResponderam} de ${d.snmpConsultados} consultados responderam${d.snmpResponderam ? '' : ' — nenhum respondeu com essa comunidade (SNMP desligado nos roteadores, comunidade diferente ou bloqueado pelo firewall). Com SNMP a identificação e o MAC ficam bem mais confiáveis'}.</li>
+    <li><b>Página de administração:</b> lida em ${d.web} equipamento(s) (título, servidor e janela de senha).</li>
+    <li><b>MAC:</b> ${d.macsArp} pela rede (ARP)${d.macsSnmp ? `, ${d.macsSnmp} pelo SNMP${d.arpRoteadores.length ? ' (tabela ARP de ' + d.arpRoteadores.map(esc).join(', ') + ')' : ''}` : ''}.
+      ${semMac ? 'Nenhum MAC visível: o servidor só enxerga o MAC por ARP dos equipamentos da mesma rede física dele (e, rodando na rede interna do Docker, nem esses). Com um roteador respondendo SNMP, a Central usa a tabela ARP dele; ou digite o MAC no cadastro do confiável.' : ''}</li>
+    ${j.tipo !== 'portas' ? '<li>Na varredura <b>com portas</b> o nmap também identifica o tipo de equipamento (roteador, ponto de acesso, firewall) quando tem permissão de rede.</li>' : ''}
+  </ul></details>`;
   box.innerHTML = `<div class="panel">
     <div class="head-row"><div><h3 style="margin:0">${esc(j.faixa)}${j.local ? ' · ' + esc(j.local) : ''}</h3>
       <p class="muted" style="margin:4px 0 0">${rdEstado(j)} ${hosts.length} de ${j.n} IPs responderam · ${semCad} sem cadastro · ${rots.length} roteador(es) · ${esc(j.metodo)} ·
@@ -171,6 +183,7 @@ async function mostrarVarredura(id) {
           <option value="">Mostrar: todos</option><option value="sem">só sem cadastro</option><option value="rot">só roteadores</option><option value="alerta">roteadores a conferir</option></select>
         <button type="button" class="btn ghost small" id="rdCsv">${IC('download')}Planilha (CSV)</button></div>` : ''}</div>
     ${j.erro ? `<p class="err">${esc(j.erro)}</p>` : ''}
+    ${diagHtml}
     ${alerta.length ? `<p class="rd-alerta">${IC('alerta')}<b>${alerta.length} roteador(es) a conferir:</b> ${alerta.map(h => `<span class="mono">${esc(h.ip)}</span>`).join(', ')}.
       Pode ser um roteador ligado sem autorização na rede (ou um confiável trocado). Se for conhecido, marque como confiável.</p>` : ''}
     ${hosts.length ? `<div class="tablewrap"><table id="rdTab"><thead><tr><th>IP</th><th>Provável</th><th>Roteador confiável?</th><th>Nome</th><th>Placa de rede (MAC)</th>${j.tipo === 'portas' ? '<th>Portas abertas</th>' : ''}<th>No cadastro</th></tr></thead><tbody>
@@ -179,7 +192,7 @@ async function mostrarVarredura(id) {
         <td>${provavel(h)}</td>
         <td>${rdConfianca(h)}${confia && h.roteador && (!h.confianca || h.confianca.estado !== 'confiavel') ? ` <button type="button" class="btn ghost small" data-confiar>${IC('check')}Confiar</button>` : ''}</td>
         <td>${esc(h.nome || (h.snmp && h.snmp.nome) || '')}</td>
-        <td>${macs.length ? macs.map(m => `<span class="mono">${esc(m)}</span>`).join('<br>') + (h.fabricante ? '<br><small class="muted">' + esc(h.fabricante) + '</small>' : '') + (!h.mac && macs.length ? '<br><small class="muted">informado pelo SNMP</small>' : '') : ''}</td>
+        <td>${macs.length ? macs.map(m => `<span class="mono">${esc(m)}</span>`).join('<br>') + (h.fabricante ? '<br><small class="muted">' + esc(h.fabricante) + '</small>' : '') + (h.macFonte ? '<br><small class="muted">' + esc(h.macFonte) + '</small>' : !h.mac && macs.length ? '<br><small class="muted">informado pelo SNMP</small>' : '') : ''}</td>
         ${j.tipo === 'portas' ? `<td class="mono">${h.portas.map(p => esc(String(p.porta))).join(', ')}</td>` : ''}
         <td>${cad(h) || '<span class="muted">—</span>'}</td></tr>`; }).join('')}</tbody></table></div>`
       : j.estado === 'concluida' ? '<p class="muted">Nenhum IP respondeu nessa faixa.</p>' : ''}

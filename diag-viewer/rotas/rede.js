@@ -18,6 +18,8 @@ const path = require('path');
 const crypto = require('crypto');
 const dns = require('dns').promises;
 const net = require('net');
+const http = require('http');
+const https = require('https');
 const { execFile, spawn } = require('child_process');
 const { DATA, audit, ipOf, json, readJsonBody, txt, withLock, writeJsonAtomic } = require('../lib/base');
 const { lerSelbsCad } = require('./selbs');
@@ -80,7 +82,11 @@ function lerXmlNmap(xml) {
     const mac = /<address addr="([0-9A-F:]+)" addrtype="mac"(?: vendor="([^"]*)")?/i.exec(h);
     const nome = (/<hostname name="([^"]+)"/.exec(h) || [])[1] || '';
     const portas = [...h.matchAll(/<port protocol="tcp" portid="(\d+)"><state state="open"[^>]*\/>(?:<service name="([^"]*)")?/g)].map(m => ({ porta: +m[1], servico: m[2] || '' }));
-    hosts.push({ ip, nome, mac: mac ? mac[1].toUpperCase() : '', fabricante: mac && mac[2] ? mac[2] : '', portas });
+    // -O: classe do equipamento pelo jeito que ele responde (router, WAP, firewall, printer, general purpose...)
+    const os = [...h.matchAll(/<osclass type="([^"]*)" vendor="([^"]*)" osfamily="([^"]*)"[^>]*accuracy="(\d+)"/g)]
+      .map(m => ({ tipo: m[1], fabricante: m[2], familia: m[3], precisao: +m[4] })).sort((a, b) => b.precisao - a.precisao)[0];
+    const osNome = (/<osmatch name="([^"]*)" accuracy="(\d+)"/.exec(h) || [])[1] || '';
+    hosts.push({ ip, nome, mac: mac ? mac[1].toUpperCase() : '', fabricante: mac && mac[2] ? mac[2] : '', portas, ...(os ? { so: { ...os, nome: osNome } } : {}) });
   }
   return hosts;
 }
@@ -88,7 +94,7 @@ function rodarNmap(job, fx, info, ctl) {
   return new Promise((ok, erro) => {
     const priv = info.privilegiado;
     const args = job.tipo === 'portas'
-      ? [...(priv ? ['--privileged', '-sS'] : ['-sT']), '-p', PORTAS.join(','), '-T4', '--max-retries', '1', '--host-timeout', '90s']
+      ? [...(priv ? ['--privileged', '-sS', '-O', '--osscan-limit', '--max-os-tries', '1'] : ['-sT']), '-p', PORTAS.join(','), '-T4', '--max-retries', '1', '--host-timeout', '90s']
       : [...(priv ? ['--privileged'] : []), '-sn', '-T4', '--max-retries', '1', '--host-timeout', '30s'];
     // a lista de IPs vai pela entrada (-iL -): o nmap não entende "a.b.c.d-e.f.g.h"
     const f = spawn(NMAP, [...args, '--stats-every', '2s', '-oX', '-', '-iL', '-'], { stdio: ['pipe', 'pipe', 'pipe'] });
@@ -152,8 +158,12 @@ async function lerSnmpRede(ip, comunidade) {
       servicos: +g('1.3.6.1.2.1.1.7.0') || 0, encaminha: g('1.3.6.1.2.1.4.1.0') === 1, macs };
   } catch { return null; }
 }
-function sinaisRoteador(h) {
-  const p = new Set(h.portas.map(x => x.porta)), s = h.snmp, mot = [];
+const WEB_MARCA = /mikrotik|routeros|webfig|tp-?link|intelbras|unifi|ubiquiti|airos|edgeos|fortigate|fortinet|pfsense|opnsense|huawei|zte|d-?link|tenda|mercusys|netgear|zyxel|draytek|cisco|linksys|openwrt|luci|multilaser|greatek|sophos|sonicwall|aruba|ruckus|omada|datacom|furukawa|nokia|sagemcom|askey|technicolor|arcadyan/i;
+const WEB_GENERICO = /router|roteador|gateway|wireless|access point|ponto de acesso|firewall|\bap\b|wi-?fi/i;
+const WEB_NAO = /printer|impressora|epson|brother|ricoh|kyocera|lexmark|xerox|samsung|canon|hp |laserjet|officejet|deskjet|ecotank|workforce|windows|iis|apache tomcat/i;
+// pontos e motivos de cada sinal (o limite para "roteador" é 3); devolve também os sinais fracos, para o diagnóstico
+function pontuarRoteador(h) {
+  const p = new Set(h.portas.map(x => x.porta)), s = h.snmp, w = h.web, o = h.so, mot = [];
   let pts = 0;
   const soma = (n, m) => { pts += n; mot.push(m); };
   if (s && s.encaminha) soma(3, 'SNMP: roteamento ligado (ipForwarding)');
@@ -166,18 +176,103 @@ function sinaisRoteador(h) {
   if (NOME_ROTEADOR.test(h.nome || '') || (s && NOME_ROTEADOR.test(s.nome))) soma(1, 'nome: ' + (s && NOME_ROTEADOR.test(s.nome) ? s.nome : h.nome));
   const fim = ipNum(h.ip) & 255;
   if (fim === 1 || fim === 254) soma(1, 'IP terminado em .' + fim + ' (comum para o gateway)');
-  if (p.has(9100) || p.has(631) || p.has(515) || p.has(445) || p.has(3389) || p.has(135)) pts -= 5; // impressora ou PC
-  return pts >= 3 ? mot : null;
+  if (o && /router|wap|firewall|broadband/i.test(o.tipo)) soma(o.precisao >= 85 ? 3 : 2, `nmap: ${o.tipo}${o.fabricante ? ' ' + o.fabricante : ''}${o.familia && o.familia !== o.fabricante ? ' ' + o.familia : ''} (${o.precisao}%)`);
+  if (w && !WEB_NAO.test(w.texto)) {
+    const m = WEB_MARCA.exec(w.texto);
+    if (m) soma(3, `página de administração: ${w.resumo}`);
+    else if (WEB_GENERICO.test(w.texto)) soma(2, `página de administração: ${w.resumo}`);
+  }
+  let menos = '';
+  if (p.has(9100) || p.has(631) || p.has(515)) menos = 'portas de impressora';
+  else if (p.has(445) || p.has(3389) || p.has(135)) menos = 'portas de computador Windows';
+  else if (o && /printer|general purpose/i.test(o.tipo) && o.precisao >= 90) menos = 'nmap: ' + o.tipo;
+  else if (w && WEB_NAO.test(w.texto)) menos = 'página de impressora/PC';
+  if (menos) pts -= 5;
+  return { pts, motivos: mot, menos };
 }
-async function identificarRoteadores(hosts, comunidade, ctl) {
-  // SNMP só nos que não parecem impressora nem PC (o monitor nunca faz isso sozinho: só nesta varredura pedida)
+function sinaisRoteador(h) { const r = pontuarRoteador(h); return r.pts >= 3 ? r.motivos : null; }
+// página de administração: título, cabeçalho Server e o texto da janela de senha (realm), que costumam ter marca e modelo
+// REDE_WEB_PORTAS (testes): outras portas no lugar de 80/8080/443
+const WEB_PORTAS = String(process.env.REDE_WEB_PORTAS || '').split(',').map(Number).filter(n => n > 0 && n < 65536);
+function lerWeb(ip, porta, seguro) {
+  return new Promise(ok => {
+    const mod = seguro ? https : http;
+    const rq = mod.get({ host: ip, port: porta, path: '/', timeout: 2500, rejectUnauthorized: false, headers: { 'User-Agent': 'Central-diag' } }, res => {
+      let corpo = '';
+      res.setEncoding('latin1');
+      res.on('data', d => { if (corpo.length < 30000) corpo += d; });
+      res.on('end', () => {
+        const tit = ((/<title[^>]*>([^<]{1,200})/i.exec(corpo) || [])[1] || '').replace(/\s+/g, ' ').trim();
+        const realm = ((/realm="([^"]{1,120})"/i.exec(String(res.headers['www-authenticate'] || '')) || [])[1] || '').trim();
+        const srv = String(res.headers.server || '').slice(0, 80);
+        // marcas que aparecem no corpo (scripts e imagens da página de login)
+        const marca = (WEB_MARCA.exec(corpo) || WEB_NAO.exec(corpo) || [])[0] || '';
+        const resumo = [tit, realm, srv].filter(Boolean).join(' · ').slice(0, 120) || (marca ? 'menciona ' + marca : '');
+        ok(resumo || marca ? { porta, titulo: tit, realm, servidor: srv, resumo, texto: [tit, realm, srv, marca].join(' ') } : null);
+      });
+      res.on('error', () => ok(null));
+    });
+    rq.on('timeout', () => rq.destroy()); rq.on('error', () => ok(null));
+  });
+}
+async function webDe(h) {
+  const abertas = new Set(h.portas.map(x => x.porta));
+  const tentar = WEB_PORTAS.length ? WEB_PORTAS.map(p => [p, false]) : [[80, false], [8080, false], [443, true], [8443, true]];
+  for (const [p, seg] of tentar) {
+    if (h.portasConferidas && !WEB_PORTAS.length && !abertas.has(p)) continue; // só nas portas que a varredura achou abertas
+    const w = await lerWeb(h.ip, p, seg);
+    if (w) return w;
+  }
+  return null;
+}
+// ARP de um roteador que responde SNMP: o MAC de cada IP da rede dele (ipNetToMediaPhysAddress)
+async function arpDoRoteador(ip, comunidade) {
+  try {
+    const { valores } = await snmp.percorrer(ip, comunidade, ['1.3.6.1.2.1.4.22.1.2'], { porta: config.SNMP_PORTA, timeout: 1500, repeticoes: 0, maxVbs: 30 });
+    const out = new Map();
+    for (const [o, v] of valores) { const m = /\.(\d+\.\d+\.\d+\.\d+)$/.exec(o), mac = macTxt(v); if (m && mac) out.set(m[1], mac); }
+    return out;
+  } catch { return new Map(); }
+}
+const PORTAS_ROT = [80, 443, 8080, 8443, 53, 7547, 8291, 8728, 9100, 631, 445, 3389];
+async function identificarRoteadores(hosts, comunidade, ctl, tipo) {
+  const diag = { snmpConsultados: 0, snmpResponderam: 0, web: 0, macsArp: 0, macsSnmp: 0, arpRoteadores: [] };
+  // na rápida não há portas: confere as que ajudam a separar roteador, impressora e PC
+  if (tipo !== 'portas') {
+    const fila = [...hosts];
+    const trabalhar = async () => { while (fila.length && !ctl.cancelada) { const h = fila.shift(); const ps = await Promise.all(PORTAS_ROT.map(p => porta(h.ip, p, 700))); h.portas = PORTAS_ROT.filter((p, k) => ps[k] === 'aberta').map(p => ({ porta: p, servico: '' })); } };
+    await Promise.all(Array.from({ length: Math.min(32, fila.length) }, trabalhar));
+  }
+  for (const h of hosts) h.portasConferidas = true;
+  // SNMP e página web só nos que não parecem impressora nem PC (o monitor nunca faz isso sozinho: só nesta varredura pedida)
   const fila = hosts.filter(h => !h.portas.some(x => [9100, 631, 515, 445, 3389, 135].includes(x.porta)));
-  const trabalhar = async () => { while (fila.length && !ctl.cancelada) { const h = fila.shift(); const s = await lerSnmpRede(h.ip, comunidade); if (s) h.snmp = s; } };
+  diag.snmpConsultados = fila.length;
+  const trabalhar = async () => {
+    while (fila.length && !ctl.cancelada) {
+      const h = fila.shift();
+      const [s, w] = await Promise.all([lerSnmpRede(h.ip, comunidade), webDe(h)]);
+      if (s) { h.snmp = s; diag.snmpResponderam++; }
+      if (w) { h.web = w; diag.web++; }
+    }
+  };
   await Promise.all(Array.from({ length: Math.min(32, fila.length) }, trabalhar));
   for (const h of hosts) {
-    const mot = sinaisRoteador(h);
-    if (mot) h.roteador = { motivos: mot };
+    const r = pontuarRoteador(h);
+    if (r.pts >= 3) h.roteador = { motivos: r.motivos };
+    else if (r.motivos.length || r.menos) h.sinais = { pontos: r.pts, motivos: r.motivos, menos: r.menos };
   }
+  // MAC pela tabela ARP dos roteadores que responderam SNMP
+  for (const h of hosts.filter(x => x.roteador && x.snmp)) {
+    if (ctl.cancelada) break;
+    const arp = await arpDoRoteador(h.ip, comunidade);
+    if (!arp.size) continue;
+    diag.arpRoteadores.push(h.ip);
+    for (const x of hosts) if (!x.mac && arp.has(x.ip)) { x.mac = arp.get(x.ip); x.macFonte = 'tabela ARP de ' + h.ip; }
+  }
+  diag.macsArp = hosts.filter(h => h.mac && !h.macFonte).length;
+  diag.macsSnmp = hosts.filter(h => h.macFonte || (h.snmp && h.snmp.macs.length)).length;
+  for (const h of hosts) delete h.portasConferidas;
+  return diag;
 }
 
 // ---- roteadores confiáveis
@@ -335,7 +430,7 @@ async function redeRoute(req, res, url, id) {
   (async () => {
     try {
       const hosts = info.ok ? await rodarNmap(job, fx, info, ctl) : await varreduraSimples(job, fx, ctl);
-      if (!ctl.cancelada) { job.fase = 'roteadores'; await identificarRoteadores(hosts, comunidade, ctl); }
+      if (!ctl.cancelada) { job.fase = 'roteadores'; job.diag = await identificarRoteadores(hosts, comunidade, ctl, job.tipo); }
       job.hosts = await cruzar(hosts); job.estado = 'concluida';
     } catch (e) { job.estado = ctl.cancelada ? 'cancelada' : 'erro'; job.erro = ctl.cancelada ? '' : e.message; job.hosts = job.hosts || []; }
     job.progresso = 100; job.fim = new Date().toISOString();
@@ -347,4 +442,4 @@ async function redeRoute(req, res, url, id) {
   return json(res, 202, resumo(job));
 }
 
-Object.assign(module.exports, { redeRoute, roteadoresRoute, faixa, lerXmlNmap, sinaisRoteador, marcarConfianca, normMac });
+Object.assign(module.exports, { redeRoute, roteadoresRoute, faixa, lerXmlNmap, sinaisRoteador, pontuarRoteador, marcarConfianca, normMac });
