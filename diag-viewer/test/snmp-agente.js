@@ -1,6 +1,6 @@
 'use strict';
 // Agente SNMP mínimo para os testes (snmp.test.js, coletor da unidade): responde GetNext (v1/v2c) e GetBulk (v2c)
-// a partir de uma tabela [[oid, tipo, valor]] (tipo 's' texto, 'x' bytes em hex, 'i' inteiro).
+// a partir de uma tabela [[oid, tipo, valor]] (tipo 's' texto, 'x' bytes em hex, 'i' inteiro), ou de uma função que a devolve.
 const dgram = require('dgram');
 const { decodificar, oid, int, tlv, seq } = require('../snmp.js')._ber;
 
@@ -10,7 +10,9 @@ const { decodificar, oid, int, tlv, seq } = require('../snmp.js')._ber;
 function agente(tabela, { comunidade = 'public', soV1 = false, maxVbs = 0, tooBig = 0, mudo = false, host = '127.0.0.1', porta = 0 } = {}) {
   const ordem = o => o.split('.').map(Number);
   const cmp = (a, b) => { const x = ordem(a), y = ordem(b); for (let k = 0; k < Math.min(x.length, y.length); k++) if (x[k] !== y[k]) return x[k] - y[k]; return x.length - y.length; };
-  const t = [...tabela].sort((a, b) => cmp(a[0], b[0]));
+  // tabela fixa, ou uma função (o teste muda o que a impressora responde: erro aparece e some)
+  const ordenada = () => [...(typeof tabela === 'function' ? tabela() : tabela)].sort((a, b) => cmp(a[0], b[0]));
+  let t = ordenada();
   const prox = o => t.find(([x]) => cmp(x, o) > 0);
   const valor = ([, tipo, v]) => tipo === 's' ? tlv(0x04, Buffer.from(v)) : tipo === 'x' ? tlv(0x04, Buffer.from(v, 'hex')) : int(v);
   const sock = dgram.createSocket('udp4');
@@ -23,6 +25,7 @@ function agente(tabela, { comunidade = 'public', soV1 = false, maxVbs = 0, tooBi
       versao = buf[v.ini]; com = buf.subarray(c.ini, c.ini + c.n).toString(); req = decodificar(buf);
     } catch { return; }
     sock.pedidos = (sock.pedidos || 0) + 1;
+    if (typeof tabela === 'function') t = ordenada();
     if (mudo || com !== comunidade || (soV1 && versao !== 0)) return; // comunidade errada / versão não suportada: silêncio
     const vbs = [];
     if (req.tipo === 0xa1) for (const vb of req.vbs) { const n = prox(vb.oid); vbs.push(n ? seq(oid(n[0]), valor(n)) : seq(oid(vb.oid), Buffer.from([0x82, 0]))); }

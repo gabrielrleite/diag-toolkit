@@ -43,7 +43,12 @@ const CFG_DEF = [
   { k: 'alertaQueda', tipo: 'bool', padrao: true, grupo: 'alertas', rotulo: 'Enviar quando uma impressora cai ou volta' },
   { k: 'alertaSuprimento', tipo: 'bool', padrao: true, grupo: 'alertas', rotulo: 'Enviar suprimento baixo / para trocar' },
   { k: 'alertaTroca', tipo: 'bool', padrao: true, grupo: 'alertas', rotulo: 'Enviar troca antecipada' },
+  { k: 'alertaErro', tipo: 'bool', padrao: true, grupo: 'alertas', rotulo: 'Enviar erro da impressora (atolamento, sem papel, tampa aberta...) e quando resolve' },
   // monitoramento intensivo
+  // erros das impressoras (o que o painel mostra): SNMP a cada verificação; painel web a cada erroPainelMin
+  { k: 'erroAtivo', env: 'ERROS', tipo: 'bool', padrao: true, grupo: 'impressoras', rotulo: 'Identificar erros das impressoras (atolamento, sem papel, tampa aberta...) a cada verificação, pela rede (SNMP)' },
+  { k: 'erroPainel', env: 'ERROS_PAINEL', tipo: 'bool', padrao: true, grupo: 'impressoras', rotulo: 'Conferir também o painel web da impressora (página de status da marca)' },
+  { k: 'erroPainelMin', tipo: 'int', min: 5, max: 1440, padrao: 15, grupo: 'impressoras', un: 'min', rotulo: 'Painel web: conferir a cada' },
   // coletores das unidades (impressoras de outras redes: rotas/coletores.js)
   { k: 'coletorMin', env: 'COLETOR_MIN', tipo: 'int', min: 5, max: 240, padrao: 15, grupo: 'impressoras', un: 'min', rotulo: 'Coletores das unidades: ler as impressoras a cada', ajuda: 'O coletor recebe o valor no próximo envio.' },
   { k: 'coletorNtfy', env: 'COLETOR_NTFY', tipo: 'url', max: 300, padrao: 'https://ntfy.sh', grupo: 'impressoras', rotulo: 'Caixa postal dos coletores (ntfy)', ajuda: 'Onde os coletores sem caminho até a Central deixam os envios cifrados. Mudar exige baixar e instalar o pacote de novo nas unidades.' },

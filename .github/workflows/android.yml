@@ -33,7 +33,7 @@ jobs:
       - name: Interface dentro do app (cópia de diag-viewer/web, sem as bibliotecas grandes e os downloads)
         run: |
           mkdir -p android/app/src/main/assets/web
-          rsync -a --exclude vendor --exclude coleta --exclude coletor --exclude download --exclude agente --exclude assinador \
+          rsync -a --exclude vendor --exclude coleta --exclude coletor --exclude migrar --exclude download --exclude agente --exclude assinador \
             --exclude sw.js --exclude manifest.webmanifest diag-viewer/web/ android/app/src/main/assets/web/
           du -sh android/app/src/main/assets/web
 

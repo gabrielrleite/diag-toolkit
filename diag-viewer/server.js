@@ -18,7 +18,7 @@ const http = require('http');
 const fs = require('fs');
 const fsp = require('fs').promises;
 const path = require('path');
-const { DATA, DIR, ID_RE, OCR_URL, PORT, READ_TOKEN, SEC, UPLOAD_TOKEN, audit, ipOf, json, quem } = require('./lib/base');
+const { DATA, DIR, ID_RE, OCR_URL, PORT, READ_TOKEN, SEC, UPLOAD_TOKEN, WEB, audit, criarZip, ipOf, json, quem } = require('./lib/base');
 const { configRoute } = require('./lib/config');
 const config = require('./lib/config'); // valores que mudam, lidos na hora: MAX_BYTES
 const {
@@ -76,6 +76,14 @@ const server = http.createServer(async (req, res) => {
     const tl = p.match(/^\/mapa\/ruas\/(\d{1,2})\/(\d{1,7})\/(\d{1,7})\.png$/);
     if (tl && req.method === 'GET') return await ruasMapa(req, res, url, +tl[1], +tl[2], +tl[3]);
     if (p === '/app/versao.json' && req.method === 'GET') return json(res, 200, await versaoApkLocal());
+    // Migrar Perfil (ferramenta do técnico, sem dados do servidor): o .zip é montado na hora com os arquivos de web/migrar
+    if (p === '/migrar/migrar-perfil.zip' && req.method === 'GET') {
+      const pasta = path.join(WEB, 'migrar'), arquivos = [];
+      for (const n of ['Migrar-Perfil.bat', 'Migrar-Perfil.ps1', 'LEIA-ME.txt']) arquivos.push({ nome: n, dados: await fsp.readFile(path.join(pasta, n)) });
+      const zip = criarZip(arquivos);
+      res.writeHead(200, { ...SEC, 'Content-Type': 'application/zip', 'Content-Length': zip.length, 'Cache-Control': 'no-cache', 'Content-Disposition': 'attachment; filename="migrar-perfil.zip"' });
+      return res.end(zip);
+    }
     // etiqueta QR: /q/i/SELB (impressora), /q/l/ID (local), /q/e/PATRIMONIO (equipamento) -> página na Central.
     // Endereço curto e estável (o QR não muda se as páginas mudarem); a página pede login normalmente.
     const qr = p.match(/^\/q\/([ilen])\/([^/]{1,80})$/);
@@ -150,7 +158,7 @@ const server = http.createServer(async (req, res) => {
     if (tr) return await treinoRoute(req, res, url, tr[1]);
     const su = p.match(/^\/api\/suprimentos(?:\/(ler|testar|historico|cadastro|codigos|trocas|intensivo|contadores|contadores\/pagina))?$/);
     if (su) return await suprimentosRoute(req, res, url, su[1]);
-    const mo = p.match(/^\/api\/monitor(?:\/(verificar|pausa|historico|quedas|alertas|alerta-teste))?$/);
+    const mo = p.match(/^\/api\/monitor(?:\/(verificar|pausa|historico|quedas|alertas|alerta-teste|status-paginas))?$/);
     if (mo) return await monitorRoute(req, res, url, mo[1]);
     const co = p.match(/^\/api\/coletores(?:\/([^/]+)(?:\/(pacote\.zip|chave))?)?$/);
     if (co) return await coletoresRoute(req, res, url, co[1], co[2]);

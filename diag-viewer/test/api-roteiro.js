@@ -356,6 +356,12 @@ async function roteiro({ log = () => {} } = {}) {
     linhas.push({ passo: 'conteúdo do backup', status: 0, corpo: { arquivos: nomesBk.length,
       tem: ['equipamentos.json', 'etiquetas.json', 'usuarios.json', 'audit.log'].filter(n => nomesBk.includes(n)),
       zips: nomesBk.filter(n => /\.zip$/i.test(n)), fora: nomesBk.filter(n => /^(backups|mapa-ruas|app)\//.test(n)) } });
+    // Migrar Perfil: .zip montado com os arquivos de web/migrar (o .ps1 igual, com o BOM que o PowerShell 5.1 precisa)
+    const mz = await fetch(base + '/migrar/migrar-perfil.zip');
+    const mzArq = mz.ok ? zipler.lerZip(Buffer.from(await mz.arrayBuffer())) : [];
+    const ps1 = mzArq.find(a => a.nome === 'Migrar-Perfil.ps1');
+    linhas.push({ passo: 'pacote do Migrar Perfil', status: 0, corpo: { status: mz.status, arquivos: mzArq.map(a => a.nome).sort(),
+      igual: !!ps1 && ps1.dados.equals(fs.readFileSync(path.join(__dirname, '..', 'web', 'migrar', 'Migrar-Perfil.ps1'))), bom: !!ps1 && ps1.dados.subarray(0, 3).toString('hex') === 'efbbbf' } });
     await pedir('backup inexistente', 'GET', '/api/backup/central-2000-01-01-0000.zip');
     await pedir('backup com nome inválido', 'GET', '/api/backup/..%2Fusuarios.json');
 

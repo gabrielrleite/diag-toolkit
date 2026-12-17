@@ -1,0 +1,25 @@
+MIGRAR PERFIL - copiar os dados de um perfil do Windows para uma conta local
+
+Para quando o PC sai do dominio, a conta do usuario foi removida, ou sobrou so a pasta em C:\Users.
+
+COMO USAR
+  1. Extraia o .zip numa pasta do PC.
+  2. Duplo clique em Migrar-Perfil.bat (pede administrador sozinho).
+  3. Siga os 4 passos da janela:
+     - escolha a pasta de usuario de origem (funciona mesmo se sobrou so a pasta);
+     - crie uma conta local nova ou escolha uma que ja existe;
+     - marque o que copiar (Area de Trabalho, Documentos, Downloads, Imagens, favoritos do
+       Chrome/Edge, Firefox, arquivos .pst do Outlook, arquivos e pastas da raiz do perfil);
+     - confira e clique em Iniciar migracao.
+
+O QUE ELE FAZ
+  - Cria a conta local (opcional) e ja gera o perfil dela, sem precisar fazer logon antes.
+  - Copia com robocopy (/COPY:DAT): as permissoes antigas NAO vem junto; os arquivos passam a
+    pertencer ao perfil novo.
+  - NADA e apagado da origem.
+  - Logs em C:\MigracaoPerfil\ (botao "Abrir pasta de logs" no fim).
+
+CUIDADOS
+  - Se o usuario de origem estiver logado, arquivos abertos (ex.: .pst do Outlook) podem falhar.
+  - Do Chrome e do Edge so o perfil "Default" e copiado (o aviso aparece no log se houver outros).
+  - Requer Windows 10/11 com PowerShell 5.1 (ja vem no Windows).

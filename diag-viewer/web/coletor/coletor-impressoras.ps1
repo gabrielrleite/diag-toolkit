@@ -3,7 +3,8 @@
   Roda num PC da unidade que fica ligado (tarefa agendada, a cada 5 min; le no intervalo que a Central mandar).
   Le SO as impressoras que a Central cadastrou para esta unidade (nunca varre a rede, nunca acessa PCs):
     - ping (e, se falhar, as portas de impressao 9100/631/515): ligada ou fora do ar;
-    - SNMP (Printer MIB): niveis de tinta/toner/caixa, modelo, serie e contador de paginas.
+    - SNMP (Printer MIB): niveis de tinta/toner/caixa, modelo, serie, contador de paginas e erros/alertas
+      (atolamento, sem papel, tampa aberta...: o que o painel mostra).
   Envia o resultado cifrado (AES-256 + HMAC, a chave da unidade esta no coletor.cfg) direto para a Central, se o PC
   alcancar o servidor; senao, pela caixa postal (ntfy). Sem internet, guarda na fila e manda depois.
   A interpretacao dos valores (cores, %, contador) e feita na Central.
@@ -15,7 +16,7 @@
 #>
 param([switch]$Teste)
 $ErrorActionPreference = 'Stop'
-$VERSAO = '1.0'
+$VERSAO = '1.1'
 $dir = $PSScriptRoot
 $arqCfg = Join-Path $dir 'coletor.cfg'; $arqEstado = Join-Path $dir 'coletor-estado.json'; $arqLog = Join-Path $dir 'coletor.log'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
@@ -161,7 +162,9 @@ function Percorrer([string]$ip, [string]$com, [string[]]$raizes) {
   } finally { $udp.Close() }
 }
 $RAIZES = @('1.3.6.1.2.1.43.11.1.1.3', '1.3.6.1.2.1.43.11.1.1.4', '1.3.6.1.2.1.43.11.1.1.5', '1.3.6.1.2.1.43.11.1.1.6', '1.3.6.1.2.1.43.11.1.1.8', '1.3.6.1.2.1.43.11.1.1.9',
-  '1.3.6.1.2.1.43.12.1.1.4', '1.3.6.1.2.1.25.3.2.1.3', '1.3.6.1.2.1.43.5.1.1.17', '1.3.6.1.2.1.1.1', '1.3.6.1.2.1.43.10.2.1.3', '1.3.6.1.2.1.43.10.2.1.4', '1.3.6.1.4.1.2435.2.3.9.4.2.1.5.5.8')
+  '1.3.6.1.2.1.43.12.1.1.4', '1.3.6.1.2.1.25.3.2.1.3', '1.3.6.1.2.1.43.5.1.1.17', '1.3.6.1.2.1.1.1', '1.3.6.1.2.1.43.10.2.1.3', '1.3.6.1.2.1.43.10.2.1.4', '1.3.6.1.4.1.2435.2.3.9.4.2.1.5.5.8',
+  # estado e erros (atolamento, sem papel, tampa aberta...): o mesmo que o painel mostra; interpretados na Central
+  '1.3.6.1.2.1.25.3.2.1.5', '1.3.6.1.2.1.25.3.5.1.1', '1.3.6.1.2.1.25.3.5.1.2', '1.3.6.1.2.1.43.18.1.1.2', '1.3.6.1.2.1.43.18.1.1.4', '1.3.6.1.2.1.43.18.1.1.7', '1.3.6.1.2.1.43.18.1.1.8')
 
 # ---------------------------------------------------------------- ligada? (ping e, se falhar, portas de impressora)
 function Online([string]$ip) {

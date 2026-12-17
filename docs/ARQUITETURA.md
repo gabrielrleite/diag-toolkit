@@ -61,6 +61,7 @@ impressoras ◀── ping / SNMP ──────    diag-ocr (opcional, TrOC
 | `usuarios.js` | Contas, senhas (scrypt), sessões e o catálogo de módulos/permissões (`MODULOS`, `regraDaRota`). |
 | `consulta-pc.js` | Leitura dos dados enviados pelo PC (ou de uma coleta) e a sugestão para a ficha. |
 | `snmp.js` | Cliente SNMP v1/v2c mínimo e a leitura da Printer MIB. |
+| `erros-painel.js` | Erros pelo painel web: texto visível da página de status e as mensagens de erro (pt/en/es), ignorando contagens e histórico. Os erros por SNMP ficam em `snmp.js` (`interpretarEstado`). |
 | `impressora-web.js` | Busca a página (e os arquivos) do site de uma impressora para a captura da página de contadores: só GET, só o IP pedido, limite de tamanho e tempo. |
 | `arquivo.js` | Arquivo dos dados que passam do prazo (`.jsonl.gz` por mês) e CSV. |
 | `zipler.js`, `interface-ps1.js` | Leitura de .zip e edição dos textos/cores dos scripts com janela (downloads). |

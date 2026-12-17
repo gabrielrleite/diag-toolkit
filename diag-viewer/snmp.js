@@ -250,8 +250,57 @@ async function completarBrother(ip, comunidade, opc, versao, r) {
     aplicarBrother(r, valorBrother(valores));
   } catch { /* sem a MIB da Brother: fica o que o padrão informou */ }
 }
-// raízes lidas numa leitura de suprimentos (o coletor da unidade percorre as mesmas, mais a da Brother)
-const RAIZES = () => [...Object.values(MIB), BROTHER_MANUT];
+// ------------------------------------------------------------------ erros da impressora (o que o painel dela mostra)
+// Host Resources MIB: estado do dispositivo e da impressora e os bits de erro detectado; Printer MIB: tabela de alertas
+// (prtAlertTable), com o texto que a própria impressora mostra no painel ("Paper jam", "Cover open"...).
+const EST = {
+  devStatus: '1.3.6.1.2.1.25.3.2.1.5', prtStatus: '1.3.6.1.2.1.25.3.5.1.1', errState: '1.3.6.1.2.1.25.3.5.1.2',
+  alertSev: '1.3.6.1.2.1.43.18.1.1.2', alertGrupo: '1.3.6.1.2.1.43.18.1.1.4', alertCod: '1.3.6.1.2.1.43.18.1.1.7', alertDesc: '1.3.6.1.2.1.43.18.1.1.8',
+};
+// hrPrinterDetectedErrorState: bit 0 = bit mais alto do 1º byte (RFC 2790/3805); gravidade: critico (parou) ou aviso
+const BITS_ERRO = [['pouco_papel', 'Pouco papel', 'aviso'], ['sem_papel', 'Sem papel', 'critico'], ['toner_baixo', 'Tinta/toner baixo', 'aviso'],
+  ['sem_toner', 'Sem tinta/toner', 'critico'], ['tampa_aberta', 'Porta/tampa aberta', 'critico'], ['atolamento', 'Atolamento de papel', 'critico'],
+  ['offline', 'Desconectada (offline)', 'critico'], ['servico', 'Precisa de assistência técnica', 'critico'], ['bandeja_ausente', 'Bandeja de entrada ausente', 'critico'],
+  ['saida_ausente', 'Bandeja de saída ausente', 'aviso'], ['suprimento_ausente', 'Cartucho/suprimento ausente', 'critico'], ['saida_quase_cheia', 'Bandeja de saída quase cheia', 'aviso'],
+  ['saida_cheia', 'Bandeja de saída cheia', 'critico'], ['bandeja_vazia', 'Bandeja de entrada vazia', 'aviso'], ['manutencao_atrasada', 'Manutenção preventiva atrasada', 'aviso']];
+// prtAlertCode (IANA Printer MIB) -> código da Central (os que não estão aqui entram como "alerta" com o texto da impressora)
+const COD_ALERTA = { 3: 'tampa_aberta', 5: 'tampa_aberta', 8: 'atolamento', 9: 'suprimento_ausente', 11: 'fim_vida', 13: 'vazio', 15: 'cheio', 30: 'falha', 31: 'falha', 32: 'falha', 33: 'falha',
+  501: 'tampa_aberta', 801: 'bandeja_ausente', 808: 'sem_papel', 807: 'pouco_papel', 813: 'papel_errado', 901: 'saida_ausente', 903: 'saida_cheia',
+  1101: 'sem_toner', 1102: 'sem_toner', 1104: 'toner_baixo', 1105: 'toner_baixo', 1107: 'caixa_quase_cheia', 1108: 'caixa_quase_cheia', 1109: 'caixa_cheia', 1110: 'caixa_cheia',
+  1112: 'fim_vida', 1114: 'sem_toner', 1115: 'suprimento_ausente' };
+const ROT_ALERTA = { tampa_aberta: 'Porta/tampa aberta', atolamento: 'Atolamento de papel', suprimento_ausente: 'Cartucho/suprimento ausente', fim_vida: 'Peça no fim da vida útil',
+  vazio: 'Suprimento vazio', cheio: 'Recipiente cheio', falha: 'Falha da impressora', bandeja_ausente: 'Bandeja de entrada ausente', sem_papel: 'Sem papel', pouco_papel: 'Pouco papel',
+  papel_errado: 'Papel do tamanho errado', saida_ausente: 'Bandeja de saída ausente', saida_cheia: 'Bandeja de saída cheia', sem_toner: 'Sem tinta/toner', toner_baixo: 'Tinta/toner baixo',
+  caixa_quase_cheia: 'Caixa de manutenção quase cheia', caixa_cheia: 'Caixa de manutenção cheia' };
+const DEV_STATUS = { 1: 'desconhecido', 2: 'funcionando', 3: 'com aviso', 4: 'em teste', 5: 'parada' };
+const PRT_STATUS = { 1: 'outro', 2: 'desconhecido', 3: 'pronta', 4: 'imprimindo', 5: 'aquecendo' };
+// valores lidos -> { dispositivo, impressora, erros: [{ origem: 'snmp', codigo, texto, gravidade }] } (nunca lança)
+function interpretarEstado(valores) {
+  const col = raiz => { const m = new Map(); for (const [o, v] of valores) if (o.startsWith(raiz + '.')) m.set(o.slice(raiz.length + 1), v); return m; };
+  const dev = [...col(EST.devStatus).values()].find(v => typeof v === 'number'), prt = [...col(EST.prtStatus).values()].find(v => typeof v === 'number');
+  const erros = [], vistos = new Set();
+  const add = (codigo, texto, gravidade, detalhe = '') => { if (vistos.has(codigo + '|' + detalhe)) return; vistos.add(codigo + '|' + detalhe); erros.push({ origem: 'snmp', codigo, texto, gravidade, ...(detalhe ? { detalhe } : {}) }); };
+  for (const b of col(EST.errState).values()) {
+    if (!Buffer.isBuffer(b)) continue;
+    for (let i = 0; i < Math.min(b.length * 8, BITS_ERRO.length); i++) if (b[i >> 3] & (0x80 >> (i & 7))) add(BITS_ERRO[i][0], BITS_ERRO[i][1], BITS_ERRO[i][2]);
+  }
+  // alertas (o texto é o que o painel mostra); gravidade: 3 = crítico, 4/5 = aviso
+  const sev = col(EST.alertSev), cod = col(EST.alertCod), desc = col(EST.alertDesc);
+  for (const k of new Set([...cod.keys(), ...desc.keys()])) {
+    const c = cod.get(k), d = texto(desc.get(k)).slice(0, 200), s = sev.get(k);
+    if ([4, 7, 20, 23, 24, 503, 507].includes(c)) continue; // eventos que não são problema (fechou, ligou, economia de energia, aquecendo, pronta)
+    const codigo = COD_ALERTA[c] || 'alerta';
+    add(codigo, ROT_ALERTA[codigo] || d || 'Alerta da impressora', s === 3 ? 'critico' : 'aviso', d);
+  }
+  if (dev === 5 && !erros.some(e => e.gravidade === 'critico')) add('parada', 'Impressora parada (erro)', 'critico');
+  return { dispositivo: DEV_STATUS[dev] || '', impressora: PRT_STATUS[prt] || '', erros };
+}
+async function lerEstado(ip, comunidade = 'public', opc = {}) {
+  const { valores } = await percorrer(ip, comunidade, Object.values(EST), { timeout: 1500, repeticoes: 0, ...opc });
+  return interpretarEstado(valores);
+}
+// raízes lidas numa leitura de suprimentos (o coletor da unidade percorre as mesmas, mais a da Brother e as do estado/erros)
+const RAIZES = () => [...Object.values(MIB), BROTHER_MANUT, ...Object.values(EST)];
 // valores lidos (OID -> valor) -> leitura: itens, modelo, série, contador. Usado na leitura direta e no que o
 // coletor da unidade envia (ele só percorre a MIB; a interpretação fica toda aqui).
 function interpretar(versao, valores) {
@@ -328,4 +377,4 @@ function equipamentoDe(r) {
   return out;
 }
 
-module.exports = { percorrer, sondar, lerSuprimentos, interpretar, RAIZES, contadorDe, equipamentoDe, classificar, codigoDe, nivelBrother, definirLimites, estadoPct, get LIMITE_BAIXO() { return LIMITE_BAIXO; }, get LIMITE_VAZIO() { return LIMITE_VAZIO; }, _ber: { mensagem, decodificar, oid, int, tlv, seq } };
+module.exports = { percorrer, sondar, lerSuprimentos, interpretar, interpretarEstado, lerEstado, RAIZES, EST, contadorDe, equipamentoDe, classificar, codigoDe, nivelBrother, definirLimites, estadoPct, get LIMITE_BAIXO() { return LIMITE_BAIXO; }, get LIMITE_VAZIO() { return LIMITE_VAZIO; }, _ber: { mensagem, decodificar, oid, int, tlv, seq } };

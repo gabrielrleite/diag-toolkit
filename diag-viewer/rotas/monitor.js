@@ -79,6 +79,48 @@ async function verificarImpressora(ip) {
   return { online: false, ms: null, via: r.semPing ? 'portas' : 'ping' };
 }
 
+// ---- erros da impressora (o que o painel mostra): SNMP (estado e alertas) a cada verificação; painel web a cada CFG.erroPainelMin
+const snmp = require('../snmp');
+const impWeb = require('../impressora-web');
+const { textoVisivel, errosNoTexto, STATUS_PADRAO } = require('../erros-painel');
+const STATUS_FILE = path.join(MON_DIR, 'status-paginas.json');
+async function lerPaginasStatus() { try { return { ...STATUS_PADRAO, ...JSON.parse(await fsp.readFile(STATUS_FILE, 'utf8')) }; } catch { return { ...STATUS_PADRAO }; } }
+const marcaDe = c => c.marca || (((require('./suprimentos').supr || {}).selbs || {})[chaveSelbRec(c.selb)] || {}).equipamento?.marca || '';
+// erros de uma impressora da rede da Central (só se estiver respondendo); o que não deu para ler agora fica como estava
+async function errosDaImpressora(c, ant) {
+  const out = { snmp: (ant && ant.errosSnmp) || [], painel: (ant && ant.errosPainel) || [], painelEm: ant && ant.painelEm };
+  try { out.snmp = (await snmp.lerEstado(c.ip, c.comunidade || config.SNMP_COMUNIDADE, { porta: config.SNMP_PORTA })).erros; } catch { /* sem SNMP: fica o anterior */ }
+  if (CFG.erroPainel && (!out.painelEm || Date.now() - Date.parse(out.painelEm) >= CFG.erroPainelMin * 60000 - 30000)) {
+    out.painelEm = new Date().toISOString();
+    const pags = await lerPaginasStatus(), marca = marcaDe(c), chave = Object.keys(pags).find(m => m.toLowerCase() === marca.toLowerCase());
+    if (chave && pags[chave]) {
+      try { const r = await impWeb.buscar(c.ip, pags[chave]); if (r.status < 400) out.painel = errosNoTexto(textoVisivel(r.corpo, r.tipo)); } catch { /* sem painel: fica o anterior */ }
+    } else out.painel = [];
+  }
+  if (!CFG.erroPainel) out.painel = [];
+  return out;
+}
+// grava os erros no estado e avisa: erro crítico novo -> alerta "erro"; crítico que sumiu -> "erro_resolvido"
+async function aplicarErros(est, ant, c, selbsTxt, ipTxt, e, descFn) {
+  const erros = [...e.snmp, ...e.painel];
+  const desde = {}, antDesde = (ant && ant.errosDesde) || {}, agora = new Date().toISOString();
+  for (const x of erros) desde[x.codigo] = antDesde[x.codigo] || agora;
+  Object.assign(est, { erros, errosSnmp: e.snmp, errosPainel: e.painel, errosDesde: desde, painelEm: e.painelEm || null });
+  const crit = l => new Map((l || []).filter(x => x.gravidade === 'critico').map(x => [x.codigo, x]));
+  const antes = crit(ant && ant.erros), agoraC = crit(erros);
+  const novos = [...agoraC.values()].filter(x => !antes.has(x.codigo)), resolvidos = [...antes.values()].filter(x => !agoraC.has(x.codigo));
+  if (!novos.length && !resolvidos.length) return;
+  const desc = await descFn();
+  if (novos.length) {
+    await audit({ acao: 'impressora_erro', ip: c.ip, selb: selbsTxt, erros: novos.map(x => x.codigo) });
+    await registrarAlerta({ tipo: 'erro', selb: selbsTxt, ip: c.ip, item: novos.map(x => x.codigo).join(','),
+      texto: `⚠️ Impressora com erro: ${desc} (${ipTxt}) — ${novos.map(x => x.detalhe && x.detalhe !== x.texto ? `${x.texto} (“${x.detalhe}”)` : x.texto).join('; ')}` });
+  }
+  if (resolvidos.length && est.online) {
+    await registrarAlerta({ tipo: 'erro_resolvido', selb: selbsTxt, ip: c.ip, item: resolvidos.map(x => x.codigo).join(','),
+      texto: `✅ Erro resolvido: ${desc} (${ipTxt}) — ${resolvidos.map(x => x.texto).join('; ')}` });
+  }
+}
 // ---- pausa
 function limparPausasVencidas() {
   const agora = Date.now();
@@ -110,7 +152,7 @@ async function registrarQuedas(mudancas) {
 // ---- alertas: registro (monitor/alertas.json, últimos 2000) e envio opcional por webhook
 const ALERTAS_FILE = path.join(MON_DIR, 'alertas.json');
 async function lerAlertas() { try { return JSON.parse(await fsp.readFile(ALERTAS_FILE, 'utf8')); } catch { return []; } }
-const TIPO_CFG = { queda: 'alertaQueda', retorno: 'alertaQueda', suprimento: 'alertaSuprimento', troca_antecipada: 'alertaTroca' };
+const TIPO_CFG = { queda: 'alertaQueda', retorno: 'alertaQueda', suprimento: 'alertaSuprimento', troca_antecipada: 'alertaTroca', erro: 'alertaErro', erro_resolvido: 'alertaErro' };
 async function enviarWebhook(texto, dados) {
   if (!config.ALERTA_WEBHOOK) return { enviado: false };
   if (dados && TIPO_CFG[dados.evento] && !CFG[TIPO_CFG[dados.evento]]) return { enviado: false, desligado: true }; // tipo desligado nas Configurações
@@ -186,6 +228,13 @@ async function rodadaMonitor({ forcar = false } = {}) {
         const ant = monitor.estados[ip];
         const mudou = !ant || ant.online !== r.online;
         monitor.estados[ip] = { online: r.online, desde: mudou ? quando : ant.desde, verificadoEm: quando, ms: r.ms, via: r.via };
+        // erros (atolamento, sem papel...): só de quem responde; fora do ar, a queda já é o alerta
+        const c0e = cads.find(c => c.ip === ip);
+        if (CFG.erroAtivo && r.online && c0e) {
+          const e = await errosDaImpressora(c0e, ant).catch(() => null);
+          if (e) await aplicarErros(monitor.estados[ip], ant, c0e, sel, ip, e,
+            async () => descImp({ ...c0e, selb: sel }, await localCompleto(((await locaisDaRodada()).get(chaveSelbRec(c0e.selb)) || {}).local))).catch(er => console.error('erros:', er.message));
+        }
         linhas.push(JSON.stringify({ t: quando, ip, s: sel, on: r.online ? 1 : 0, ms: r.ms, v: r.via }));
         if ((ant && mudou) || (!ant && !r.online)) { // queda/retorno; ou já fora do ar na 1ª verificação
           mudancas.push({ ip, selb: sel, online: r.online, quando });
@@ -218,6 +267,10 @@ async function estadoDoColetor(c, r) {
   if (ant && ant.verificadoEm && Date.parse(ant.verificadoEm) > Date.parse(quando)) return; // chegou fora de ordem (caixa postal)
   const mudou = !ant || ant.online !== r.online;
   monitor.estados[k] = { online: r.online, desde: mudou ? quando : ant.desde, verificadoEm: quando, ms: r.ms ?? null, via: r.via || 'coletor', coletor: c.coletor };
+  // erros lidos pelo coletor (SNMP lá); sem leitura nova, ficam os anteriores
+  if (CFG.erroAtivo && r.online && r.erros) await aplicarErros(monitor.estados[k], ant, c, c.selb, `${c.ip}, pelo coletor da unidade`, { snmp: r.erros, painel: [] },
+    async () => descImp(c, await localCompleto(((await ultimosLocais()).get(chaveSelbRec(c.selb)) || {}).local))).catch(e => console.error('erros:', e.message));
+  else if (ant && ant.erros && r.online) Object.assign(monitor.estados[k], { erros: ant.erros, errosSnmp: ant.errosSnmp, errosPainel: [], errosDesde: ant.errosDesde });
   await fsp.appendFile(arqPing(diaDe(quando)), JSON.stringify({ t: quando, ip: k, s: c.selb, on: r.online ? 1 : 0, ms: r.ms ?? null, v: 'coletor ' + (r.via || '') }) + '\n');
   if ((ant && mudou) || (!ant && !r.online)) {
     await registrarQuedas([{ ip: k, selb: c.selb, online: r.online, quando }]);
@@ -319,6 +372,21 @@ async function monitorRoute(req, res, url, acao) {
     req.resume();
     if (!config.ALERTA_WEBHOOK) return json(res, 400, { erro: 'Webhook dos alertas não configurado (Configurações › Alertas).' });
     return json(res, 200, await enviarWebhook('🔔 Teste de alerta da Central diag: o envio está funcionando.', { evento: 'teste' }));
+  } else if (acao === 'status-paginas') {
+    // página de status de cada marca (erros pelo painel web): GET lista; PUT {marca, caminho} ('' = não conferir; padrao: true = volta ao padrão)
+    if (req.method === 'PUT') {
+      let b; try { b = await readJsonBody(req); } catch { return json(res, 400, { erro: 'Dados inválidos.' }); }
+      const marca = txt(b.marca, 40).trim(), caminho = txt(b.caminho, 300).trim();
+      if (!marca) return json(res, 400, { erro: 'Informe a marca.' });
+      if (caminho && (!caminho.startsWith('/') || caminho.startsWith('//') || /[\s\\<>"]/.test(caminho))) return json(res, 400, { erro: 'O caminho deve começar com / (ex.: /status.html), sem o IP.' });
+      await withLock('status-paginas', async () => {
+        let db = {}; try { db = JSON.parse(await fsp.readFile(STATUS_FILE, 'utf8')); } catch { /* primeira vez */ }
+        if (caminho) db[marca] = caminho; else if (STATUS_PADRAO[marca] && !b.padrao) db[marca] = ''; else delete db[marca];
+        await writeJsonAtomic(STATUS_FILE, db);
+      });
+      await audit({ acao: 'status_pagina', marca, caminho, ip });
+    } else req.resume();
+    return json(res, 200, { paginas: await lerPaginasStatus(), padrao: STATUS_PADRAO, ativo: CFG.erroAtivo, painel: CFG.erroPainel, painelMin: CFG.erroPainelMin });
   } else if (acao === 'quedas') {
     const dias = Math.max(1, Math.min(400, +url.searchParams.get('dias') || 30));
     const quedas = (await lerQuedas()).filter(q => !q.fim || Date.now() - Date.parse(q.inicio) <= dias * 86400000).reverse();
@@ -335,9 +403,11 @@ async function monitorRoute(req, res, url, acao) {
     return { selb: c.selb, ip: c.ip, coletor: c.coletor || '', unidade: un ? { nome: un.nome, ultimo: un.ultimo, semNoticias } : null, tipo: c.tipo, marca: c.marca, modelo: c.modelo, local: (ultimoLocal.get(k) || {}).local || '', localPrincipal: principal((ultimoLocal.get(k) || {}).local),
       online: e && !semNoticias ? e.online : null, desde: e ? e.desde : null, verificadoEm: e ? e.verificadoEm : null, ms: e ? e.ms : null, via: e ? e.via : null,
       pausada: p ? { ate: p.ate, em: p.em, motivo: p.motivo } : null,
+      // erros que a impressora mostra agora (SNMP e painel web), com desde quando
+      erros: e && !semNoticias && e.online ? (e.erros || []).map(x => ({ ...x, desde: (e.errosDesde || {})[x.codigo] || null })) : [],
       d24: r.d24 ?? null, d7: r.d7 ?? null, faixas: r.faixas || Array(48).fill(null), quedas7: r.quedas7 || 0 };
   });
-  json(res, 200, { intervaloMin: config.MONITOR_MIN, dias: config.MONITOR_DIAS, webhook: !!config.ALERTA_WEBHOOK, rodada: monitor.rodada, ping: monitor.ping, verificando: !!monitorRodando,
+  json(res, 200, { intervaloMin: config.MONITOR_MIN, dias: config.MONITOR_DIAS, webhook: !!config.ALERTA_WEBHOOK, erros: { ativo: CFG.erroAtivo, painel: CFG.erroPainel, painelMin: CFG.erroPainelMin }, rodada: monitor.rodada, ping: monitor.ping, verificando: !!monitorRodando,
     pausa: monitor.pausa.geral, impressoras });
 }
 setTimeout(() => rodadaMonitor().catch(e => console.error('monitor:', e.message)), 15000).unref();
