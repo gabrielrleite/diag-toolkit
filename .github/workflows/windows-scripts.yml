@@ -13,6 +13,7 @@ on:
       - 'diag-scripts/**'
       - 'diag-viewer/web/coleta/**'
       - 'diag-viewer/web/coletor/**'
+      - 'diag-viewer/web/migrar/**'
       - 'diag-viewer/rotas/coletores.js'
       - 'diag-viewer/coletor-cifra.js'
       - 'diag-viewer/snmp.js'
@@ -36,7 +37,7 @@ jobs:
       - name: Sintaxe dos scripts PowerShell
         shell: powershell
         run: |
-          $arqs = @(Get-ChildItem diag-scripts, diag-viewer\web\coleta, diag-viewer\web\coletor -Filter *.ps1 -Recurse)
+          $arqs = @(Get-ChildItem diag-scripts, diag-viewer\web\coleta, diag-viewer\web\coletor, diag-viewer\web\migrar -Filter *.ps1 -Recurse)
           $falhou = $false
           foreach ($a in $arqs) {
             $erros = $null

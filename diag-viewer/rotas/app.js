@@ -14,7 +14,7 @@ const { DATA, WEB, writeJsonAtomic } = require('../lib/base');
 // lista de arquivos com sha256; baixa só o que mudou. O APK é publicado nas releases do GitHub.
 const APP_ORIGEM = 'https://appassets.androidplatform.net';
 const APP_APK_URL = process.env.APP_APK_URL || 'https://github.com/gabrielrleite/diag-toolkit/releases/latest/download/central-diag.apk';
-const APP_FORA = new Set(['vendor', 'coleta', 'coletor', 'download', 'agente', 'assinador', 'sw.js', 'manifest.webmanifest']);
+const APP_FORA = new Set(['vendor', 'coleta', 'coletor', 'migrar', 'download', 'agente', 'assinador', 'sw.js', 'manifest.webmanifest']);
 // atualização do APK: o servidor baixa da release mais nova do GitHub (app-android-1.N, N = versionCode) e guarda;
 // o app consulta /app/versao.json ao conectar e baixa daqui pela rede local
 const APP_REPO = process.env.APP_REPO || 'gabrielrleite/diag-toolkit';

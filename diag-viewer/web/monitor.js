@@ -107,6 +107,12 @@ const pctTxt = v => v == null ? '—' : `${String(v).replace('.', ',')}%`;
 const chaveImp = x => x && x.coletor ? x.coletor + '|' + x.ip : x && x.ip;
 // selo da unidade (impressora lida pelo coletor de outra rede)
 const unidadeBadge = i => i && i.unidade ? ` <span class="badge un-badge${i.unidade.semNoticias ? ' warn' : ''}" title="${i.unidade.semNoticias ? 'Coletor da unidade sem notícias' + (i.unidade.ultimo ? ' desde ' + esc(dataHora(i.unidade.ultimo)) : '') : 'Lida pelo coletor da unidade'}">${IC('local')}${esc(i.unidade.nome)}</span>` : '';
+// erros que a impressora mostra agora (atolamento, sem papel...): um selo por erro; o texto da impressora e a origem no título
+const ORIGEM_ERRO = { snmp: 'informado pela impressora pela rede', painel: 'lido no painel web da impressora' };
+const errosAgora = i => { const m = new Map(); for (const e of (i && i.erros) || []) { const x = m.get(e.codigo); if (!x || (e.gravidade === 'critico' && x.gravidade !== 'critico')) m.set(e.codigo, { ...e, detalhes: [...new Set([...((x && x.detalhes) || []), e.detalhe].filter(Boolean))], origens: [...new Set([...((x && x.origens) || []), e.origem])] }); else { x.detalhes = [...new Set([...x.detalhes, e.detalhe].filter(Boolean))]; x.origens = [...new Set([...x.origens, e.origem])]; } } return [...m.values()].sort((a, b) => (a.gravidade === 'critico' ? 0 : 1) - (b.gravidade === 'critico' ? 0 : 1)); };
+const temErroCritico = i => !!(i && !i.pausada && (i.erros || []).some(e => e.gravidade === 'critico'));
+const errosHtml = (i, max = 3) => { const l = errosAgora(i); if (!l.length) return ''; const tit = e => [e.detalhes.length ? 'Na impressora: “' + e.detalhes.join('”, “') + '”' : '', e.origens.map(o => ORIGEM_ERRO[o] || o).join(' e '), e.desde ? 'desde ' + dataHora(e.desde) : ''].filter(Boolean).join(' · ');
+  return `<span class="imp-erros">${l.slice(0, max).map(e => `<span class="badge ${e.gravidade === 'critico' ? 'bad' : 'warn'}" title="${esc(tit(e))}">${IC('alerta')}${esc(e.texto)}</span>`).join('')}${l.length > max ? `<span class="badge">+${l.length - max}</span>` : ''}</span>`; };
 // bolinha de situação (usada também na aba SELBs); recebe a chave (chaveImp)
 function situacaoHtml(chave) {
   const i = MON.porIp.get(chave);
@@ -175,6 +181,15 @@ function desenharMonitor() {
     box.innerHTML = `<div class="imp-linha"><span class="imp-ic pausa">${IC('relogio')}</span>
       <div><b>Monitoramento das impressoras pausado ${ateTxt(D.pausa)}</b><br><small>Pausado ${haQuanto(D.pausa.em)} · ${imps.length} impressora(s) com IP</small></div>
       <div class="imp-acoes"><button class="btn small" data-retomar="todos">Retomar agora</button><a class="btn ghost small" href="#receb/impressoras">${IC('grafico')}Histórico</a></div></div>`;
+  } else if (!fora.length && ativas.some(temErroCritico)) {
+    // todas respondem, mas alguma mostra erro (atolamento, sem papel...)
+    const ce = ativas.filter(temErroCritico);
+    box.className = 'panel imp-status alerta';
+    box.innerHTML = `<div class="imp-linha"><span class="imp-ic bad">${IC('alerta')}</span>
+      <div><b>${ce.length === 1 ? '1 impressora com erro' : `${ce.length} impressoras com erro`}</b><br><small>${on} online de ${ativas.length} · ${rodape}</small></div>
+      <div class="imp-acoes">${botoes}</div></div>
+      <div class="imp-lista">${ce.slice(0, MAX_INICIO).map(i => `<a class="imp-item" href="#receb/impressoras~${encodeURIComponent(i.selb)}"><span class="mon-bola on"></span>
+        <div><b>${esc(i.selb)}</b> <span class="muted">${esc(nomeImp(i))}</span><br><small>${i.local ? esc(localImp(i)) : ''}</small></div>${errosHtml(i, 2)}</a>`).join('')}</div>`;
   } else if (!fora.length) {
     box.className = 'panel imp-status ok';
     box.innerHTML = `<div class="imp-linha"><span class="imp-ic ok">${IC('impressora')}</span>
@@ -229,7 +244,7 @@ function cartaoSup(i) {
         <span class="sup-trilho"><span class="sup-fill it-${x.item}" style="width:${x.pct ?? (x.estado === 'tem' ? 100 : 0)}%"></span></span>
         <span class="sr-val">${x.pct != null ? x.pct + '%' : x.estado === 'tem' ? 'ok' : '?'}</span></div>`; };
   return `<article class="sr-card ${pior}" data-imp="${esc(i.selb)}" tabindex="0">
-    <header><div class="sr-tit">${situacaoHtml(chaveImp(i))}<b>${esc(i.selb)}</b><span class="muted">${esc(nomeImp(i))}</span>${unidadeBadge(i)}</div>
+    <header><div class="sr-tit">${situacaoHtml(chaveImp(i))}<b>${esc(i.selb)}</b><span class="muted">${esc(nomeImp(i))}</span>${unidadeBadge(i)}</div>${errosHtml(i, 2)}
       ${pior ? `<span class="badge ${pior}">${al.length === 1 ? '1 alerta' : al.length + ' alertas'}</span>` : ''}</header>
     <small class="sr-local">${i.local ? catBadge(categoriaDoLocal(i.local)) + ' ' + esc(localImp(i)) : '<span class="muted">sem local</span>'}</small>
     ${scanner ? '<p class="muted sr-msg">Scanner: sem tinta/toner.</p>'
@@ -456,7 +471,7 @@ function naFaixa(ip) {
 }
 const ipChave = ip => String(ip || '').split('.').map(n => String(parseInt(n, 10) || 0).padStart(3, '0')).join('.');
 function ordenarImps(imps, ordem, inv) {
-  const foraPrimeiro = i => (i.online === false && !i.pausada ? 0 : i.pausada ? 2 : 1);
+  const foraPrimeiro = i => (i.online === false && !i.pausada ? 0 : i.pausada ? 3 : temErroCritico(i) ? 1 : 2); // fora do ar, com erro, ok, pausada
   const val = {
     situacao: i => foraPrimeiro(i), selb: i => i.selb, nome: i => nomeImp(i).toLowerCase(), ip: i => i.ip ? ipChave(i.ip) : null, local: i => localImp(i).toLowerCase() || null,
     resposta: i => i.online && i.ms != null ? i.ms : null, d24: i => i.d24, d7: i => i.d7, quedas: i => i.quedas7 || 0, suprimento: i => { const m = menorNivel(supDe(i.selb)); return m > 100 ? null : m; },
@@ -476,7 +491,7 @@ const linhaImp = (i, D) => `<tr data-imp="${esc(i.selb)}">
         <td><b>${esc(i.selb)}</b> <span class="muted">${esc(nomeImp(i))}</span><br><small>${i.local ? esc(localImp(i)) + ' · ' : ''}<a class="ip-link" href="http://${esc(i.ip)}" target="_blank" rel="noopener">${esc(i.ip)}</a>${unidadeBadge(i)}</small></td>
         <td>${i.pausada || D.pausa ? `<span class="badge">pausada ${esc(ateTxt(i.pausada || D.pausa))}</span>`
           : i.online === null ? (i.unidade && i.unidade.semNoticias ? `<span class="badge warn" title="O coletor da unidade não envia há mais de 3 intervalos (PC desligado, coletor parado ou sem internet)">coletor sem notícias</span>` : '<span class="badge">aguardando</span>') : i.online ? `<span class="badge ok">online</span><br><small>${i.ms != null ? `~${i.ms} ms · ` : ''}${haQuanto(i.verificadoEm)}</small>`
-          : `<span class="badge bad">fora do ar</span><br><small>${haQuanto(i.desde)}</small>`}</td>
+          : `<span class="badge bad">fora do ar</span><br><small>${haQuanto(i.desde)}</small>`}${errosHtml(i)}</td>
         <td>${suprimentosMini(supDe(i.selb), i.selb)}</td>
         <td>${barra24h(i.faixas)}</td>
         <td class="t">${pctTxt(i.d24)}</td><td class="t">${pctTxt(i.d7)}</td><td>${i.quedas7 || 0}</td>
@@ -508,6 +523,7 @@ async function renderImpressoras(arg = '') {
         ${statHtml(ativas.length - fora, 'online', 'check', 'ok')}
         ${statHtml(fora, 'fora do ar', 'alerta', fora ? 'bad' : '')}
         ${statHtml(imps.length - ativas.length, 'pausadas', 'relogio', '')}
+        ${statHtml(imps.filter(temErroCritico).length, 'com erro (atolamento, sem papel...)', 'alerta', imps.some(temErroCritico) ? 'bad' : '')}
         ${statHtml(pctTxt(media7), 'disponibilidade média em 7 dias', 'grafico', 'violeta')}
         ${statHtml(imps.filter(i => alertasSup(supDe(i.selb)).length).length, 'com suprimento baixo', 'caixa', imps.some(i => alertasSup(supDe(i.selb)).length) ? 'warn' : '')}
       </div>
@@ -531,7 +547,7 @@ async function renderImpressoras(arg = '') {
       <div class="head-row"><h2>${TX('impressoras.alertas')}</h2><div class="filters" style="margin:0">
         ${AL.webhook ? '<span class="badge ok">envio por webhook ativo</span>' : '<a class="badge" href="#config" title="Configure o webhook em Configurações › Envio dos alertas para receber no Teams, Google Chat, Discord ou ntfy">sem envio externo — configurar</a>'}
         ${AL.webhook ? `<button class="btn ghost small" id="impAlertaTeste">${IC('raio')}Enviar alerta de teste</button>` : ''}</div></div>
-      <p class="muted">Gerado quando tinta/toner ou a vida útil da caixa de manutenção chega a ${LIMITE_SUP}% (e de novo ao chegar a ${LIMITE_VAZIO}%), e quando uma impressora cai ou volta.</p>
+      <p class="muted">Gerado quando tinta/toner ou a vida útil da caixa de manutenção chega a ${LIMITE_SUP}% (e de novo ao chegar a ${LIMITE_VAZIO}%), quando uma impressora cai ou volta e quando ela mostra um erro (atolamento, sem papel, tampa aberta...) e quando o erro é resolvido.</p>
       ${!AL.alertas.length ? vazioHtml('check', 'Nenhum alerta nos últimos 30 dias', '') : `
       <div class="tablewrap"><table class="clickable"><thead><tr><th class="nosort">Quando</th><th class="nosort">Alerta</th><th class="nosort">Enviado</th></tr></thead><tbody>
       ${AL.alertas.slice(0, 200).map(a => `<tr data-imp="${esc(String(a.selb || '').split(', ')[0])}"><td class="t">${dataHora(a.quando)}</td><td>${esc(a.texto)}</td>
@@ -542,11 +558,13 @@ async function renderImpressoras(arg = '') {
       <div class="head-row"><h2>${TX('impressoras.quedas')}</h2></div>
       ${!quedas.length ? vazioHtml('check', 'Nenhuma queda nos últimos 30 dias', '') : `
       <div class="tablewrap"><table class="clickable"><thead><tr><th class="nosort">Impressora</th><th class="nosort">Caiu em</th><th class="nosort">Voltou em</th><th class="nosort">Tempo fora</th></tr></thead><tbody>
-      ${quedas.map(q => `<tr data-imp="${esc(String(q.selb).split(', ')[0])}"><td><b>${esc(q.selb)}</b><br><small class="mono">${esc(q.ip)}</small></td>
+      ${quedas.map(q => `<tr data-imp="${esc(String(q.selb).split(', ')[0])}"><td><b>${esc(q.selb)}</b><br><small class="mono">${esc(String(q.ip).split('|').pop())}</small></td>
         <td class="t">${dataHora(q.inicio)}</td><td class="t">${q.fim ? dataHora(q.fim) : '<span class="badge bad">fora do ar agora</span>'}</td>
         <td>${q.fim ? duracao(q.min) : duracao(Math.round((Date.now() - Date.parse(q.inicio)) / 60000)) + ' (em andamento)'}</td></tr>`).join('')}
       </tbody></table></div>`}
-    </div>`;
+    </div>
+    <details class="panel noprint" id="impStatusPag"><summary><b>Erros pelo painel web: página de status por marca</b> <small class="muted">ajustar o endereço</small></summary><div class="sp-corpo"><p class="muted">Carregando…</p></div></details>`;
+  ligarStatusPaginas(D);
   // tabela principal: filtro + "organizar por" redesenham só as linhas
   const corpo = $('#impCorpo');
   const desenhar = () => {
@@ -616,6 +634,10 @@ async function renderImpressora(selb) {
       ${statHtml(duracao(foraMin), 'tempo fora do ar', 'relogio', '')}
       ${statHtml(ms.length ? '~' + Math.round(ms.reduce((a, b) => a + b, 0) / ms.length) + ' ms' : '—', 'latência média', 'raio', 'violeta')}
     </div>
+    ${i && !i.pausada && i.online ? `<div class="panel"><div class="head-row"><h2>Erros agora</h2><small class="muted">pela rede (SNMP) a cada verificação${MON.dados && MON.dados.erros && MON.dados.erros.painel ? ' e pelo painel web' : ''}</small></div>
+      ${errosAgora(i).length ? `<ul class="imp-erros-lista">${errosAgora(i).map(e => `<li><span class="badge ${e.gravidade === 'critico' ? 'bad' : 'warn'}">${IC('alerta')}${esc(e.texto)}</span>
+        ${e.detalhes.length ? `<span>na impressora: “${e.detalhes.map(esc).join('”, “')}”</span>` : ''}<small class="muted">${esc(e.origens.map(o => ORIGEM_ERRO[o] || o).join(' e '))}${e.desde ? ' · desde ' + esc(dataHora(e.desde)) : ''}</small></li>`).join('')}</ul>`
+        : vazioHtml('check', 'Nenhum erro', 'A impressora não informa nenhum problema agora.')}</div>` : ''}
     <div class="panel"><div class="head-row"><h2>Tinta, toner e caixa de manutenção</h2><div class="filters" style="margin:0">
         <small class="muted">${supDe(selb) ? `lido ${haQuanto(supDe(selb).lidoEm)}${supDe(selb).modelo ? ' · ' + esc(supDe(selb).modelo) : ''}` : 'ainda não lido'}</small>
         ${supDe(selb) && supDe(selb).contador ? `<a class="btn ghost small" href="#receb/contadores" title="Total de páginas informado pela impressora; páginas por período na aba Contadores">${IC('doc')}${Number(supDe(selb).contador.total).toLocaleString('pt-BR')} páginas</a>` : ''}
@@ -781,3 +803,35 @@ function iniciarMonitor() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) atualizarMonitor(); });
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciarMonitor); else iniciarMonitor();
+
+// "Erros pelo painel web": caminho da página de status de cada marca (o monitor procura nela as mensagens de erro)
+function ligarStatusPaginas(D) {
+  const det = $('#impStatusPag');
+  if (!det) return;
+  try { det.open = localStorage.getItem('diagStatusPag') === '1'; } catch { /* sem armazenamento */ }
+  const carregar = async () => {
+    const corpo = det.querySelector('.sp-corpo');
+    const r = await api('api/monitor/status-paginas').catch(() => null), j = r && r.ok ? await r.json().catch(() => null) : null;
+    if (!j) { corpo.innerHTML = '<p class="err">Não foi possível carregar.</p>'; return; }
+    const marcas = [...new Set([...Object.keys(j.padrao || {}), ...(D.impressoras || []).map(i => i.marca).filter(Boolean), ...Object.keys(j.paginas || {})])].sort((a, b) => a.localeCompare(b, 'pt'));
+    corpo.innerHTML = `<p class="muted">${j.ativo ? `Pela rede (SNMP), os erros são conferidos a cada verificação. ${j.painel ? `O painel web é conferido a cada ${esc(String(j.painelMin))} min, na página abaixo` : 'A conferência do painel web está desligada'} (Configurações › Impressoras).`
+      : 'A identificação de erros está desligada (Configurações › Impressoras).'}
+      O caminho vem depois do IP (ex.: <span class="mono">/status.html</span>) e varia entre modelos: abra a página da impressora, ache a que mostra o estado (pronta, atolamento, sem papel…) e copie aqui o que vem depois do IP. Vazio = não conferir o painel dessa marca (fica o SNMP).</p>
+      <div class="tablewrap"><table class="rel-tab"><thead><tr><th class="nosort">Marca</th><th class="nosort">Página de status</th><th class="nosort"></th></tr></thead><tbody>
+      ${marcas.map(m => `<tr><td><b>${esc(m)}</b>${j.padrao && j.padrao[m] ? '' : ' <small class="muted">(sem padrão)</small>'}</td>
+        <td><input class="mono" data-sp-marca="${esc(m)}" value="${esc((j.paginas || {})[m] || '')}" placeholder="${esc((j.padrao || {})[m] || '/…')}" style="width:100%"></td>
+        <td style="white-space:nowrap"><button type="button" class="btn ghost small" data-sp-salvar="${esc(m)}">Salvar</button>
+          ${j.padrao && j.padrao[m] && (j.paginas || {})[m] !== j.padrao[m] ? `<button type="button" class="btn ghost small" data-sp-padrao="${esc(m)}" title="${esc(j.padrao[m])}">Padrão</button>` : ''}</td></tr>`).join('')}
+      </tbody></table></div>`;
+    const enviar = async corpoReq => {
+      const rr = await api('api/monitor/status-paginas', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpoReq) }).catch(() => null);
+      const jj = rr ? await rr.json().catch(() => null) : null;
+      if (!rr || !rr.ok) return alert((jj && jj.erro) || 'Não foi possível salvar.');
+      carregar();
+    };
+    corpo.querySelectorAll('[data-sp-salvar]').forEach(b => b.onclick = () => { const m = b.dataset.spSalvar, inp = [...corpo.querySelectorAll('[data-sp-marca]')].find(x => x.dataset.spMarca === m); enviar({ marca: m, caminho: inp ? inp.value.trim() : '' }); });
+    corpo.querySelectorAll('[data-sp-padrao]').forEach(b => b.onclick = () => enviar({ marca: b.dataset.spPadrao, caminho: '', padrao: true }));
+  };
+  det.addEventListener('toggle', () => { try { localStorage.setItem('diagStatusPag', det.open ? '1' : '0'); } catch { /* sem armazenamento */ } if (det.open) carregar(); });
+  if (det.open) carregar();
+}

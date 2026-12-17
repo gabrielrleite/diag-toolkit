@@ -83,7 +83,10 @@ async function processarLeitura(u, d) {
     const c = cads.find(x => x.ip === imp.ip);
     if (!c) continue; // tirada do cadastro (ou de outra unidade): ignora
     const quando = Date.parse(imp.t) > Date.now() - 3 * 86400000 && Date.parse(imp.t) < Date.now() + 3600000 ? new Date(imp.t).toISOString() : new Date(d.t).toISOString();
-    if (typeof imp.online === 'boolean') await mMonitor().estadoDoColetor(c, { online: imp.online, ms: Number.isFinite(imp.ms) ? Math.round(imp.ms) : null, via: txt(imp.via, 20) || 'coletor', quando });
+    // erros (atolamento, sem papel...) pelo estado/alertas SNMP que o coletor leu (coletor 1.1 ou mais novo)
+    const vals = imp.snmp && Array.isArray(imp.snmp.vbs) ? valoresDe(imp.snmp.vbs) : null;
+    const erros = vals && [...vals.keys()].some(o => o.startsWith(snmp.EST.devStatus) || o.startsWith(snmp.EST.errState) || o.startsWith('1.3.6.1.2.1.43.18.1.1')) ? snmp.interpretarEstado(vals).erros : null;
+    if (typeof imp.online === 'boolean') await mMonitor().estadoDoColetor(c, { online: imp.online, ms: Number.isFinite(imp.ms) ? Math.round(imp.ms) : null, via: txt(imp.via, 20) || 'coletor', quando, erros });
     let r = null;
     if (imp.snmp && Array.isArray(imp.snmp.vbs)) {
       try { r = { ...snmp.interpretar(imp.snmp.versao === 'v1' ? 'v1' : 'v2c', valoresDe(imp.snmp.vbs)), lidoEm: quando, ip: c.ip, via: 'coletor' }; }

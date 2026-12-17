@@ -60,7 +60,7 @@ function nivelDe(perm, chave) {
 // a cabe em b: nenhum módulo/subseção de a com nível maior que em b (b === true: administrador)
 const cabeEm = (a, b) => b === true || [...MOD_IDS, ...SUB_IDS].every(k => nivelDe(a, k) <= nivelDe(b, k));
 // pacotes fixos da página Downloads (o visitante vê só os escolhidos)
-const PACOTES = [['app', 'App Android'], ['diagnostico', 'Diagnóstico do computador'], ['remocao', 'Remoção de hardware'], ['agente', 'Agente diag (assinatura)']];
+const PACOTES = [['app', 'App Android'], ['diagnostico', 'Diagnóstico do computador'], ['remocao', 'Remoção de hardware'], ['agente', 'Agente diag (assinatura)'], ['migrar', 'Migrar Perfil']];
 const LOGIN_RE = /^[a-z0-9][a-z0-9._-]{1,39}$/;
 const SESSAO_CURTA = 12 * 3600e3, SESSAO_LONGA = 30 * 86400e3;
 
@@ -244,6 +244,7 @@ function regraDaRota(p, metodo) {
   if (/^\/api\/suprimentos\/intensivo$/.test(p)) return r('impressoras.intensivo');
   if (/^\/api\/suprimentos\/contadores(\/pagina)?$/.test(p)) return r('impressoras.contadores');
   if (/^\/api\/monitor\/(pausa|alerta-teste)$/.test(p)) return r('impressoras.status');
+  if (/^\/api\/monitor\/status-paginas$/.test(p) && !ver) return r('impressoras.status');
   if (/^\/api\/monitor\/verificar$/.test(p)) return r('impressoras.status', 1); // só dispara uma verificação
   if (/^\/api\/suprimentos\/ler$/.test(p)) return r(['impressoras.suprimentos', 'impressoras.intensivo'], 1);
   if (/^\/api\/suprimentos\/codigos$/.test(p) && !ver) return r(['config.codigos', 'impressoras.suprimentos', 'estoque.itens']);

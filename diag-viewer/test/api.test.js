@@ -296,6 +296,7 @@ test('API de ponta a ponta', { timeout: 120000 }, async () => {
   assert.strictEqual(por.get('atendimento pelo nº antigo').corpo.patrimonio, '22222');
   assert.deepStrictEqual(por.get('conteúdo capturado').corpo, { status: 200, final: '/contadores.html', texto: true });
   assert.strictEqual(por.get('captura: página que pede senha').corpo.status, 401);
+  assert.deepStrictEqual(por.get('pacote do Migrar Perfil').corpo, { status: 200, arquivos: ['LEIA-ME.txt', 'Migrar-Perfil.bat', 'Migrar-Perfil.ps1'], igual: true, bom: true });
   const troca = por.get('troca nº').corpo;
   assert.deepStrictEqual([troca.patrimonio, troca.antigos, troca.etiquetas, troca.rev], ['22222', ['11111'], 1, 2]);
   assert.match(troca.servicos.slice(-1)[0].texto, /11111 → 22222 — digitado errado/);

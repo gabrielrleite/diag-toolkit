@@ -589,3 +589,5 @@ setInterval(() => limparHistoricoSuprimentos().catch(() => {}), 86400000).unref(
 Object.assign(module.exports, {
   gravarLeiturasColetor, processarLeitura, reagendarSup, suprimentosRoute,
 });
+// leituras atuais (o monitor usa a marca lida, para achar a página de status da impressora)
+Object.defineProperties(module.exports, { supr: { enumerable: true, get: () => supr } });
