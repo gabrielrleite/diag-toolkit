@@ -30,6 +30,8 @@ test('faixas e XML do nmap', () => {
   const { regraDaRota } = require('../usuarios');
   assert.deepStrictEqual(regraDaRota('/api/rede/varredura', 'GET'), { mods: ['rede.varredura'], nivel: 1 });
   assert.deepStrictEqual(regraDaRota('/api/rede/varredura/0123456789', 'DELETE'), { mods: ['rede.varredura'], nivel: 2 });
+  assert.deepStrictEqual(regraDaRota('/api/rede/roteadores', 'GET'), { mods: ['rede.varredura', 'rede.roteadores'], nivel: 1 });
+  assert.deepStrictEqual(regraDaRota('/api/rede/roteadores', 'POST'), { mods: ['rede.roteadores'], nivel: 2 });
 });
 
 async function servidor(t, env) {
@@ -92,3 +94,71 @@ for (const modo of ['nmap', 'simples']) {
     assert.ok(!/TypeError|ReferenceError/.test(log()), log());
   });
 }
+
+test('roteadores: sinais e confiança', () => {
+  const { sinaisRoteador, marcarConfianca, normMac } = require('../rotas/rede');
+  assert.strictEqual(normMac('64-d1-54-12-34-56'), '64:D1:54:12:34:56');
+  assert.strictEqual(normMac('64d1.5412.3456'), '64:D1:54:12:34:56');
+  assert.strictEqual(normMac('00:00:00:00:00:00'), '');
+  assert.ok(sinaisRoteador({ ip: '192.168.1.1', fabricante: 'Routerboard.com', portas: [{ porta: 8291 }] }));
+  assert.ok(sinaisRoteador({ ip: '192.168.1.20', portas: [], snmp: { encaminha: true, descr: '', nome: '', servicos: 0, macs: [] } }));
+  assert.strictEqual(sinaisRoteador({ ip: '192.168.1.1', fabricante: 'TP-LINK', portas: [{ porta: 9100 }] }), null, 'impressora no .1 não é roteador');
+  assert.strictEqual(sinaisRoteador({ ip: '192.168.1.1', fabricante: '', portas: [{ porta: 80 }] }), null, 'só o .1 não basta');
+  const hosts = [
+    { ip: '10.0.0.1', mac: 'AA:AA:AA:AA:AA:01', portas: [], roteador: { motivos: [] } },
+    { ip: '10.0.0.2', mac: '', portas: [], snmp: { macs: ['AA:AA:AA:AA:AA:02'] }, roteador: { motivos: [] } },
+    { ip: '10.0.0.3', mac: 'BB:BB:BB:BB:BB:03', portas: [], roteador: { motivos: [] } },
+    { ip: '10.0.0.4', mac: '', portas: [], roteador: { motivos: [] } },
+    { ip: '10.0.0.5', mac: '', portas: [], roteador: { motivos: [] } },
+    { ip: '10.0.0.6', mac: '', portas: [] }];
+  const lista = [{ id: 'a', nome: 'A', mac: 'AA:AA:AA:AA:AA:01', ip: '10.0.0.9' }, { id: 'b', nome: 'B', mac: 'AA:AA:AA:AA:AA:02', ip: '' },
+    { id: 'c', nome: 'C', mac: 'CC:CC:CC:CC:CC:03', ip: '10.0.0.3' }, { id: 'd', nome: 'D', mac: '', ip: '10.0.0.4' }];
+  const r = marcarConfianca(hosts, lista);
+  assert.deepStrictEqual(r.hosts.map(h => h.confianca && [h.confianca.estado, h.confianca.por || '', h.confianca.id || '']),
+    [['confiavel', 'mac', 'a'], ['confiavel', 'mac', 'b'], ['mac_diferente', '', 'c'], ['confiavel', 'ip', 'd'], ['desconhecido', '', ''], undefined]);
+  assert.match(r.hosts[0].confianca.aviso, /10\.0\.0\.9/, 'mudou de IP');
+  assert.deepStrictEqual(r.roteadores, { desconhecidos: 1, macDiferente: 1 });
+});
+
+test('roteador de ponta a ponta: SNMP, não cadastrado, confiável pelo MAC e MAC diferente', { timeout: 120000 }, async t => {
+  const { agente } = require('./snmp-agente');
+  const rot = await agente([['1.3.6.1.2.1.1.1.0', 's', 'RouterOS RB4011iGS+'], ['1.3.6.1.2.1.1.5.0', 's', 'rb-secretaria'], ['1.3.6.1.2.1.1.7.0', 'i', 78],
+    ['1.3.6.1.2.1.2.2.1.6.1', 'x', '64d154123456'], ['1.3.6.1.2.1.2.2.1.6.2', 'x', '64d154123457'], ['1.3.6.1.2.1.4.1.0', 'i', 1]], { comunidade: 'segredo' });
+  t.after(() => rot.close());
+  const { P, fim, log, dir } = await servidor(t, { SNMP_PORTA: String(rot.address().port) });
+  const varrer = async () => { const p = await P('POST', '/api/rede/varredura', { alvo: '127.0.0.1', comunidade: 'segredo' }); assert.strictEqual(p.s, 202, JSON.stringify(p.j)); return fim(p.j.id); };
+  const v1 = await varrer();
+  const h1 = v1.hosts[0];
+  assert.ok(h1.roteador, 'identificado como roteador: ' + JSON.stringify(h1) + '\n' + log());
+  assert.ok(h1.roteador.motivos.some(m => /ipForwarding/.test(m)) && h1.roteador.motivos.some(m => /RouterOS/.test(m)));
+  assert.deepStrictEqual([h1.provavel, h1.snmp.nome, h1.snmp.macs], ['roteador', 'rb-secretaria', ['64:D1:54:12:34:56', '64:D1:54:12:34:57']]);
+  assert.deepStrictEqual(h1.confianca, { estado: 'desconhecido' });
+  assert.ok(!fs.readFileSync(path.join(dir, 'rede', 'varreduras.json'), 'utf8').includes('segredo'), 'a comunidade não fica guardada');
+  assert.deepStrictEqual((await P('GET', '/api/rede/varredura')).j.varreduras[0].roteadores, { desconhecidos: 1, macDiferente: 0 });
+  // cadastro dos confiáveis: validação, duplicado, e a varredura antiga passa a mostrar "confiável" (calculado na hora)
+  assert.strictEqual((await P('POST', '/api/rede/roteadores', { nome: 'X', mac: 'zz:zz' })).s, 400);
+  assert.strictEqual((await P('POST', '/api/rede/roteadores', { nome: 'X' })).s, 400);
+  const c = await P('POST', '/api/rede/roteadores', { nome: 'MikroTik da Secretaria', mac: '64-d1-54-12-34-57', ip: '127.0.0.1', local: 'Secretaria' });
+  assert.strictEqual(c.s, 201); assert.strictEqual(c.j.mac, '64:D1:54:12:34:57');
+  assert.strictEqual((await P('POST', '/api/rede/roteadores', { nome: 'Outro', mac: '64:D1:54:12:34:57' })).s, 409);
+  const antiga = (await P('GET', '/api/rede/varredura/' + v1.id)).j.hosts[0].confianca;
+  assert.deepStrictEqual([antiga.estado, antiga.por, antiga.nome], ['confiavel', 'mac', 'MikroTik da Secretaria']);
+  // nova varredura anota "visto pela última vez"
+  const v2 = await varrer();
+  assert.strictEqual(v2.hosts[0].confianca.estado, 'confiavel');
+  const lista = (await P('GET', '/api/rede/roteadores')).j.roteadores;
+  assert.deepStrictEqual([lista.length, lista[0].visto && lista[0].visto.ip, lista[0].visto && lista[0].visto.varredura], [1, '127.0.0.1', v2.id]);
+  // o confiável do IP tem outro MAC: alerta
+  assert.strictEqual((await P('PUT', '/api/rede/roteadores/' + c.j.id, { nome: 'MikroTik da Secretaria', mac: '00:11:22:33:44:55', ip: '127.0.0.1' })).s, 200);
+  const md = (await P('GET', '/api/rede/varredura/' + v2.id)).j.hosts[0].confianca;
+  assert.strictEqual(md.estado, 'mac_diferente'); assert.match(md.aviso, /00:11:22:33:44:55/);
+  assert.strictEqual((await P('DELETE', '/api/rede/roteadores/' + c.j.id)).s, 200);
+  assert.deepStrictEqual((await P('GET', '/api/rede/roteadores')).j.roteadores, []);
+  const aud = fs.readFileSync(path.join(dir, 'audit.log'), 'utf8');
+  assert.ok(/rede_roteador_confiavel/.test(aud) && /rede_roteador_alterado/.test(aud) && /rede_roteador_removido/.test(aud));
+  // sem a comunidade certa: sem SNMP, e só o .1 não basta para dizer que é roteador
+  const p3 = await P('POST', '/api/rede/varredura', { alvo: '127.0.0.1', comunidade: 'errada' });
+  const v3 = await fim(p3.j.id);
+  assert.ok(!v3.hosts[0].snmp && !v3.hosts[0].roteador, JSON.stringify(v3.hosts[0]));
+  assert.ok(!/TypeError|ReferenceError/.test(log()), log());
+});

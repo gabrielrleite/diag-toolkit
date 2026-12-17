@@ -1652,3 +1652,7 @@ td .imp-erros { display: flex; margin: 4px 0 0; }
 .rd-barra { height: 10px; border-radius: 5px; background: var(--line, #ddd); overflow: hidden; margin: 10px 0 4px; }
 .rd-barra span { display: block; height: 100%; background: var(--accent, #2563eb); transition: width .4s; }
 @media (max-width: 600px) { .rd-form label, .rd-form select, .rd-form input { width: 100%; min-width: 0; } }
+.rd-alerta { display: block; padding: 10px 12px; border-radius: 10px; background: var(--bad-soft, #fdecec); color: var(--bad, #b42318); margin: 10px 0; }
+.rd-novo { margin-top: 12px; }
+.rd-novo summary { cursor: pointer; font-weight: 600; margin-bottom: 8px; }
+#rdTab .badge { white-space: normal; text-align: left; }

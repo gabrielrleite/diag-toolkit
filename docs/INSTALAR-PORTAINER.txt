@@ -401,8 +401,11 @@ Sem acesso ao repositório do Alpine, o log mostra um AVISO e a tela usa a
 varredura simples. Método B (stack manual): sem nmap, também varredura simples.
 
 O container está na rede "bridge" do Docker: o nmap chega às outras redes pelo
-servidor, então o fabricante da placa de rede (MAC) só aparece para os
-equipamentos da mesma rede do servidor. Faixas que o servidor não alcança (outro
+servidor, então o MAC (e o fabricante da placa de rede) não aparece por ARP.
+Roteadores: a tela identifica pelo SNMP do próprio roteador (que também informa
+os MACs dele), pelas portas e pelo nome; os confiáveis são cadastrados no fim da
+página, de preferência com o MAC (etiqueta do roteador ou página dele). Para
+ler por SNMP, digite a comunidade dos roteadores na tela (não fica guardada). Faixas que o servidor não alcança (outro
 provedor, unidade remota) não podem ser varridas daqui.
 
 -------------------------------------------------------------------------------
