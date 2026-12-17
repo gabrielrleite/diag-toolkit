@@ -111,6 +111,15 @@ test('roteadores: sinais e confiança', () => {
   const fone = { ip: '192.168.13.23', portas: [{ porta: 22 }, { porta: 80 }, { porta: 443 }, { porta: 7547 }], web: { resumo: 'GRP2601', texto: 'GRP2601' }, so: { tipo: 'general purpose', precisao: 95 } };
   assert.strictEqual(sinaisRoteador(fone), null, 'telefone Grandstream');
   assert.strictEqual(sinaisRoteador({ ip: '192.168.13.9', portas: [{ porta: 80 }], web: { resumo: 'R WebServer - REP', texto: 'R WebServer - REP' } }), null, 'relógio de ponto');
+  // câmeras e gravadores Intelbras: a marca sozinha não faz roteador; portas de vídeo e páginas de câmera descartam
+  const intel = (texto, portas = [{ porta: 80 }]) => ({ ip: '192.168.13.230', portas, web: { resumo: texto, texto } });
+  assert.strictEqual(sinaisRoteador(intel('Intelbras')), null, 'só a marca Intelbras');
+  assert.strictEqual(sinaisRoteador({ ...intel('Intelbras'), ip: '192.168.13.1' }), null, 'Intelbras no .1');
+  assert.strictEqual(sinaisRoteador(intel('WEB SERVICE · Intelbras')), null, 'página de câmera');
+  assert.strictEqual(sinaisRoteador(intel('Intelbras', [{ porta: 80 }, { porta: 554 }, { porta: 37777 }])), null, 'portas de vídeo');
+  assert.strictEqual(sinaisRoteador({ ip: '192.168.13.231', fabricante: 'Intelbras', portas: [{ porta: 80 }] }), null, 'placa Intelbras');
+  assert.ok(sinaisRoteador(intel('Intelbras Twibi Giga')), 'roteador Intelbras (Twibi)');
+  assert.ok(sinaisRoteador(intel('Intelbras · Wireless Router')), 'roteador Intelbras (página de roteador)');
   assert.strictEqual(sinaisRoteador({ ip: '192.168.13.106', portas: [{ porta: 9100 }, { porta: 631 }], so: { tipo: 'router', fabricante: 'Linksys', familia: 'embedded', precisao: 85 } }), null, 'impressora');
   const hosts = [
     { ip: '10.0.0.1', mac: 'AA:AA:AA:AA:AA:01', portas: [], roteador: { motivos: [] } },
