@@ -35,7 +35,7 @@ Total ≈ 7 GB de RAM: o PC precisa de 12 GB ou mais.
 `laboratorio/criar-lab-hyperv.ps1` (PowerShell como administrador) liga o Hyper-V se precisar (pede reinício), cria os switches **privados** `lab-lan0` e `lab-lan13` (a rede do PC não é tocada) e as três VMs com CPU limitada (teto de 50% por núcleo virtual) e memória fixa, desligadas e sem janela, para o PC continuar livre:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\laboratorio\criar-lab-hyperv.ps1 -SophosIso C:\Laboratorio\sophos.iso -UbuntuIso C:\Laboratorio\ubuntu-24.04-live-server-amd64.iso
+powershell -ExecutionPolicy Bypass -File .\laboratorio\criar-lab-hyperv.ps1 -SophosIso D:\DiagTests\sophos.iso -UbuntuIso D:\DiagTests\ubuntu-24.04-live-server-amd64.iso
 powershell -ExecutionPolicy Bypass -File .\laboratorio\criar-lab-hyperv.ps1 -Ligar      # liga as VMs (sem janela)
 vmconnect localhost lab-sophos                                                          # console, quando precisar
 powershell -ExecutionPolicy Bypass -File .\laboratorio\criar-lab-hyperv.ps1 -Remover    # apaga tudo do laboratório

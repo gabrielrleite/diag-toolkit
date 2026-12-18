@@ -7,11 +7,11 @@
     - VMs "lab-servidor" (lab-lan0) e "lab-dispositivos" (lab-lan13), Ubuntu Server.
   As VMs ficam limitadas (CPU com teto e memória fixa) para o PC continuar livre, e começam desligadas:
   o script só liga quando você pedir (-Ligar). Rodar como administrador:
-    powershell -ExecutionPolicy Bypass -File .\criar-lab-hyperv.ps1 -SophosIso C:\Laboratorio\sophos.iso -UbuntuIso C:\Laboratorio\ubuntu-24.04-live-server-amd64.iso
+    powershell -ExecutionPolicy Bypass -File .\criar-lab-hyperv.ps1 -SophosIso D:\DiagTests\sophos.iso -UbuntuIso D:\DiagTests\ubuntu-24.04-live-server-amd64.iso
   Pode rodar de novo: o que já existe é mantido. -Remover apaga VMs, discos e switches do laboratório.
 #>
 param(
-  [string]$Pasta = 'C:\Laboratorio',
+  [string]$Pasta = 'D:\DiagTests',
   [string]$SophosIso = '',
   [string]$UbuntuIso = '',
   [switch]$Ligar,
