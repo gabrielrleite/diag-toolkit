@@ -44,7 +44,8 @@ async function renderRede(id) {
       <p class="muted"><small>${j.nmap && j.nmap.ok ? `Usando nmap ${esc(j.nmap.versao)}${j.nmap.privilegiado ? '' : ' sem privilégio de rede (só conexões TCP; equipamentos que não aceitam conexão podem não aparecer)'}.`
         : 'nmap não está instalado no servidor: usando uma varredura simples (ping e conexão nas portas comuns), mais lenta e sem fabricante da placa de rede.'}</small></p>
       ${altera ? `<div class="rd-form">
-        <label>Local <select id="rdLocal"><option value="">— digitar a faixa —</option>${locais.map(l => `<option value="${esc(l.local)}">${esc(l.local)} (${l.faixas.map(esc).join(', ')})</option>`).join('')}</select></label>
+        <label>Local <select id="rdLocal"><option value="">— digitar a faixa —</option>${locais.map(l => { const ls = l.locais || [l.local], nome = ls.length > 3 ? ls.slice(0, 3).join(' / ') + ` e mais ${ls.length - 3}` : ls.join(' / ');
+          return `<option value="${esc(l.local)}" title="${esc(ls.join(', '))}">${esc(nome)} (${l.faixas.map(esc).join(', ')})</option>`; }).join('')}</select></label>
         <label>Faixa <input id="rdAlvo" class="mono" placeholder="192.168.12.0/24 ou 192.168.12.10-80" maxlength="40" value="${esc(lembrado.alvo || '')}"></label>
         <label>Tipo <select id="rdTipo">
           <option value="rapida">Rápida: quem está ligado</option>
@@ -173,7 +174,7 @@ async function mostrarVarredura(id) {
     : `<a class="chip" href="#equip/${encodeURIComponent(c.id)}">${IC('monitor')}${esc(c.id)}${c.texto ? ' <small>' + esc(c.texto) + '</small>' : ''}</a>`).join(' ');
   const semCad = hosts.filter(h => !(h.cadastro || []).length && !(h.confianca && h.confianca.estado === 'confiavel')).length;
   const rots = hosts.filter(h => h.roteador || h.confianca), alerta = rots.filter(h => h.confianca && h.confianca.estado !== 'confiavel');
-  const ident = h => (h.snmp && h.snmp.descr) || (h.web && h.web.resumo) || (h.so && h.so.nome) || '';
+  const ident = h => (h.snmp && h.snmp.descr) || (h.onvif && [h.onvif.nome, h.onvif.modelo].filter(Boolean).join(' ')) || (h.web && h.web.resumo) || (h.so && h.so.nome) || (h.upnp && h.upnp.servidor) || '';
   const provavel = h => h.roteador
     ? `<span class="badge">roteador</span>${ident(h) ? `<br><small class="muted">${esc(ident(h).slice(0, 80))}</small>` : ''}
       <br><small class="muted">por: ${esc(h.roteador.motivos.join(' · '))}</small>`
@@ -187,7 +188,7 @@ async function mostrarVarredura(id) {
     ${d.arpServidor ? `<li><b>Tabela ARP do servidor:</b> ${d.arpServidor.lida === 'host'
       ? `${d.arpServidor.macs} MAC(s) desta varredura (a tabela tinha ${d.arpServidor.entradas} entrada(s), ${d.arpServidor.completas} com MAC; cópia de ${d.arpServidor.idadeSeg} s atrás)${d.arpServidor.respondeu ? '' : ' — <b>o serviço arp-host não respondeu ao pedido</b> (parado?); foi usada a última cópia'}`
       : 'não disponível: falta o serviço <span class="mono">arp-host</span> na stack (veja docs/INSTALAR-PORTAINER.txt). Com ele, os MACs da rede do próprio servidor aparecem sem SNMP'}.</li>` : ''}
-    ${d.macsNetbios != null ? `<li><b>MAC perguntado ao próprio equipamento</b> (vale para outras redes): ${d.macsNetbios} pelo NetBIOS (PCs Windows), ${d.macsSnmpEquip} pelo SNMP (impressoras, switches...). Câmeras e roteadores sem SNMP não informam o MAC fora da rede deles.</li>` : ''}
+    ${d.macsNetbios != null ? `<li><b>MAC perguntado ao próprio equipamento</b> (vale para outras redes): ${d.macsNetbios} pelo NetBIOS (PCs Windows), ${d.macsSnmpEquip} pelo SNMP (impressoras, switches...)${d.macsOnvif != null ? `, ${d.macsOnvif} pelo ONVIF (câmeras e gravadores), ${d.macsUpnp} pelo UPnP` : ''}. O que não responde a nenhum desses (SNMP, ONVIF e UPnP desligados) não informa o MAC fora da rede dele.</li>` : ''}
     ${d.gateway ? `<li><b>Gateway ${esc(d.gateway.ip)}:</b> ${d.gateway.entradas ? d.gateway.entradas + ' MAC(s) na tabela ARP dele' : 'não respondeu ao SNMP com essa comunidade (ligue o SNMP de leitura nele e libere o acesso a partir do servidor da Central)'}.</li>` : ''}
     <li><b>MAC:</b> ${d.macsArp} pela rede (ARP)${d.macsSnmp ? `, ${d.macsSnmp} pelo SNMP${d.arpRoteadores.length ? ' (tabela ARP de ' + d.arpRoteadores.map(esc).join(', ') + ')' : ''}` : ''}.
       ${semMac ? 'Nenhum MAC visível: o servidor só enxerga o MAC por ARP dos equipamentos da mesma rede física dele (e, rodando na rede interna do Docker, nem esses). Informe em <b>Ler MACs do gateway</b> o IP do roteador principal, switch central ou firewall desta rede, com SNMP ligado nele: a tabela ARP dele traz o MAC de todos. Ou digite o MAC no cadastro do confiável.' : ''}</li>
