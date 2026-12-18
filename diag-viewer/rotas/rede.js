@@ -507,9 +507,12 @@ async function redeRoute(req, res, url, id) {
   const ip = ipOf(req), por = req.acesso && req.acesso.usuario ? req.acesso.usuario.login : '';
   if (req.method === 'GET' && !id) {
     req.resume();
+    // a varredura em andamento é lida ANTES do histórico: se ela terminar e for gravada enquanto o histórico é lido,
+    // continua na lista (antes, o histórico velho + "nenhuma em andamento" a deixavam de fora)
+    const cur = atual;
     const h = await lerHist(), info = await nmapDisponivel(), lista = (await lerRoteadores()).roteadores;
-    return json(res, 200, { nmap: info, maxIps: MAX_IPS, portas: PORTAS, andamento: atual && atual.job.estado === 'rodando' ? resumo(atual.job) : null,
-      varreduras: (atual ? [atual.job, ...h.varreduras.filter(x => x.id !== atual.job.id)] : h.varreduras).map(j => resumo(j, lista)), sugestoes: await sugestoes() });
+    return json(res, 200, { nmap: info, maxIps: MAX_IPS, portas: PORTAS, andamento: cur && cur.job.estado === 'rodando' ? resumo(cur.job) : null,
+      varreduras: (cur ? [cur.job, ...h.varreduras.filter(x => x.id !== cur.job.id)] : h.varreduras).map(j => resumo(j, lista)), sugestoes: await sugestoes() });
   }
   if (req.method === 'GET') {
     req.resume();
