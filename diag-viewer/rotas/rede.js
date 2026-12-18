@@ -282,8 +282,9 @@ const PORTAS_ROT = [80, 443, 8080, 8443, 53, 7547, 8291, 8728, 9100, 631, 445, 3
 // tabela ARP do servidor (o host do Docker): ao varrer a rede do próprio servidor, é o host que fala com cada
 // equipamento e guarda o MAC deles. O container da Central está na rede interna do Docker e não enxerga essa tabela
 // (nem montando /proc/net/arp: o Docker resolve esse caminho já dentro da rede do container). Por isso a stack tem
-// o serviço "arp-host", na rede do servidor (network_mode: host), que copia /proc/net/arp a cada 5 s para
-// DATA/rede/arp-host.txt. Sem o arquivo (instalação sem Docker), lê /proc/net/arp do próprio processo.
+// o serviço "arp-host", na rede do servidor (network_mode: host). Ele só copia /proc/net/arp para
+// DATA/rede/arp-host.txt quando a Central pede (arquivo DATA/rede/arp-pedido, criado no fim de cada varredura);
+// sem varredura, nada é gravado. Sem o serviço (instalação sem Docker), lê /proc/net/arp do próprio processo.
 const ARP_HOST = process.env.REDE_ARP_HOST || path.join(DATA, 'rede', 'arp-host.txt');
 function lerTabelaArp(txt) {
   const out = new Map(); let total = 0;
@@ -295,18 +296,21 @@ function lerTabelaArp(txt) {
   }
   return { total, macs: out };
 }
-// espera a cópia feita depois da varredura (até 8 s), para pegar os MACs que o servidor acabou de aprender
+const ARP_PEDIDO = path.join(path.dirname(ARP_HOST), 'arp-pedido');
+// pede a cópia e espera por ela (até 5 s; o serviço confere o pedido a cada segundo)
 async function lerArpHost(desde = 0) {
-  let st = null;
-  for (let k = 0; k < 16; k++) {
-    try { st = await fsp.stat(ARP_HOST); } catch { st = null; break; }
-    if (st.mtimeMs >= desde) break;
-    await new Promise(r => setTimeout(r, 500));
-  }
-  if (st) {
+  let st = null, respondeu = false;
+  try { st = await fsp.stat(ARP_HOST); } catch { st = null; }
+  if (st) { // o serviço existe (já fez alguma cópia): pede uma nova
+    try { await fsp.writeFile(ARP_PEDIDO, new Date(desde).toISOString()); } catch { /* sem pasta: usa a cópia que houver */ }
+    for (let k = 0; k < 10 && !respondeu; k++) {
+      await new Promise(r => setTimeout(r, 500));
+      try { st = await fsp.stat(ARP_HOST); respondeu = st.mtimeMs >= desde; } catch { break; }
+    }
+    if (!respondeu) await fsp.unlink(ARP_PEDIDO).catch(() => {});
     try {
       const t = lerTabelaArp(await fsp.readFile(ARP_HOST, 'utf8'));
-      return { fonte: 'host', idadeSeg: Math.round((Date.now() - st.mtimeMs) / 1000), ...t };
+      return { fonte: 'host', respondeu, idadeSeg: Math.round((Date.now() - st.mtimeMs) / 1000), ...t };
     } catch { /* ilegível: tenta a do processo */ }
   }
   try { return { fonte: 'processo', idadeSeg: 0, ...lerTabelaArp(await fsp.readFile('/proc/net/arp', 'utf8')) }; } catch { return { fonte: '', idadeSeg: 0, total: 0, macs: new Map() }; }
@@ -330,7 +334,7 @@ async function identificarRoteadores(hosts, comunidade, ctl, tipo, gateway) {
   let doServidor = 0;
   for (const h of hosts) if (!h.mac && arpHost.macs.has(h.ip)) { h.mac = arpHost.macs.get(h.ip); h.macFonte = 'tabela ARP do servidor'; doServidor++; }
   for (const h of hosts) if (h.mac && !h.fabricante) h.fabricante = await fabricanteDe(h.mac);
-  diag.arpServidor = { lida: arpHost.fonte, entradas: arpHost.total, completas: arpHost.macs.size, idadeSeg: arpHost.idadeSeg, macs: doServidor };
+  diag.arpServidor = { lida: arpHost.fonte, respondeu: arpHost.respondeu !== false, entradas: arpHost.total, completas: arpHost.macs.size, idadeSeg: arpHost.idadeSeg, macs: doServidor };
   // na rápida não há portas: confere as que ajudam a separar roteador, impressora e PC
   if (tipo !== 'portas') {
     const fila = [...hosts];
