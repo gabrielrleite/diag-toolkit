@@ -19,6 +19,7 @@ const crypto = require('crypto');
 const dns = require('dns').promises;
 const net = require('net');
 const http = require('http');
+const dgram = require('dgram');
 const https = require('https');
 const { execFile, spawn } = require('child_process');
 const { DATA, audit, ipOf, json, readJsonBody, txt, withLock, writeJsonAtomic } = require('../lib/base');
@@ -327,12 +328,78 @@ async function fabricanteDe(mac) {
   }
   return OUI.get(mac.replace(/:/g, '').slice(0, 6)) || '';
 }
+// ---- MAC de equipamentos de OUTRAS redes (o MAC não passa pelo roteador): pergunta ao próprio equipamento
+// NetBIOS (UDP 137, "nbtstat -A"): o Windows responde com os nomes do PC e o MAC da placa. REDE_NBSTAT_PORTA: testes.
+const NBSTAT_PORTA = +process.env.REDE_NBSTAT_PORTA || 137;
+const NBSTAT_PEDIDO = (() => {
+  const nome = Buffer.from(' CKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'latin1'); nome[0] = 0x20; // "*" codificado (consulta de status)
+  return Buffer.concat([Buffer.from([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]), nome, Buffer.from([0, 0, 0x21, 0, 1])]);
+})();
+function lerNbstat(buf) {
+  let p = 12;
+  if (buf[p] & 0xc0) p += 2; else { while (p < buf.length && buf[p]) p += buf[p] + 1; p++; }
+  p += 10; // tipo, classe, ttl, tamanho
+  const n = buf[p]; p++;
+  if (!(n > 0) || p + n * 18 + 6 > buf.length) return null;
+  let nome = '';
+  for (let k = 0; k < n; k++) {
+    const e = buf.subarray(p + k * 18, p + k * 18 + 18), sufixo = e[15], grupo = e[16] & 0x80;
+    if (!nome && sufixo === 0 && !grupo) nome = e.subarray(0, 15).toString('latin1').trim();
+  }
+  return { nome, mac: macTxt(buf.subarray(p + n * 18, p + n * 18 + 6)) };
+}
+function nbstat(sock, ip, ms = 1000) {
+  return new Promise(ok => {
+    const id = crypto.randomBytes(2), msg = Buffer.from(NBSTAT_PEDIDO); id.copy(msg, 0);
+    const fim = r => { clearTimeout(t); sock.removeListener('message', ao); ok(r); };
+    const ao = (buf, rinfo) => { if (rinfo.address === ip && buf.length > 12 && buf[0] === id[0] && buf[1] === id[1]) { try { fim(lerNbstat(buf)); } catch { fim(null); } } };
+    const t = setTimeout(() => fim(null), ms);
+    sock.on('message', ao);
+    sock.send(msg, NBSTAT_PORTA, ip, e => { if (e) fim(null); });
+  });
+}
+// SNMP do próprio equipamento: o MAC da placa que tem este IP (ipAddrTable -> ifIndex -> ifPhysAddress)
+async function macPorSnmp(ip, comunidade) {
+  try {
+    const { valores } = await snmp.percorrer(ip, comunidade, ['1.3.6.1.2.1.4.20.1.2', '1.3.6.1.2.1.2.2.1.6'], { porta: config.SNMP_PORTA, timeout: 800, repeticoes: 0, maxVbs: 20 });
+    const idx = valores.get('1.3.6.1.2.1.4.20.1.2.' + ip);
+    const mac = idx != null ? macTxt(valores.get('1.3.6.1.2.1.2.2.1.6.' + idx)) : '';
+    return mac || ([...valores].filter(([o]) => o.startsWith('1.3.6.1.2.1.2.2.1.6.')).map(([, v]) => macTxt(v)).find(Boolean) || '');
+  } catch { return ''; }
+}
+async function macsRemotos(hosts, comunidade, ctl, diag) {
+  const sock = dgram.createSocket('udp4');
+  sock.on('error', () => {});
+  await new Promise(ok => sock.bind(0, ok));
+  sock.setMaxListeners(100);
+  try {
+    const fila = hosts.filter(h => !h.mac);
+    const trabalhar = async () => {
+      while (fila.length && !ctl.cancelada) {
+        const h = fila.shift();
+        const nb = await nbstat(sock, h.ip);
+        if (nb && nb.mac) {
+          h.mac = nb.mac; h.macFonte = 'NetBIOS do próprio equipamento'; diag.macsNetbios++;
+          if (!h.nome && nb.nome) h.nome = nb.nome;
+          continue;
+        }
+        const m = await macPorSnmp(h.ip, comunidade);
+        if (m) { h.mac = m; h.macFonte = 'SNMP do próprio equipamento'; diag.macsSnmpEquip++; }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(32, fila.length) }, trabalhar));
+  } finally { sock.close(); }
+}
 async function identificarRoteadores(hosts, comunidade, ctl, tipo, gateway) {
   const diag = { snmpConsultados: 0, snmpResponderam: 0, web: 0, macsArp: 0, macsSnmp: 0, arpRoteadores: [] };
   // MACs da rede do servidor (antes dos sinais: o fabricante da placa também conta)
   const arpHost = await lerArpHost(Date.now());
   let doServidor = 0;
   for (const h of hosts) if (!h.mac && arpHost.macs.has(h.ip)) { h.mac = arpHost.macs.get(h.ip); h.macFonte = 'tabela ARP do servidor'; doServidor++; }
+  for (const h of hosts) if (h.mac && !h.fabricante) h.fabricante = await fabricanteDe(h.mac);
+  // os que ficaram sem MAC (outras redes): pergunta ao próprio equipamento (NetBIOS e SNMP)
+  diag.macsNetbios = 0; diag.macsSnmpEquip = 0;
+  await macsRemotos(hosts, comunidade, ctl, diag);
   for (const h of hosts) if (h.mac && !h.fabricante) h.fabricante = await fabricanteDe(h.mac);
   diag.arpServidor = { lida: arpHost.fonte, respondeu: arpHost.respondeu !== false, entradas: arpHost.total, completas: arpHost.macs.size, idadeSeg: arpHost.idadeSeg, macs: doServidor };
   // na rápida não há portas: confere as que ajudam a separar roteador, impressora e PC
@@ -555,4 +622,4 @@ async function redeRoute(req, res, url, id) {
   return json(res, 202, resumo(job));
 }
 
-Object.assign(module.exports, { lerTabelaArp, redeRoute, roteadoresRoute, testarSnmpRoute, faixa, lerXmlNmap, sinaisRoteador, pontuarRoteador, marcarConfianca, normMac });
+Object.assign(module.exports, { lerNbstat, lerTabelaArp, redeRoute, roteadoresRoute, testarSnmpRoute, faixa, lerXmlNmap, sinaisRoteador, pontuarRoteador, marcarConfianca, normMac });

@@ -246,3 +246,28 @@ test('MAC pela tabela ARP do servidor (cópia do serviço arp-host) e fabricante
   assert.deepStrictEqual([v.diag.arpServidor.lida, v.diag.arpServidor.macs, v.diag.arpServidor.entradas, v.diag.arpServidor.completas], ['host', 1, 2, 1]);
   if (fs.existsSync('/usr/share/nmap/nmap-mac-prefixes')) assert.match(h5.fabricante, /Routerboard/i, 'fabricante pela lista do nmap');
 });
+
+test('MAC de outras redes: NetBIOS (PC Windows) e SNMP do próprio equipamento', { timeout: 60000 }, async t => {
+  const dgram = require('dgram');
+  // PC Windows simulado: resposta NBSTAT com o mesmo formato do Windows (nomes de 18 bytes + MAC + estatísticas)
+  const pc = dgram.createSocket('udp4');
+  pc.on('message', (q, r) => {
+    const nome = (n, suf, flags) => Buffer.concat([Buffer.from(n.padEnd(15, ' '), 'latin1'), Buffer.from([suf, flags, 0])]);
+    const dados = Buffer.concat([Buffer.from([2]), nome('PREFEITURA', 0x00, 0x84), nome('PC-RH-01', 0x00, 0x04), Buffer.from('d4be d9 12 34 56'.replace(/ /g, ''), 'hex'), Buffer.alloc(40)]);
+    const rr = Buffer.alloc(10); rr.writeUInt16BE(0x21, 0); rr.writeUInt16BE(1, 2); rr.writeUInt16BE(dados.length, 8);
+    const cab = Buffer.from([q[0], q[1], 0x84, 0, 0, 0, 0, 1, 0, 0, 0, 0]);
+    pc.send(Buffer.concat([cab, q.subarray(12, 12 + 34), rr, dados]), r.port, r.address);
+  });
+  await new Promise(ok => pc.bind(0, '127.0.0.6', ok));
+  // impressora/switch com SNMP: o MAC da placa que tem o IP (ipAddrTable -> ifIndex 2)
+  const { agente } = require('./snmp-agente');
+  const eq = await agente([['1.3.6.1.2.1.2.2.1.6.1', 'x', '000000000000'], ['1.3.6.1.2.1.2.2.1.6.2', 'x', '0026ab778899'], ['1.3.6.1.2.1.4.20.1.2.127.0.0.7', 'i', 2]], { host: '127.0.0.7' });
+  t.after(() => { pc.close(); eq.close(); });
+  const { P, fim } = await servidor(t, { REDE_NBSTAT_PORTA: String(pc.address().port), SNMP_PORTA: String(eq.address().port), REDE_WEB_PORTAS: String(await portaLivre()),
+    REDE_ARP_HOST: path.join(os.tmpdir(), 'nao-existe-arp') });
+  const v = await fim((await P('POST', '/api/rede/varredura', { alvo: '127.0.0.6-127.0.0.7' })).j.id);
+  const [h6, h7] = v.hosts;
+  assert.deepStrictEqual([h6.mac, h6.macFonte, h6.nome], ['D4:BE:D9:12:34:56', 'NetBIOS do próprio equipamento', 'PC-RH-01'], JSON.stringify(h6));
+  assert.deepStrictEqual([h7.mac, h7.macFonte], ['00:26:AB:77:88:99', 'SNMP do próprio equipamento'], JSON.stringify(h7));
+  assert.deepStrictEqual([v.diag.macsNetbios, v.diag.macsSnmpEquip], [1, 1]);
+});
