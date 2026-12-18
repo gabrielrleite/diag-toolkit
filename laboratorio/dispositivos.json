@@ -1,0 +1,7 @@
+[
+  { "ip": "192.168.13.223", "tipo": "camera", "marca": "IntelBras", "modelo": "VIP-1430-B-G2", "uuid": "aad78f00-8c30-a4f9-514e-9080441d8c30" },
+  { "ip": "192.168.13.243", "tipo": "camera", "marca": "IntelBras", "modelo": "iNVD_9216_PE_FT", "uuid": "5744f336-bb17-e378-bd67-c0d84dfabb17" },
+  { "ip": "192.168.13.50", "tipo": "windows", "nome": "PC-RH-01", "mac": "D4:BE:D9:12:34:56" },
+  { "ip": "192.168.13.106", "tipo": "impressora", "nome": "BRNB422007EBC08", "mac": "B4:22:00:7E:BC:08" },
+  { "ip": "192.168.13.8", "tipo": "upnp", "servidor": "Linux/3.x UPnP/1.0 TP-LINK", "mac": "50:C7:BF:11:22:33" }
+]
