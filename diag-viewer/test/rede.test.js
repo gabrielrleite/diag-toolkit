@@ -275,9 +275,9 @@ test('MAC de outras redes: NetBIOS (PC Windows) e SNMP do próprio equipamento',
 
 test('câmera ONVIF e aparelho UPnP: identificação e MAC pelo identificador; locais unificados nas sugestões', { timeout: 60000 }, async t => {
   const dgram = require('dgram');
-  const udp = async (host, resposta) => {
+  const udp = async (host, resposta, porta = 0) => {
     const s = dgram.createSocket('udp4'); s.on('message', (q, r) => s.send(Buffer.from(resposta(q.toString())), r.port, r.address));
-    await new Promise(ok => s.bind(0, host, ok)); t.after(() => s.close()); return s.address().port;
+    await new Promise(ok => s.bind(porta, host, ok)); t.after(() => s.close()); return s.address().port;
   };
   // câmera Dahua/Intelbras: ProbeMatch com escopos (marca, modelo) e o MAC no fim do identificador
   const pw = await udp('127.0.0.8', q => /Probe/.test(q) ? '<?xml version="1.0"?><SOAP-ENV:Envelope><SOAP-ENV:Body><d:ProbeMatches><d:ProbeMatch>'
@@ -286,18 +286,24 @@ test('câmera ONVIF e aparelho UPnP: identificação e MAC pelo identificador; l
     + '</d:ProbeMatch></d:ProbeMatches></SOAP-ENV:Body></SOAP-ENV:Envelope>' : '');
   // aparelho UPnP com o MAC no fim do USN (Hikvision) e outro com identificador sem MAC
   const pu = await udp('127.0.0.9', q => /M-SEARCH/.test(q) ? 'HTTP/1.1 200 OK\r\nSERVER: Linux/3.0 UPnP/1.0 Hikvision\r\nUSN: uuid:a1b2c3d4-0000-0000-0000-bcad28445566::upnp:rootdevice\r\n\r\n' : '');
+  // câmera Intelbras real: endereço "uuid:..." sem o "urn:" (como na varredura da rede de produção)
+  await udp('127.0.0.11', q => /Probe/.test(q) ? '<SOAP-ENV:Envelope><SOAP-ENV:Body><d:ProbeMatches><d:ProbeMatch><wsa:EndpointReference>'
+    + '<wsa:Address>uuid:7b2e5c10-1dd2-11b2-a105-e0508b112233</wsa:Address></wsa:EndpointReference>'
+    + '<d:Scopes>onvif://www.onvif.org/name/IntelBras onvif://www.onvif.org/hardware/VIP-1430-B-G2</d:Scopes></d:ProbeMatch></d:ProbeMatches></SOAP-ENV:Body></SOAP-ENV:Envelope>' : '', pw);
   await udp('127.0.0.10', q => /M-SEARCH/.test(q) ? 'HTTP/1.1 200 OK\r\nSERVER: X\r\nUSN: uuid:00000000-0000-0000-0000-000000000000::upnp:rootdevice\r\n\r\n' : '');
   const { P, fim, dir } = await servidor(t, { REDE_WSD_PORTA: String(pw), REDE_SSDP_PORTA: String(pu), REDE_WEB_PORTAS: String(await portaLivre()),
     SNMP_PORTA: String(await portaLivre()), REDE_ARP_HOST: path.join(os.tmpdir(), 'nao-existe-arp') });
-  const v = await fim((await P('POST', '/api/rede/varredura', { alvo: '127.0.0.8-127.0.0.10' })).j.id);
-  const [c8, u9, x10] = v.hosts;
+  const v = await fim((await P('POST', '/api/rede/varredura', { alvo: '127.0.0.8-127.0.0.11' })).j.id);
+  const [c8, u9, x10, c11] = v.hosts;
+  assert.strictEqual(c11.onvif.uuid, '7b2e5c10-1dd2-11b2-a105-e0508b112233', 'uuid sem o "urn:" (Intelbras)');
   assert.deepStrictEqual([c8.onvif.nome, c8.onvif.modelo, c8.onvif.uuid, c8.provavel, !!c8.roteador], ['Intelbras', 'VIP 1230 B', '4c2c1f3a-0000-1000-8000-3cef8c112233', 'câmera/gravador', false]);
   assert.match(c8.onvif.escopos, /onvif:\/\/www\.onvif\.org\/hardware\/VIP 1230 B/);
   assert.strictEqual(x10.mac, '', 'identificador sem MAC de fabricante conhecido não vira MAC');
   if (fs.existsSync('/usr/share/nmap/nmap-mac-prefixes')) {
     assert.deepStrictEqual([c8.mac, c8.macFonte], ['3C:EF:8C:11:22:33', 'identificador ONVIF (provável)']);
     assert.deepStrictEqual([u9.mac, u9.macFonte, u9.upnp.servidor], ['BC:AD:28:44:55:66', 'identificador UPnP (provável)', 'Linux/3.0 UPnP/1.0 Hikvision']);
-    assert.deepStrictEqual([v.diag.macsOnvif, v.diag.macsUpnp], [1, 1]);
+    assert.deepStrictEqual([c11.mac, c11.macFonte], ['E0:50:8B:11:22:33', 'identificador ONVIF (provável)']);
+    assert.deepStrictEqual([v.diag.macsOnvif, v.diag.macsUpnp], [2, 1]);
   }
   // sugestões: sublocal entra no principal; principais com as mesmas faixas viram uma opção
   fs.mkdirSync(path.join(dir, 'recebimentos'), { recursive: true });
