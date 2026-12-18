@@ -114,8 +114,9 @@ services:
       start_period: 3m
     restart: unless-stopped
 
-  # Varredura de rede: copia a tabela ARP do SERVIDOR (MACs da rede do próprio servidor) a cada 5 s para a pasta de
-  # dados da Central. Precisa estar na rede do servidor (network_mode: host): o container da Central fica na rede
+  # Varredura de rede: copia a tabela ARP do SERVIDOR (MACs da rede do próprio servidor) para a pasta de dados da
+  # Central, SÓ quando a Central pede (fim de cada varredura). Sem pedido, só confere a cada segundo se há um pedido
+  # (sem gravar nada). Precisa estar na rede do servidor (network_mode: host): o container da Central fica na rede
   # interna do Docker e não enxerga essa tabela. Só lê /proc/net/arp e grava um arquivo; não abre porta nem envia nada.
   # Sem este serviço, a varredura funciona igual, só sem os MACs da rede do servidor.
   arp-host:
@@ -130,10 +131,14 @@ services:
     command:
       - |
         mkdir -p /data/rede
-        echo "Copiando a tabela ARP do servidor para /data/rede/arp-host.txt a cada 5 s"
+        echo "arp-host: copia a tabela ARP do servidor quando a Central pede (varredura de rede)"
+        cat /proc/net/arp > /data/rede/.arp-host.tmp && mv -f /data/rede/.arp-host.tmp /data/rede/arp-host.txt
         while true; do
-          cat /proc/net/arp > /data/rede/.arp-host.tmp && mv -f /data/rede/.arp-host.tmp /data/rede/arp-host.txt
-          sleep 5
+          if [ -f /data/rede/arp-pedido ]; then
+            cat /proc/net/arp > /data/rede/.arp-host.tmp && mv -f /data/rede/.arp-host.tmp /data/rede/arp-host.txt
+            rm -f /data/rede/arp-pedido
+          fi
+          sleep 1
         done
     volumes:
       - coletas:/data

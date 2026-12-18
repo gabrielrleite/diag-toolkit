@@ -412,7 +412,9 @@ MACs da rede do PRÓPRIO servidor (ex.: servidor 192.168.0.2, varredura da
 o MAC deles na tabela ARP dele. O container da Central (rede interna do Docker)
 não enxerga essa tabela, então a stack tem o serviço "arp-host" (container
 diag-arp-host), na rede do servidor (network_mode: host), que só copia
-/proc/net/arp a cada 5 s para a pasta de dados. O diagnóstico da varredura diz
+/proc/net/arp para a pasta de dados quando a Central pede, no fim de cada
+varredura. Sem varredura, não grava nada (só confere o pedido a cada segundo).
+Não envia nada pela rede. O diagnóstico da varredura diz
 "Tabela ARP do servidor: N MAC(s) ... cópia de X s atrás". Se disser "não
 disponível", o serviço não está rodando: Portainer > Stacks > a stack >
 "Pull and redeploy" e confira o container diag-arp-host em "running".
