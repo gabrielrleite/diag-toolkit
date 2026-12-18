@@ -211,7 +211,7 @@ async function mostrarVarredura(id) {
         <td>${provavel(h)}</td>
         <td>${rdConfianca(h)}${confia && h.roteador && (!h.confianca || h.confianca.estado !== 'confiavel') ? ` <button type="button" class="btn ghost small" data-confiar>${IC('check')}Confiar</button>` : ''}</td>
         <td>${esc(h.nome || h.netbios || (h.snmp && h.snmp.nome) || '')}</td>
-        <td>${macs.length ? macs.map(m => `<span class="mono">${esc(m)}</span>`).join('<br>') + (h.fabricante ? '<br><small class="muted">' + esc(h.fabricante) + '</small>' : '') + (h.macFonte ? '<br><small class="muted">' + esc(h.macFonte) + '</small>' : !h.mac && macs.length ? '<br><small class="muted">informado pelo SNMP</small>' : '') : ''}</td>
+        <td>${macs.length ? macs.map(m => `<span class="mono">${esc(m)}</span>`).join('<br>') + (h.fabricante ? '<br><small class="muted">' + esc(h.fabricante) + '</small>' : '') + (h.macFonte ? '<br><small class="muted">' + esc(h.macFonte) + '</small>' : !h.mac && macs.length ? '<br><small class="muted">informado pelo SNMP</small>' : '') : ''}${!macs.length && ((h.onvif && h.onvif.uuid) || (h.upnp && h.upnp.uuid)) ? `<small class="muted mono" title="Identificador que o equipamento informou (sem MAC reconhecível)">${h.onvif && h.onvif.uuid ? 'ONVIF: ' + esc(h.onvif.uuid) : ''}${h.onvif && h.onvif.uuid && h.upnp && h.upnp.uuid ? '<br>' : ''}${h.upnp && h.upnp.uuid ? 'UPnP: ' + esc(h.upnp.uuid) : ''}</small>` : ''}</td>
         ${j.tipo === 'portas' ? `<td class="mono">${h.portas.map(p => esc(String(p.porta))).join(', ')}</td>` : ''}
         <td>${cad(h) || '<span class="muted">—</span>'}</td></tr>`; }).join('')}</tbody></table></div>`
       : j.estado === 'concluida' ? '<p class="muted">Nenhum IP respondeu nessa faixa.</p>' : ''}
@@ -239,9 +239,10 @@ async function mostrarVarredura(id) {
   if (csv) csv.onclick = () => {
     const q = v => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`;
     const conf = h => !h.confianca ? '' : h.confianca.estado === 'confiavel' ? 'confiável: ' + h.confianca.nome : h.confianca.estado === 'mac_diferente' ? 'MAC diferente do confiável ' + h.confianca.nome : 'roteador não cadastrado';
-    const linhas = [['IP', 'Nome', 'MAC', 'Fabricante', 'Portas abertas', 'Provável', 'Roteador confiável?', 'No cadastro'].map(q).join(';'),
-      ...hosts.map(h => [h.ip, h.nome || h.netbios || (h.snmp && h.snmp.nome) || '', rdMacs(h).join(' '), h.fabricante, (h.portas || []).map(p => p.porta).join(' '), h.provavel, conf(h),
-        (h.cadastro || []).map(c => (c.tipo === 'selb' ? 'SELB ' : 'Patrimônio ') + c.id).join(' / ')].map(q).join(';'))];
+    const linhas = [['IP', 'Nome', 'MAC', 'Origem do MAC', 'Fabricante', 'Portas abertas', 'Provável', 'Roteador confiável?', 'No cadastro', 'Identificador ONVIF', 'Escopos ONVIF', 'Identificador UPnP', 'Servidor UPnP'].map(q).join(';'),
+      ...hosts.map(h => [h.ip, h.nome || h.netbios || (h.snmp && h.snmp.nome) || '', rdMacs(h).join(' '), h.macFonte || '', h.fabricante, (h.portas || []).map(p => p.porta).join(' '), h.provavel, conf(h),
+        (h.cadastro || []).map(c => (c.tipo === 'selb' ? 'SELB ' : 'Patrimônio ') + c.id).join(' / '),
+        h.onvif && h.onvif.uuid, h.onvif && h.onvif.escopos, h.upnp && h.upnp.uuid, h.upnp && h.upnp.servidor].map(q).join(';'))];
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['\ufeff' + linhas.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
     a.download = `varredura-${j.faixa.replace(/[^\d.-]+/g, '_')}-${(j.inicio || '').slice(0, 10)}.csv`;

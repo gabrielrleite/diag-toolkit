@@ -291,7 +291,8 @@ test('câmera ONVIF e aparelho UPnP: identificação e MAC pelo identificador; l
     SNMP_PORTA: String(await portaLivre()), REDE_ARP_HOST: path.join(os.tmpdir(), 'nao-existe-arp') });
   const v = await fim((await P('POST', '/api/rede/varredura', { alvo: '127.0.0.8-127.0.0.10' })).j.id);
   const [c8, u9, x10] = v.hosts;
-  assert.deepStrictEqual([c8.onvif, c8.provavel, !!c8.roteador], [{ nome: 'Intelbras', modelo: 'VIP 1230 B' }, 'câmera/gravador', false]);
+  assert.deepStrictEqual([c8.onvif.nome, c8.onvif.modelo, c8.onvif.uuid, c8.provavel, !!c8.roteador], ['Intelbras', 'VIP 1230 B', '4c2c1f3a-0000-1000-8000-3cef8c112233', 'câmera/gravador', false]);
+  assert.match(c8.onvif.escopos, /onvif:\/\/www\.onvif\.org\/hardware\/VIP 1230 B/);
   assert.strictEqual(x10.mac, '', 'identificador sem MAC de fabricante conhecido não vira MAC');
   if (fs.existsSync('/usr/share/nmap/nmap-mac-prefixes')) {
     assert.deepStrictEqual([c8.mac, c8.macFonte], ['3C:EF:8C:11:22:33', 'identificador ONVIF (provável)']);
