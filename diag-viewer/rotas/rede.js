@@ -202,6 +202,7 @@ function pontuarRoteador(h) {
   // "general purpose" não descarta: roteadores TP-Link, MikroTik e outros rodam Linux e o nmap os vê assim
   else if (o && /printer|phone|webcam|storage|media device|game console|terminal/i.test(o.tipo) && o.precisao >= 90) menos = 'nmap: ' + o.tipo;
   else if (w && WEB_NAO.test(w.texto)) menos = 'página de ' + tipoNao(w.texto);
+  else if (h.onvif) menos = 'responde como câmera (ONVIF)';
   if (menos) pts -= 5;
   return { pts, motivos: mot, menos };
 }
@@ -317,16 +318,18 @@ async function lerArpHost(desde = 0) {
   try { return { fonte: 'processo', idadeSeg: 0, ...lerTabelaArp(await fsp.readFile('/proc/net/arp', 'utf8')) }; } catch { return { fonte: '', idadeSeg: 0, total: 0, macs: new Map() }; }
 }
 // fabricante pela lista do nmap (OUI: os 6 primeiros dígitos do MAC)
+// carregada uma vez; quem consulta durante a leitura espera a mesma leitura (antes, via a lista ainda vazia)
 let OUI = null;
 async function fabricanteDe(mac) {
   if (!mac) return '';
-  if (!OUI) {
-    OUI = new Map();
+  if (!OUI) OUI = (async () => {
+    const m = new Map();
     for (const arq of ['/usr/share/nmap/nmap-mac-prefixes', '/usr/local/share/nmap/nmap-mac-prefixes']) {
-      try { for (const l of (await fsp.readFile(arq, 'utf8')).split('\n')) { const m = /^([0-9A-F]{6}) (.+)$/.exec(l); if (m) OUI.set(m[1], m[2].trim()); } break; } catch { /* sem nmap */ }
+      try { for (const l of (await fsp.readFile(arq, 'utf8')).split('\n')) { const x = /^([0-9A-F]{6}) (.+)$/.exec(l); if (x) m.set(x[1], x[2].trim()); } break; } catch { /* sem nmap */ }
     }
-  }
-  return OUI.get(mac.replace(/:/g, '').slice(0, 6)) || '';
+    return m;
+  })();
+  return (await OUI).get(mac.replace(/:/g, '').slice(0, 6)) || '';
 }
 // ---- MAC de equipamentos de OUTRAS redes (o MAC não passa pelo roteador): pergunta ao próprio equipamento
 // NetBIOS (UDP 137, "nbtstat -A"): o Windows responde com os nomes do PC e o MAC da placa. REDE_NBSTAT_PORTA: testes.
@@ -367,28 +370,84 @@ async function macPorSnmp(ip, comunidade) {
     return mac || ([...valores].filter(([o]) => o.startsWith('1.3.6.1.2.1.2.2.1.6.')).map(([, v]) => macTxt(v)).find(Boolean) || '');
   } catch { return ''; }
 }
+// pedido UDP a um equipamento; "aceita" devolve o resultado da resposta (ou undefined para ignorar a resposta)
+function pedirUdp(sock, ip, porta, msg, ms, aceita) {
+  return new Promise(ok => {
+    const fim = r => { clearTimeout(t); sock.removeListener('message', ao); ok(r); };
+    const ao = (buf, rinfo) => { if (rinfo.address !== ip) return; let r; try { r = aceita(buf); } catch { r = undefined; } if (r !== undefined) fim(r); };
+    const t = setTimeout(() => fim(null), ms);
+    sock.on('message', ao);
+    sock.send(msg, porta, ip, e => { if (e) fim(null); });
+  });
+}
+// ONVIF (WS-Discovery, UDP 3702): câmeras e gravadores respondem a uma sondagem direta com o identificador
+// (urn:uuid:...) e os "escopos" (marca, modelo e, em alguns, o MAC). REDE_WSD_PORTA / REDE_SSDP_PORTA: testes.
+const WSD_PORTA = +process.env.REDE_WSD_PORTA || 3702, SSDP_PORTA = +process.env.REDE_SSDP_PORTA || 1900;
+function sondaOnvif(sock, ip) {
+  const id = 'uuid:' + crypto.randomUUID();
+  const msg = Buffer.from('<?xml version="1.0" encoding="UTF-8"?><e:Envelope xmlns:e="http://www.w3.org/2003/05/soap-envelope" '
+    + 'xmlns:w="http://schemas.xmlsoap.org/ws/2004/08/addressing" xmlns:d="http://schemas.xmlsoap.org/ws/2005/04/discovery" '
+    + 'xmlns:dn="http://www.onvif.org/ver10/network/wsdl"><e:Header><w:MessageID>' + id + '</w:MessageID>'
+    + '<w:To e:mustUnderstand="true">urn:schemas-xmlsoap-org:ws:2005:04:discovery</w:To>'
+    + '<w:Action e:mustUnderstand="true">http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</w:Action></e:Header>'
+    + '<e:Body><d:Probe><d:Types>dn:NetworkVideoTransmitter</d:Types></d:Probe></e:Body></e:Envelope>');
+  return pedirUdp(sock, ip, WSD_PORTA, msg, 1200, buf => {
+    const x = buf.toString('utf8');
+    if (!/ProbeMatch/i.test(x)) return undefined;
+    const uuid = (/<[^>]*Address>\s*urn:uuid:([0-9a-f-]{20,})/i.exec(x) || [])[1] || '';
+    const escopos = ((/<[^>]*Scopes[^>]*>([^<]*)</i.exec(x) || [])[1] || '').split(/\s+/).map(e => { try { return decodeURIComponent(e); } catch { return e; } });
+    const esc = k => (escopos.find(e => e.toLowerCase().startsWith('onvif://www.onvif.org/' + k + '/')) || '').split('/').slice(4).join('/');
+    return { uuid, nome: esc('name'), modelo: esc('hardware'), macEscopo: macTxt(esc('mac')) };
+  });
+}
+// UPnP (SSDP, UDP 1900): roteadores, câmeras, TVs... respondem a uma busca direta com o identificador (USN) e o servidor
+function sondaUpnp(sock, ip) {
+  const msg = Buffer.from('M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 1\r\nST: upnp:rootdevice\r\n\r\n');
+  return pedirUdp(sock, ip, SSDP_PORTA, msg, 1200, buf => {
+    const x = buf.toString('latin1');
+    if (!/^HTTP\/1\.[01] 200/i.test(x)) return undefined;
+    const cab = k => ((new RegExp('^' + k + ':\\s*(.*)$', 'im').exec(x) || [])[1] || '').trim();
+    return { uuid: (/uuid:([0-9a-f-]{20,})/i.exec(cab('USN')) || [])[1] || '', servidor: cab('SERVER').slice(0, 120) };
+  });
+}
+// muitos fabricantes terminam o identificador com o MAC da placa (Hikvision, Dahua/Intelbras, roteadores...): só vale
+// se os 6 primeiros dígitos forem de um fabricante conhecido (lista do nmap); a origem diz "provável"
+async function macDoUuid(uuid) {
+  const hex = String(uuid || '').replace(/-/g, '');
+  if (hex.length < 12) return '';
+  const mac = macTxt(hex.slice(-12));
+  return mac && await fabricanteDe(mac) ? mac : '';
+}
 async function macsRemotos(hosts, comunidade, ctl, diag) {
-  const sock = dgram.createSocket('udp4');
-  sock.on('error', () => {});
-  await new Promise(ok => sock.bind(0, ok));
-  sock.setMaxListeners(100);
+  // impressora cadastrada como SELB: consulta com a comunidade do cadastro
+  const comPorIp = new Map((await lerSelbsCad()).selbs.filter(c => !c.coletor && c.ip && c.comunidade).map(c => [c.ip, c.comunidade]));
+  const socks = await Promise.all([0, 1, 2].map(async () => {
+    const sk = dgram.createSocket('udp4'); sk.on('error', () => {}); await new Promise(ok => sk.bind(0, ok)); sk.setMaxListeners(100); return sk;
+  }));
+  const [sNb, sWs, sUp] = socks;
   try {
-    const fila = hosts.filter(h => !h.mac);
+    // ONVIF e UPnP em todos (também identificam câmeras, marca e modelo); NetBIOS e SNMP só nos que estão sem MAC
+    const fila = [...hosts];
     const trabalhar = async () => {
       while (fila.length && !ctl.cancelada) {
-        const h = fila.shift();
-        const nb = await nbstat(sock, h.ip);
-        if (nb && nb.mac) {
-          h.mac = nb.mac; h.macFonte = 'NetBIOS do próprio equipamento'; diag.macsNetbios++;
-          if (!h.nome && nb.nome) h.nome = nb.nome;
-          continue;
-        }
-        const m = await macPorSnmp(h.ip, comunidade);
-        if (m) { h.mac = m; h.macFonte = 'SNMP do próprio equipamento'; diag.macsSnmpEquip++; }
+        const h = fila.shift(), sem = !h.mac;
+        // as consultas vão juntas (cada uma espera até ~1 s); vale a mais confiável que responder
+        const [nb, sn, ov, up] = await Promise.all([sem ? nbstat(sNb, h.ip) : null, sem ? macPorSnmp(h.ip, comPorIp.get(h.ip) || comunidade) : '', sondaOnvif(sWs, h.ip), sondaUpnp(sUp, h.ip)]);
+        if (nb && nb.nome) h.netbios = nb.nome; // nome do PC no Windows (a coluna Nome usa o DNS e, sem ele, este)
+        if (ov) h.onvif = { nome: ov.nome.slice(0, 80), modelo: ov.modelo.slice(0, 80) };
+        if (up && up.servidor) h.upnp = { servidor: up.servidor };
+        if (!sem) continue;
+        let mac = '', fonte = '';
+        if (nb && nb.mac) { mac = nb.mac; fonte = 'NetBIOS do próprio equipamento'; diag.macsNetbios++; }
+        else if (sn) { mac = sn; fonte = 'SNMP do próprio equipamento'; diag.macsSnmpEquip++; }
+        else if (ov && ov.macEscopo) { mac = ov.macEscopo; fonte = 'ONVIF do próprio equipamento'; diag.macsOnvif++; }
+        else if (ov && (mac = await macDoUuid(ov.uuid))) { fonte = 'identificador ONVIF (provável)'; diag.macsOnvif++; }
+        else if (up && (mac = await macDoUuid(up.uuid))) { fonte = 'identificador UPnP (provável)'; diag.macsUpnp++; }
+        if (mac) { h.mac = mac; h.macFonte = fonte; }
       }
     };
     await Promise.all(Array.from({ length: Math.min(32, fila.length) }, trabalhar));
-  } finally { sock.close(); }
+  } finally { for (const sk of socks) sk.close(); }
 }
 async function identificarRoteadores(hosts, comunidade, ctl, tipo, gateway) {
   const diag = { snmpConsultados: 0, snmpResponderam: 0, web: 0, macsArp: 0, macsSnmp: 0, arpRoteadores: [] };
@@ -398,7 +457,7 @@ async function identificarRoteadores(hosts, comunidade, ctl, tipo, gateway) {
   for (const h of hosts) if (!h.mac && arpHost.macs.has(h.ip)) { h.mac = arpHost.macs.get(h.ip); h.macFonte = 'tabela ARP do servidor'; doServidor++; }
   for (const h of hosts) if (h.mac && !h.fabricante) h.fabricante = await fabricanteDe(h.mac);
   // os que ficaram sem MAC (outras redes): pergunta ao próprio equipamento (NetBIOS e SNMP)
-  diag.macsNetbios = 0; diag.macsSnmpEquip = 0;
+  diag.macsNetbios = 0; diag.macsSnmpEquip = 0; diag.macsOnvif = 0; diag.macsUpnp = 0;
   await macsRemotos(hosts, comunidade, ctl, diag);
   for (const h of hosts) if (h.mac && !h.fabricante) h.fabricante = await fabricanteDe(h.mac);
   diag.arpServidor = { lida: arpHost.fonte, respondeu: arpHost.respondeu !== false, entradas: arpHost.total, completas: arpHost.macs.size, idadeSeg: arpHost.idadeSeg, macs: doServidor };
@@ -528,7 +587,7 @@ const PROVAVEL = h => {
   const p = new Set(h.portas.map(x => x.porta));
   if (p.has(9100) || p.has(631) || p.has(515)) return 'impressora';
   if (p.has(3389) || p.has(445) || p.has(135) || p.has(139)) return 'computador (Windows)';
-  if (p.has(554) || p.has(37777) || p.has(34567)) return 'câmera/gravador';
+  if (p.has(554) || p.has(37777) || p.has(34567) || h.onvif) return 'câmera/gravador';
   if (h.roteador) return 'roteador';
   if (h.web && WEB_NAO.test(h.web.texto)) return tipoNao(h.web.texto);
   return '';
@@ -562,12 +621,23 @@ async function guardar(job) {
 }
 // faixas sugeridas por local: as /24 dos IPs dos SELBs (rede da Central) e das fichas daquele local
 async function sugestoes() {
-  const locais = (await lerLocais()).locais || [], nomes = new Map(locais.map(l => [l.nome.toUpperCase(), l.nome]));
+  // sublocal (sala, bloco...) entra no local principal; principais com exatamente as mesmas faixas viram uma opção só
+  const locais = (await lerLocais()).locais || [], porId = new Map(locais.map(l => [l.id, l]));
+  const principal = new Map(locais.map(l => [l.nome.toUpperCase(), (l.pai && porId.get(l.pai) || l).nome]));
   const por = new Map();
-  const add = (local, ip) => { const n = ipNum(ip); if (n == null || !privado(n) || !local) return; const k = nomes.get(String(local).toUpperCase()) || local; const s = por.get(k) || por.set(k, new Set()).get(k); s.add(ipTxt((n & 0xffffff00) >>> 0) + '/24'); };
+  const add = (local, ip) => {
+    const n = ipNum(ip); if (n == null || !privado(n) || !local) return;
+    const k = principal.get(String(local).toUpperCase()) || local;
+    (por.get(k) || por.set(k, new Set()).get(k)).add(ipTxt((n & 0xffffff00) >>> 0) + '/24');
+  };
   for (const c of (await lerSelbsCad()).selbs) if (!c.coletor) add(c.local, c.ip);
   for (const f of Object.values((await lerEquipamentos()).itens)) add(f.localNome, f.ip);
-  return [...por].map(([local, s]) => ({ local, faixas: [...s].sort() })).sort((a, b) => a.local.localeCompare(b.local, 'pt'));
+  const grupos = new Map();
+  for (const [local, s] of por) { const faixas = [...s].sort(), k = faixas.join(','); (grupos.get(k) || grupos.set(k, { faixas, locais: [] }).get(k)).locais.push(local); }
+  return [...grupos.values()].map(g => {
+    g.locais.sort((a, b) => a.localeCompare(b, 'pt'));
+    return { local: g.locais.join(' / ').slice(0, 160), locais: g.locais, faixas: g.faixas };
+  }).sort((a, b) => a.local.localeCompare(b.local, 'pt'));
 }
 
 async function redeRoute(req, res, url, id) {
