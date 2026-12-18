@@ -380,7 +380,7 @@ async function macsRemotos(hosts, comunidade, ctl, diag) {
         const nb = await nbstat(sock, h.ip);
         if (nb && nb.mac) {
           h.mac = nb.mac; h.macFonte = 'NetBIOS do próprio equipamento'; diag.macsNetbios++;
-          if (!h.nome && nb.nome) h.nome = nb.nome;
+          if (nb.nome) h.netbios = nb.nome; // nome do PC no Windows (a coluna Nome usa o DNS e, sem ele, este)
           continue;
         }
         const m = await macPorSnmp(h.ip, comunidade);

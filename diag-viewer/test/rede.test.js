@@ -267,7 +267,8 @@ test('MAC de outras redes: NetBIOS (PC Windows) e SNMP do próprio equipamento',
     REDE_ARP_HOST: path.join(os.tmpdir(), 'nao-existe-arp') });
   const v = await fim((await P('POST', '/api/rede/varredura', { alvo: '127.0.0.6-127.0.0.7' })).j.id);
   const [h6, h7] = v.hosts;
-  assert.deepStrictEqual([h6.mac, h6.macFonte, h6.nome], ['D4:BE:D9:12:34:56', 'NetBIOS do próprio equipamento', 'PC-RH-01'], JSON.stringify(h6));
+  // o nome reverso (DNS) do 127.0.0.6 varia de máquina para máquina ("localhost" no runner do GitHub): o nome NetBIOS fica no campo próprio
+  assert.deepStrictEqual([h6.mac, h6.macFonte, h6.netbios], ['D4:BE:D9:12:34:56', 'NetBIOS do próprio equipamento', 'PC-RH-01'], JSON.stringify(h6));
   assert.deepStrictEqual([h7.mac, h7.macFonte], ['00:26:AB:77:88:99', 'SNMP do próprio equipamento'], JSON.stringify(h7));
   assert.deepStrictEqual([v.diag.macsNetbios, v.diag.macsSnmpEquip], [1, 1]);
 });
