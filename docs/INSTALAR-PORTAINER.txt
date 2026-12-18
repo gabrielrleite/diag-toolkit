@@ -408,11 +408,14 @@ página, de preferência com o MAC (etiqueta do roteador ou página dele). Para
 ler por SNMP, digite a comunidade dos roteadores na tela (não fica guardada).
 
 MACs da rede do PRÓPRIO servidor (ex.: servidor 192.168.0.2, varredura da
-192.168.0.0/24): a stack mostra ao container a tabela ARP do servidor, só para
-leitura (volume "/proc/net/arp:/host-arp:ro"). Ao varrer, o servidor fala com
-cada equipamento e guarda o MAC deles; a Central lê dali, sem SNMP. O
-diagnóstico da varredura diz "Tabela ARP do servidor: N MAC(s)". Se o container
-não subir por causa dessa linha, comente-a (a varredura segue sem esses MACs).
+192.168.0.0/24): ao varrer, é o servidor que fala com cada equipamento e guarda
+o MAC deles na tabela ARP dele. O container da Central (rede interna do Docker)
+não enxerga essa tabela, então a stack tem o serviço "arp-host" (container
+diag-arp-host), na rede do servidor (network_mode: host), que só copia
+/proc/net/arp a cada 5 s para a pasta de dados. O diagnóstico da varredura diz
+"Tabela ARP do servidor: N MAC(s) ... cópia de X s atrás". Se disser "não
+disponível", o serviço não está rodando: Portainer > Stacks > a stack >
+"Pull and redeploy" e confira o container diag-arp-host em "running".
 
 MACs de OUTRAS redes (ex.: 192.168.13.x): quem conhece é o GATEWAY dela (roteador
 principal, switch central ou firewall). Ligue nele o SNMP de LEITURA (v2c),

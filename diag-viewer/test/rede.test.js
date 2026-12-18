@@ -233,7 +233,7 @@ test('ARP pela tabela nova (ipNetToPhysical) quando a antiga não existe', { tim
   assert.deepStrictEqual([r.j.ok, r.j.arp, r.j.exemplo], [true, 1, ['127.0.0.6 → 00:E0:FC:00:00:06']]);
 });
 
-test('MAC pela tabela ARP do servidor (host do Docker) e fabricante pela lista do nmap', { timeout: 60000 }, async t => {
+test('MAC pela tabela ARP do servidor (cópia do serviço arp-host) e fabricante pela lista do nmap', { timeout: 60000 }, async t => {
   const arq = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'diag-arp-')), 'arp');
   fs.writeFileSync(arq, 'IP address       HW type     Flags       HW address            Mask     Device\n'
     + '127.0.0.5        0x1         0x2         64:d1:54:aa:bb:cc     *        eth0\n'
@@ -243,6 +243,6 @@ test('MAC pela tabela ARP do servidor (host do Docker) e fabricante pela lista d
   const v = await fim((await P('POST', '/api/rede/varredura', { alvo: '127.0.0.5-127.0.0.6' })).j.id);
   const [h5, h6] = v.hosts;
   assert.deepStrictEqual([h5.mac, h5.macFonte, h6.mac], ['64:D1:54:AA:BB:CC', 'tabela ARP do servidor', ''], 'incompleta (flags 0x0) não conta');
-  assert.deepStrictEqual(v.diag.arpServidor, { lida: 'host', macs: 1 });
+  assert.deepStrictEqual([v.diag.arpServidor.lida, v.diag.arpServidor.macs, v.diag.arpServidor.entradas, v.diag.arpServidor.completas], ['host', 1, 2, 1]);
   if (fs.existsSync('/usr/share/nmap/nmap-mac-prefixes')) assert.match(h5.fabricante, /Routerboard/i, 'fabricante pela lista do nmap');
 });
