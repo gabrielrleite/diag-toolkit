@@ -103,9 +103,6 @@ services:
     volumes:
       - coletas:/data
       - codigo:/app
-      # varredura de rede: tabela ARP do servidor, só leitura (MACs da rede do próprio servidor). Se o container
-      # não subir por causa desta linha, comente-a: a varredura continua funcionando, só sem esses MACs
-      - /proc/net/arp:/host-arp:ro
       # cópia do backup em outro disco ou no NAS: descomente, troque o caminho do servidor e defina BACKUP_PASTA=/backup
       # (a pasta precisa aceitar gravação do usuário 1000)
       # - /mnt/nas/central-backup:/backup
@@ -115,6 +112,31 @@ services:
       timeout: 5s
       retries: 3
       start_period: 3m
+    restart: unless-stopped
+
+  # Varredura de rede: copia a tabela ARP do SERVIDOR (MACs da rede do próprio servidor) a cada 5 s para a pasta de
+  # dados da Central. Precisa estar na rede do servidor (network_mode: host): o container da Central fica na rede
+  # interna do Docker e não enxerga essa tabela. Só lê /proc/net/arp e grava um arquivo; não abre porta nem envia nada.
+  # Sem este serviço, a varredura funciona igual, só sem os MACs da rede do servidor.
+  arp-host:
+    image: alpine:3.20
+    container_name: diag-arp-host
+    network_mode: host
+    user: "1000:1000"
+    depends_on:
+      permissoes:
+        condition: service_completed_successfully
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        mkdir -p /data/rede
+        echo "Copiando a tabela ARP do servidor para /data/rede/arp-host.txt a cada 5 s"
+        while true; do
+          cat /proc/net/arp > /data/rede/.arp-host.tmp && mv -f /data/rede/.arp-host.tmp /data/rede/arp-host.txt
+          sleep 5
+        done
+    volumes:
+      - coletas:/data
     restart: unless-stopped
 
   # OCR de letra à mão (TrOCR) para a Central diag; só ela acessa (sem porta publicada)
