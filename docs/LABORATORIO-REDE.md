@@ -30,6 +30,19 @@ Opcional: uma VM Windows na `lab-lan13` para testar o NetBIOS de um Windows de v
 
 Total ≈ 7 GB de RAM: o PC precisa de 12 GB ou mais.
 
+## 0. Hyper-V (Windows 10/11 Pro): script pronto
+
+`laboratorio/criar-lab-hyperv.ps1` (PowerShell como administrador) liga o Hyper-V se precisar (pede reinício), cria os switches **privados** `lab-lan0` e `lab-lan13` (a rede do PC não é tocada) e as três VMs com CPU limitada (teto de 50% por núcleo virtual) e memória fixa, desligadas e sem janela, para o PC continuar livre:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\laboratorio\criar-lab-hyperv.ps1 -SophosIso C:\Laboratorio\sophos.iso -UbuntuIso C:\Laboratorio\ubuntu-24.04-live-server-amd64.iso
+powershell -ExecutionPolicy Bypass -File .\laboratorio\criar-lab-hyperv.ps1 -Ligar      # liga as VMs (sem janela)
+vmconnect localhost lab-sophos                                                          # console, quando precisar
+powershell -ExecutionPolicy Bypass -File .\laboratorio\criar-lab-hyperv.ps1 -Remover    # apaga tudo do laboratório
+```
+
+No Hyper-V, a "port3/NAT" do Sophos é o **Default Switch** (internet pelo NAT do Windows). Antes: **SVM Mode** ligado no BIOS.
+
 ## 1. Sophos Firewall
 
 1. Baixe a imagem do **Sophos Firewall** (software appliance, ISO) no site da Sophos. Para laboratório há a **avaliação gratuita de 30 dias**; a *Home Edition* é gratuita, mas só para uso pessoal. Confira na página de download quais formatos estão disponíveis para VirtualBox/Hyper-V.
