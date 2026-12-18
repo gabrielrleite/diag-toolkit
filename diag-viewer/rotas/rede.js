@@ -397,7 +397,7 @@ function sondaOnvif(sock, ip) {
     const uuid = (/<[^>]*Address>\s*urn:uuid:([0-9a-f-]{20,})/i.exec(x) || [])[1] || '';
     const escopos = ((/<[^>]*Scopes[^>]*>([^<]*)</i.exec(x) || [])[1] || '').split(/\s+/).map(e => { try { return decodeURIComponent(e); } catch { return e; } });
     const esc = k => (escopos.find(e => e.toLowerCase().startsWith('onvif://www.onvif.org/' + k + '/')) || '').split('/').slice(4).join('/');
-    return { uuid, nome: esc('name'), modelo: esc('hardware'), macEscopo: macTxt(esc('mac')) };
+    return { uuid, nome: esc('name'), modelo: esc('hardware'), macEscopo: macTxt(esc('mac')), escopos: escopos.filter(Boolean).join(' ').slice(0, 600) };
   });
 }
 // UPnP (SSDP, UDP 1900): roteadores, câmeras, TVs... respondem a uma busca direta com o identificador (USN) e o servidor
@@ -434,8 +434,9 @@ async function macsRemotos(hosts, comunidade, ctl, diag) {
         // as consultas vão juntas (cada uma espera até ~1 s); vale a mais confiável que responder
         const [nb, sn, ov, up] = await Promise.all([sem ? nbstat(sNb, h.ip) : null, sem ? macPorSnmp(h.ip, comPorIp.get(h.ip) || comunidade) : '', sondaOnvif(sWs, h.ip), sondaUpnp(sUp, h.ip)]);
         if (nb && nb.nome) h.netbios = nb.nome; // nome do PC no Windows (a coluna Nome usa o DNS e, sem ele, este)
-        if (ov) h.onvif = { nome: ov.nome.slice(0, 80), modelo: ov.modelo.slice(0, 80) };
-        if (up && up.servidor) h.upnp = { servidor: up.servidor };
+        // identificador e escopos brutos: para conferir se/onde o fabricante põe o MAC (tela e planilha)
+        if (ov) h.onvif = { nome: ov.nome.slice(0, 80), modelo: ov.modelo.slice(0, 80), uuid: ov.uuid.slice(0, 60), escopos: ov.escopos };
+        if (up && (up.servidor || up.uuid)) h.upnp = { servidor: up.servidor, uuid: up.uuid.slice(0, 60) };
         if (!sem) continue;
         let mac = '', fonte = '';
         if (nb && nb.mac) { mac = nb.mac; fonte = 'NetBIOS do próprio equipamento'; diag.macsNetbios++; }
