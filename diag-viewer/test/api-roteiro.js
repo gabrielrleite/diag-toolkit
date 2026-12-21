@@ -281,6 +281,8 @@ async function roteiro({ log = () => {} } = {}) {
     await pedir('captura: redireciona para fora', 'GET', '/api/suprimentos/contadores/pagina?selb=SELB777&u=/fora');
     await pedir('captura: caminho inválido', 'GET', '/api/suprimentos/contadores/pagina?selb=SELB777&u=//outro/x');
     await pedir('captura: SELB sem cadastro', 'GET', '/api/suprimentos/contadores/pagina?selb=NAOEXISTE');
+    // salvo com o padrão antigo e errado da Epson ("Estado do produto"): vale o padrão novo ("Estado de utilização")
+    await pedir('página de contadores antiga da Epson', 'PUT', '/api/suprimentos/contadores', { marca: 'Epson', caminho: '/PRESENTATION/ADVANCED/INFO_PRTINFO/TOP' });
     await pedir('página de contadores', 'PUT', '/api/suprimentos/contadores', { marca: 'Epson', caminho: '/contadores.html' });
     await pedir('remove SELB', 'DELETE', '/api/receb-selbs/SELB777');
 

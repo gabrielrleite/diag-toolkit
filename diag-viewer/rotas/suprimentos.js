@@ -432,11 +432,18 @@ const PAG_FILE = path.join(MON_DIR, 'contador-paginas.json');
 // página da impressora onde ficam os contadores (abre no navegador de quem usa, pelo IP); ajustável por marca
 const PAGINAS_PADRAO = {
   HP: '/hp/device/InternalPages/Index?id=UsagePage',
-  Epson: '/PRESENTATION/ADVANCED/INFO_PRTINFO/TOP',
+  // Epson: "Estado de utilização" (INFO_PRTINFO é o "Estado do produto"; o painel mostra os dois na mesma moldura)
+  Epson: '/PRESENTATION/ADVANCED/INFO_MENTINFO/TOP',
   Brother: '/general/information.html?kind=item',
   Ricoh: '/web/guest/pt/websys/status/getUnificationCounter.cgi',
 };
-async function lerPaginasCont() { try { return { ...PAGINAS_PADRAO, ...JSON.parse(await fsp.readFile(PAG_FILE, 'utf8')) }; } catch { return { ...PAGINAS_PADRAO }; } }
+// padrões antigos que estavam errados: se ficaram salvos, valem como "padrão" (vem o novo)
+const PADROES_ANTIGOS = { Epson: ['/PRESENTATION/ADVANCED/INFO_PRTINFO/TOP'] };
+async function lerPaginasCont() {
+  let salvo = {}; try { salvo = JSON.parse(await fsp.readFile(PAG_FILE, 'utf8')); } catch { /* sem ajustes */ }
+  for (const [m, velhos] of Object.entries(PADROES_ANTIGOS)) if (velhos.includes(salvo[m])) delete salvo[m];
+  return { ...PAGINAS_PADRAO, ...salvo };
+}
 const dataDia = v => { v = String(v || ''); return /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v)) ? v : ''; };
 // ---- captura da página de contadores: o servidor busca a página no site da impressora (só IPs do cadastro de SELBs:
 // PCs nunca) e devolve o conteúdo em base64; a interface limpa (sem scripts), embute CSS e imagens e imprime dentro
