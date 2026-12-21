@@ -174,6 +174,7 @@ const ESPERADO = new Map([
   ["captura: redireciona para fora", 422],
   ["captura: caminho inválido", 400],
   ["captura: SELB sem cadastro", 404],
+  ["página de contadores antiga da Epson", 200],
   ["página de contadores", 200],
   ["remove SELB", 200],
   ["folha sem dados", 201],
@@ -306,6 +307,8 @@ test('API de ponta a ponta', { timeout: 120000 }, async () => {
   // contadores: 900 antes do mês, 1500 na última leitura = 600 páginas no mês
   const c777 = por.get('contadores do mês').corpo.impressoras.find(i => i.selb === 'SELB777');
   assert.deepStrictEqual([c777.inicio.v, c777.fim.v, c777.paginas, c777.parcial], [900, 1500, 600, false]);
+  assert.strictEqual(por.get('contadores do mês').corpo.paginas.Epson, '/PRESENTATION/ADVANCED/INFO_MENTINFO/TOP', 'Epson: Estado de utilização');
+  assert.strictEqual(por.get('página de contadores antiga da Epson').corpo.paginas.Epson, '/PRESENTATION/ADVANCED/INFO_MENTINFO/TOP', 'padrão antigo salvo vira o novo');
   assert.strictEqual(por.get('página de contadores').corpo.paginas.Epson, '/contadores.html');
   const acoes = por.get('ações auditadas').corpo;
   for (const a of ['login', 'usuario_criado', 'equip_cadastrado', 'equip_consulta_recebida', 'etiqueta_vinculada', 'laudo_criado', 'envio_recebido', 'envio_recusado'])
